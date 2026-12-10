@@ -9,6 +9,7 @@
 #include <AK/Vector.h>
 #include <LibCore/AnonymousBuffer.h>
 #include <LibCore/EventLoop.h>
+#include <LibCore/System.h>
 #include <LibFetch/Fetch/Engine/EngineCommand.h>
 #include <LibFetch/Fetch/Engine/EngineCommandSink.h>
 #include <LibFetch/Fetch/Engine/InlineFetchExecutor.h>
@@ -406,6 +407,7 @@ static Web::HTML::SerializedEnvironmentSettingsObject outside_settings(URL::URL 
         .api_base_url = url,
         .origin = url.origin(),
         .has_cross_site_ancestor = false,
+        .is_part_of_the_browser = false,
         .policy_container = {},
         .cross_origin_isolated_capability = Web::HTML::CanUseCrossOriginIsolatedAPIs::No,
         .prohibits_mixed_security_contexts = Web::MixedContent::ProhibitsMixedSecurityContexts::DoesNotRestrictMixedSecurityContexts,
@@ -465,20 +467,14 @@ public:
         auto page = GC::Ref { page_client->page() };
         m_page = page;
 
-        auto execution_context = Web::Bindings::create_a_new_javascript_realm(
-            JS::VM::the(),
-            Web::HTML::CrossOriginIsolationMode::None,
-            [page](JS::Realm& realm) -> GC::Ref<JS::Object> {
-                return Web::Bindings::create_global_object_wrapper(realm, GC::Ref { *GC::Heap::the().allocate<Web::HTML::DedicatedWorkerGlobalScope>(page) });
-            },
-            nullptr);
+        auto execution_context = Web::Bindings::create_a_new_javascript_realm(Web::HTML::CrossOriginIsolationMode::None, GC::Heap::the().allocate<Web::HTML::DedicatedWorkerGlobalScope>(page));
 
         m_global_scope = Web::Bindings::impl_from<Web::HTML::WorkerGlobalScope>(execution_context->realm()->global_object());
         m_global_scope->set_url(url);
         m_global_scope->owner_set().append(outside.global.get<Web::HTML::SerializedWorkerGlobalScope>());
 
         m_settings = Web::HTML::WorkerEnvironmentSettingsObject::setup(page, move(execution_context), outside, Web::HighResolutionTime::unsafe_shared_current_time(), url.origin(), Web::HTML::EnvironmentId::generate());
-        m_global_scope->set_location(GC::Heap::the().allocate<Web::HTML::WorkerLocation>(*m_global_scope));
+        m_global_scope->set_location(Web::HTML::WorkerLocation::create(*m_global_scope));
         m_settings->execution_ready = true;
     }
 
@@ -519,10 +515,10 @@ public:
 
         auto steps = GC::create_function(GC::Heap::the(), GC::captures(*m_settings, *m_global_scope, request, algorithms), [](auto& settings, auto& global_scope, auto& request, auto& algorithms) {
             Web::HTML::TemporaryExecutionContext execution_context { settings.realm(), Web::HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
-            (void)Web::Fetch::Fetching::fetch(settings.realm(), request, algorithms);
+            (void)Web::Fetch::Fetching::fetch(settings, request, algorithms);
             as<Web::HTML::DedicatedWorkerGlobalScope>(global_scope).close();
         });
-        Web::HTML::queue_global_task(Web::HTML::Task::Source::Unspecified, m_settings->realm().global_object(), steps);
+        Web::HTML::queue_global_task(Web::HTML::Task::Source::Unspecified, *m_settings, steps);
         Core::EventLoop::current().exec();
         return request;
     }
@@ -546,7 +542,7 @@ public:
 
         {
             Web::HTML::TemporaryExecutionContext execution_context { m_settings->realm(), Web::HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
-            (void)Web::Fetch::Fetching::fetch(m_settings->realm(), request, algorithms);
+            (void)Web::Fetch::Fetching::fetch(*m_settings, request, algorithms);
         }
         Web::HTML::current_event_loop().spin_until(GC::create_function(GC::Heap::the(), GC::captures(request), [](auto& request) {
             return request->done();
@@ -559,7 +555,7 @@ public:
     void shut_down()
     {
         m_global_scope->clear_map_of_active_timers();
-        Web::HTML::MessagePort::disentangle_ports_of_realm(Web::HTML::relevant_realm(*m_global_scope));
+        Web::HTML::MessagePort::disentangle_ports_of_environment(Web::HTML::relevant_settings_object(*m_global_scope));
         m_global_scope->owner_set().clear();
         Web::FileAPI::remove_entries_of_environment(*m_settings, *m_page);
 
@@ -666,7 +662,11 @@ TEST_CASE(an_agent_keeps_working_after_another_shut_down)
     Atomic<bool> first_is_down { false };
     auto wait_for = [](Atomic<bool>& flag) {
         while (!flag.load())
+#if defined(AK_OS_WINDOWS)
+            (void)Core::System::sleep_ms(0);
+#else
             sched_yield();
+#endif
     };
 
     run_on_agent_threads(2, [&](size_t index) {

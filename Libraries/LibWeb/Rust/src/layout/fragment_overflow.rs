@@ -797,17 +797,13 @@ impl LayoutNodeArena {
             })
             .map(|holder_link| holder_link.fragment)
             .filter(|holder_fragment| holder_fragment.outer_links != OuterLinks::None);
+        let held_apart = self.links_held_apart_from_their_containing_blocks.held_apart_from(node);
         let links_held_beside = holder_fragment
             .iter()
             .flat_map(|holder_fragment| holder_fragment.children.iter())
             .filter(|held| held.placement.containing_block == node)
             .map(|held| held.fragment.node);
-        let candidates = links_held_beside.chain(
-            self.links_held_apart_from_their_containing_blocks
-                .held_apart_from(node)
-                .iter()
-                .copied(),
-        );
+        let candidates = links_held_beside.chain(held_apart.iter().copied());
         let mut met = crate::fast_hash::FastSet::default();
         let mut by_fragment = FastMap::<_, Vec<_>>::default();
         for candidate in candidates {

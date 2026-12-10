@@ -1,7 +1,7 @@
 // https://w3c.github.io/webcodecs/#videoframe-interface
 // FIXME: Add the constructors, visibleRect, colorSpace, metadata(), allocationSize() and copyTo(), and make the
 //        interface Serializable and Transferable.
-[Exposed=(Window,DedicatedWorker)]
+[Exposed=(Window,DedicatedWorker), RustBindings]
 interface VideoFrame {
     readonly attribute VideoPixelFormat? format;
     readonly attribute unsigned long codedWidth;

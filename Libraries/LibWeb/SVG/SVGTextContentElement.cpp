@@ -322,10 +322,11 @@ WebIDL::Long SVGTextContentElement::get_char_num_at_position(Bindings::DOMPointI
         Gfx::FloatRect glyph_cell { cell.x, cell.y, cell.width, cell.height };
         Gfx::FloatPoint position { static_cast<float>(point.x), static_cast<float>(point.y) };
         if (cell.has_path_position) {
-            auto inverse = glyph_cell_path_transform(cell).inverse();
-            if (!inverse.has_value())
-                continue;
-            position = inverse->map(position);
+            Gfx::AffineTransform inverse;
+            inverse.translate(cell.x, cell.alignment_point_y);
+            inverse.rotate_radians(-AK::to_radians(cell.path_rotation));
+            inverse.translate(-cell.path_position_x, -cell.path_position_y);
+            position = inverse.map(position);
         }
         if (cell.paint_rotation != 0) {
             position = glyph_cell_rotation(cell, -1).map(position);

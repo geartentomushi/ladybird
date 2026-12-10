@@ -55,7 +55,6 @@ use super::rooted_nodes::with_rooted_node_list;
 use super::strings::BorrowedString;
 use super::strings::OptionalFlyStringField;
 use super::strings::raw_strings_equal;
-use super::strings::units_are_empty;
 use super::strings::units_equal;
 use crate::stage::MainThread;
 
@@ -429,6 +428,26 @@ fn slot_core(slot: &NodeRef) -> &SlotCore {
     slot.slot_core().expect("a slot has a slot core")
 }
 
+/// Whether `shadow_root`, a shadow root, delegates focus.
+/// https://dom.spec.whatwg.org/#shadowroot-delegates-focus
+#[inline(always)]
+pub(crate) fn delegates_focus(shadow_root: NodeRef) -> bool {
+    shadow_root_core(&shadow_root).flags() & SHADOW_ROOT_DELEGATES_FOCUS != 0
+}
+
+/// The number of assigned nodes of `slot`, as they are, without bringing them up to date.
+/// https://dom.spec.whatwg.org/#slot-assigned-nodes
+#[inline(always)]
+pub(crate) fn assigned_node_count(slot: NodeRef) -> usize {
+    slot_core(&slot).assigned_nodes().len()
+}
+
+/// The assigned node of `slot` at `index`, which must be less than their number.
+#[inline(always)]
+pub(crate) fn assigned_node(slot: NodeRef, index: usize) -> NodeRef {
+    slot_core(&slot).assigned_nodes().get(index)
+}
+
 fn shadow_root_core(shadow_root: &NodeRef) -> &ShadowRootCore {
     shadow_root
         .shadow_root_core()
@@ -618,7 +637,7 @@ fn settle_slot(main_thread: &mut MainThread<'_>, slot: NodeRef, shadow_root: Nod
 
 /// AD-HOC: Brings the assigned nodes of every slot of the shadow tree of `shadow_root` that needs assignment up to
 ///         date, see the module documentation.
-fn assign_slottables_if_needed(main_thread: &mut MainThread<'_>, shadow_root: NodeRef) {
+pub(crate) fn assign_slottables_if_needed(main_thread: &mut MainThread<'_>, shadow_root: NodeRef) {
     let core = shadow_root_core(&shadow_root);
     if core.flags.get() & SHADOW_ROOT_HAS_SLOTS_NEEDING_ASSIGNMENT == 0 {
         return;
@@ -987,7 +1006,7 @@ pub(super) fn run_name_attribute_change_steps(
     let is_empty = |value: usize| {
         // SAFETY: The caller borrows the values for the call.
         let string = unsafe { BorrowedString::from_raw(value) };
-        units_are_empty(string.units())
+        string.units().is_empty()
     };
     // 1. If value is oldValue, then return.
     // 2. If value is null and oldValue is the empty string, then return.

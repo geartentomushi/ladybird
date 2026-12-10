@@ -27,7 +27,7 @@ dictionary UALowEntropyJSON {
     DOMString platform;
 };
 
-[Exposed=(Window,Worker)]
+[Exposed=(Window,Worker), RustBindings]
 interface NavigatorUAData {
     [CachedAccessor] readonly attribute FrozenArray<NavigatorUABrandVersion> brands;
     readonly attribute boolean mobile;
@@ -37,7 +37,7 @@ interface NavigatorUAData {
 };
 
 interface mixin NavigatorUA {
-    [SecureContext] readonly attribute NavigatorUAData userAgentData;
+    [SecureContext, ImplementedIn=Rust] readonly attribute NavigatorUAData userAgentData;
 };
 
 Navigator includes NavigatorUA;

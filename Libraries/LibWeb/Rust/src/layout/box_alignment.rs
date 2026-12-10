@@ -49,6 +49,7 @@ pub(crate) enum OverflowSafety {
     /// Neither safe nor unsafe is specified, so the layout mode decides.
     Default,
     Safe,
+    BaselineFallback,
     Unsafe,
 }
 
@@ -56,15 +57,17 @@ impl OverflowSafety {
     fn of(computed: u8) -> Self {
         match computed {
             OVERFLOW_ALIGNMENT_SAFE => Self::Safe,
+            OVERFLOW_ALIGNMENT_BASELINE_FALLBACK => Self::BaselineFallback,
             OVERFLOW_ALIGNMENT_UNSAFE => Self::Unsafe,
             _ => Self::Default,
         }
     }
 
-    fn is_safe(self, layout_mode_default: Self) -> bool {
+    pub(crate) fn is_safe(self, layout_mode_default: Self) -> bool {
         match self {
             Self::Default => layout_mode_default == Self::Safe,
-            safety => safety == Self::Safe,
+            Self::Safe | Self::BaselineFallback => true,
+            Self::Unsafe => false,
         }
     }
 }

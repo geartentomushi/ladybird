@@ -15,19 +15,19 @@
 namespace Web::DOM {
 
 extern "C" {
-void* web_rust_abort_signal_create(JSVM*);
+AbortSignal* web_rust_abort_signal_create(JSVM*);
 bool web_rust_abort_signal_aborted(AbortSignal const*);
 JSValue web_rust_abort_signal_reason(AbortSignal const*);
-bool web_rust_abort_signal_add_abort_algorithm(JSVM*, AbortSignal*, GC::Function<void()>*, u64* id);
-void web_rust_abort_signal_remove_abort_algorithm(JSVM*, AbortSignal*, u64 id);
-void web_rust_abort_signal_signal_abort(JSVM*, AbortSignal*, JSValue reason, void* realm);
-void* web_rust_abort_signal_create_dependent_abort_signal(JSVM*, ReadonlySpan<GC::Ref<AbortSignal>>);
+bool web_rust_abort_signal_add_abort_algorithm(AbortSignal*, GC::Function<void()>*, u64* id);
+void web_rust_abort_signal_remove_abort_algorithm(AbortSignal*, u64 id);
+void web_rust_abort_signal_signal_abort(AbortSignal*, JSValue reason, void* realm);
+AbortSignal* web_rust_abort_signal_create_dependent_abort_signal(JSVM*, ReadonlySpan<GC::Ref<AbortSignal>>);
 void web_dom_run_abort_algorithm(GC::Function<void()>*);
 }
 
 GC::Ref<AbortSignal> AbortSignal::create()
 {
-    return *static_cast<AbortSignal*>(web_rust_abort_signal_create(JS::HostABI::vm_to_abi(JS::VM::the())));
+    return *web_rust_abort_signal_create(JS::HostABI::vm_to_abi(JS::VM::the()));
 }
 
 bool AbortSignal::aborted() const
@@ -43,24 +43,24 @@ JS::Value AbortSignal::reason() const
 Optional<AbortSignal::AbortAlgorithmID> AbortSignal::add_abort_algorithm(GC::Ref<GC::Function<void()>> algorithm)
 {
     u64 id = 0;
-    if (!web_rust_abort_signal_add_abort_algorithm(JS::HostABI::vm_to_abi(JS::VM::the()), this, algorithm.ptr(), &id))
+    if (!web_rust_abort_signal_add_abort_algorithm(this, algorithm.ptr(), &id))
         return {};
     return id;
 }
 
 void AbortSignal::remove_abort_algorithm(AbortAlgorithmID id)
 {
-    web_rust_abort_signal_remove_abort_algorithm(JS::HostABI::vm_to_abi(JS::VM::the()), this, id);
+    web_rust_abort_signal_remove_abort_algorithm(this, id);
 }
 
 void AbortSignal::signal_abort(JS::Value reason, JS::Object& relevant_global_object)
 {
-    web_rust_abort_signal_signal_abort(JS::HostABI::vm_to_abi(JS::VM::the()), this, JS::HostABI::value_to_abi(reason), &HTML::relevant_realm(relevant_global_object));
+    web_rust_abort_signal_signal_abort(this, JS::HostABI::value_to_abi(reason), &HTML::relevant_realm(relevant_global_object));
 }
 
 WebIDL::ExceptionOr<GC::Ref<AbortSignal>> AbortSignal::create_dependent_abort_signal(GC::RootVector<GC::Ref<AbortSignal>> const& signals)
 {
-    return GC::Ref { *static_cast<AbortSignal*>(web_rust_abort_signal_create_dependent_abort_signal(JS::HostABI::vm_to_abi(JS::VM::the()), signals)) };
+    return GC::Ref { *web_rust_abort_signal_create_dependent_abort_signal(JS::HostABI::vm_to_abi(JS::VM::the()), signals) };
 }
 
 void web_dom_run_abort_algorithm(GC::Function<void()>* algorithm)

@@ -47,6 +47,7 @@ use crate::dom::event::EventRef;
 use crate::dom::hooks;
 use crate::dom::hooks::FormStep;
 use crate::dom::hooks::FormString;
+use crate::dom::hooks::IsSubtreeRoot;
 use crate::dom::hooks::TokenListAttribute;
 use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
@@ -60,6 +61,8 @@ use crate::dom::strings::StringField;
 use crate::dom::strings::units_equal;
 use crate::dom::strings::units_equal_ascii;
 use crate::dom::trace::WrappableMember;
+use crate::html::constraint_validation::is_candidate_for_constraint_validation;
+use crate::html::constraint_validation::satisfies_its_constraints;
 use crate::html::dialog;
 use crate::html::form_controls::is_disabled_form_control;
 use crate::html::form_controls::is_submit_button;
@@ -69,7 +72,10 @@ use crate::html::form_owner::default_button;
 use crate::html::form_owner::form_owner;
 use crate::html::form_owner::is_form_associated_custom_element;
 use crate::html::form_owner::is_listed;
+use crate::html::form_owner::reset_form_owner;
 use crate::html::form_submission;
+use crate::html::html_element;
+use crate::html::input_state;
 use crate::html::option::first_ancestor_of_class;
 use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::equals_ignoring_case;
@@ -157,8 +163,6 @@ pub struct FormCore {
     rel_list: WrappableMember,
     /// The HTMLFormControlsCollection of the elements IDL attribute, from the first time it is read.
     elements: WrappableMember,
-    /// The RadioButtonGroupRegistry of the radio buttons whose form owner is the form, which C++ allocates.
-    radio_button_group_registry: WrappableMember,
     /// Whether default_button_for_style was set yet.
     #[gc(untraced = "a flag holds no cells")]
     default_button_for_style_initialized: Cell<bool>,
@@ -181,7 +185,6 @@ impl RustPayload for FormCore {
         Self {
             rel_list: WrappableMember::null(),
             elements: WrappableMember::null(),
-            radio_button_group_registry: WrappableMember::null(),
             default_button_for_style_initialized: Cell::new(false),
             past_names: PastNamesField(Cell::new(core::ptr::null_mut())),
             default_button_for_style: Cell::new(None),
@@ -297,6 +300,33 @@ pub(crate) fn insertion_steps(main_thread: &mut MainThread<'_>, form: NodeRef) {
     core.default_button_for_style_initialized.set(true);
 }
 
+/// https://html.spec.whatwg.org/multipage/forms.html#the-form-element:html-element-removing-steps
+pub(crate) fn removing_steps(
+    main_thread: &mut MainThread<'_>,
+    removed_node: NodeRef,
+    _: IsSubtreeRoot,
+    _: NodeRef,
+    old_root: NodeRef,
+) {
+    // The form HTML element removing steps, given removedNode, isSubtreeRoot, and oldAncestor, are:
+
+    // 1. For each form-associated element element that is an inclusive descendant of oldAncestor's root and whose form
+    //    owner is removedNode, in tree order:
+    let mut index = 0;
+    while let Some(elements) = associated_elements(removed_node)
+        && index < elements.len()
+    {
+        let element = elements.get(index);
+        if element.root() != old_root {
+            index += 1;
+            continue;
+        }
+
+        // 1. Reset the form owner of element.
+        reset_form_owner(main_thread, element);
+    }
+}
+
 /// The attribute change steps of form elements.
 pub(crate) fn attribute_change_steps(
     main_thread: &mut MainThread<'_>,
@@ -309,8 +339,7 @@ pub(crate) fn attribute_change_steps(
         && units_equal_ascii(name.local_name().units(), "rel")
         && let Some(list) = form_core(form).rel_list.get()
     {
-        let value = attribute_in_no_namespace(as_element(main_thread, form), "rel").map(StringField::to_utf16_string);
-        hooks::dom_token_list_attribute_changed(main_thread, list, value.as_ref());
+        hooks::dom_token_list_attribute_changed(main_thread, list);
     }
 }
 
@@ -329,7 +358,7 @@ pub(crate) fn implicitly_submit_form(main_thread: &mut MainThread<'_>, form: Nod
             false,
         ) && !is_disabled_form_control(main_thread, default_button)
         {
-            hooks::form_step(main_thread, default_button, FormStep::Click, None, false);
+            html_element::click(main_thread, default_button);
         }
         return;
     }
@@ -659,6 +688,9 @@ pub(crate) fn submit_form(
 /// The optional value of `element`, a submit button.
 /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-fe-optional-value
 fn optional_value(main_thread: &mut MainThread<'_>, element: NodeRef) -> Option<ak::Utf16String> {
+    if element.class_id() == NodeClassId::HTMLInputElement {
+        return input_state::optional_value(main_thread, element);
+    }
     if let Some(form_value) = element_steps::form_value(element.class_id()) {
         return form_value(main_thread, element);
     }
@@ -758,17 +790,11 @@ fn statically_validate_constraints(
                 for index in 0..controls.len() {
                     let field = controls.get(index);
                     // 1. If field is not a candidate for constraint validation, then move on to the next element.
-                    if !hooks::form_step(
-                        main_thread,
-                        field,
-                        FormStep::IsCandidateForConstraintValidation,
-                        None,
-                        false,
-                    ) {
+                    if !is_candidate_for_constraint_validation(main_thread, field) {
                         continue;
                     }
                     // 2. Otherwise, if field satisfies its constraints, then move on to the next element.
-                    if hooks::form_step(main_thread, field, FormStep::SatisfiesItsConstraints, None, false) {
+                    if satisfies_its_constraints(main_thread, field) {
                         continue;
                     }
                     // 3. Otherwise, add field to invalid controls.
@@ -908,6 +934,26 @@ pub(crate) fn action(main_thread: &mut MainThread<'_>, form: NodeRef) -> ak::Utf
 pub(crate) fn set_action(main_thread: &mut MainThread<'_>, form: NodeRef, value: ak::Utf16String) {
     let local_name = ak::Utf16FlyString::from_utf8("action");
     set_an_attribute_value(main_thread, form, local_name.raw_identity(), value, 0, 0);
+}
+
+/// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#dom-fs-formaction
+pub(crate) fn form_action(main_thread: &mut MainThread<'_>, element: NodeRef) -> ak::Utf16String {
+    // The formAction IDL attribute must reflect the formaction content attribute, except that on getting, when the
+    // content attribute is missing or its value is the empty string, the element's node document's URL must be
+    // returned instead.
+    let form_action = crate::html::presentational_hints::attribute(as_element(main_thread, element), "formaction")
+        .filter(|form_action| !form_action.is_empty())
+        .map(StringField::to_utf16_string);
+    let Some(form_action) = form_action else {
+        return hooks::form_string(main_thread, element.document(), FormString::DocumentUrl).unwrap_or_default();
+    };
+    hooks::encoding_parse_and_serialize_url(main_thread, element, &form_action).unwrap_or_default()
+}
+
+/// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#dom-fs-formaction
+pub(crate) fn set_form_action(main_thread: &mut MainThread<'_>, element: NodeRef, value: ak::Utf16String) {
+    let local_name = ak::Utf16FlyString::from_utf8("formaction");
+    set_an_attribute_value(main_thread, element, local_name.raw_identity(), value, 0, 0);
 }
 
 /// The value of the name attribute of `element`, which Element::name() caches in C++.
@@ -1310,37 +1356,6 @@ pub unsafe extern "C" fn rust_html_form_default_button_state_maybe_changed(
     // SAFETY: The element is live.
     let element = unsafe { NodeRef::from_cell(element, &main_thread) };
     default_button_state_maybe_changed(&mut main_thread, form, Some(element), was_default);
-}
-
-/// The RadioButtonGroupRegistry of `form`, as the start of its cell, or null where it has none yet, for C++.
-///
-/// # Safety
-///
-/// The form must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_form_radio_button_group_registry(form: &NodeCell) -> *mut c_void {
-    // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The form is live.
-    let form = unsafe { form_ref(form, &main_thread) };
-    form_core(form)
-        .radio_button_group_registry
-        .get()
-        .map_or(core::ptr::null_mut(), NonNull::as_ptr)
-}
-
-/// Gives `form` the RadioButtonGroupRegistry whose cell starts at `registry`, which C++ allocated for it.
-///
-/// # Safety
-///
-/// The form and the registry must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_form_set_radio_button_group_registry(form: &NodeCell, registry: NonNull<c_void>) {
-    // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The form is live.
-    let form = unsafe { form_ref(form, &main_thread) };
-    form_core(form).radio_button_group_registry.set(registry);
 }
 
 /// Sets the planned navigation of `form` to the task whose id is `task_id`, or to null where it is 0, for C++.

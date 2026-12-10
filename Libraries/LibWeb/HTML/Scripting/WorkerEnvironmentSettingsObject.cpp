@@ -7,7 +7,6 @@
 
 #include <AK/Random.h>
 #include <LibGC/Heap.h>
-#include <LibWeb/Bindings/Intrinsics.h>
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/HTML/BrowsingContext.h>
 #include <LibWeb/HTML/DedicatedWorkerGlobalScope.h>
@@ -43,7 +42,7 @@ GC::Ref<WorkerEnvironmentSettingsObject> WorkerEnvironmentSettingsObject::setup(
     // 4. Let settings object be a new environment settings object whose algorithms are defined as follows:
     // NOTE: See the functions defined for this class.
     // FIXME: Is it enough to cache the has_cross_site_ancestor of outside_settings, or do we need to check the live object somehow?
-    auto settings_object = realm->create<WorkerEnvironmentSettingsObject>(move(execution_context), *worker, move(origin), outside_settings.has_cross_site_ancestor, unsafe_worker_creation_time, agent_cluster_id, agent_cluster_cross_origin_isolation_mode);
+    auto settings_object = realm->create<WorkerEnvironmentSettingsObject>(move(execution_context), *worker, move(origin), outside_settings.has_cross_site_ancestor, outside_settings.is_part_of_the_browser, unsafe_worker_creation_time, agent_cluster_id, agent_cluster_cross_origin_isolation_mode);
     settings_object->target_browsing_context = nullptr;
 
     // 5. Set settings object's id to a new unique opaque string, creation URL to worker global scope's url, top-level
@@ -70,8 +69,7 @@ GC::Ref<WorkerEnvironmentSettingsObject> WorkerEnvironmentSettingsObject::setup(
     }
 
     // 8. Set realm's [[HostDefined]] field to settings object.
-    auto intrinsics = realm->create<Bindings::Intrinsics>(*realm);
-    realm->set_host_defined(Bindings::create_principal_host_defined(settings_object, intrinsics, page));
+    realm->set_host_defined(Bindings::create_principal_host_defined(settings_object, page));
     Bindings::cache_global_object_wrapper(*realm);
 
     // Non-Standard: We cannot fully initialize worker object until *after* the we set up
@@ -132,7 +130,7 @@ double WorkerEnvironmentSettingsObject::time_origin() const
     return HighResolutionTime::coarsen_time(m_unsafe_worker_creation_time, cross_origin_isolated_capability());
 }
 
-void WorkerEnvironmentSettingsObject::visit_edges(JS::Cell::Visitor& visitor)
+void WorkerEnvironmentSettingsObject::visit_edges(GC::Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
     visitor.visit(m_global_scope);

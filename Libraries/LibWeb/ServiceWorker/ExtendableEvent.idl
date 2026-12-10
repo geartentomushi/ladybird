@@ -1,5 +1,5 @@
 // https://w3c.github.io/ServiceWorker/#extendableevent-interface
-[Exposed=ServiceWorker]
+[Exposed=ServiceWorker, RustBindings]
 interface ExtendableEvent : Event {
     constructor(DOMString type, optional ExtendableEventInit eventInitDict = {});
     undefined waitUntil(Promise<any> f);

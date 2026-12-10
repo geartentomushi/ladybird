@@ -50,10 +50,16 @@ Messages::WebContentTestClient::SetPermissionForTestingResponse WebContentTestCl
     return Web::Permissions::PermissionSnapshot {};
 }
 
-void WebContentTestClient::set_next_permission_prompt_outcome_for_testing(Web::PageId page_id, String name, String outcome, bool held)
+void WebContentTestClient::set_next_permission_prompt_outcome_for_testing(Web::PageId page_id, String name, String outcome, bool held, Optional<u32> camera_index)
 {
     if (auto* page = m_client.page(page_id))
-        page->set_next_permission_prompt_outcome_for_testing(name, outcome, held);
+        page->set_next_permission_prompt_outcome_for_testing(name, outcome, held, camera_index);
+}
+
+void WebContentTestClient::set_paste_confirmation_answer_for_testing(Web::PageId page_id, String answer, u32 reads)
+{
+    if (auto* page = m_client.page(page_id))
+        page->set_paste_confirmation_answer_for_testing(answer, reads);
 }
 
 void WebContentTestClient::set_system_microphone_authorization_for_testing(Web::PageId page_id, String authorization, String answer, bool held)
@@ -72,6 +78,25 @@ Messages::WebContentTestClient::DidRequestMicrophoneStateForTestingResponse WebC
 {
     if (auto* page = m_client.page(page_id))
         return page->microphone_state_for_testing();
+    return "{}"_string;
+}
+
+void WebContentTestClient::set_system_camera_authorization_for_testing(Web::PageId page_id, String authorization, String answer, bool held)
+{
+    if (auto* page = m_client.page(page_id))
+        page->set_system_camera_authorization_for_testing(authorization, answer, held);
+}
+
+void WebContentTestClient::release_system_camera_answer_for_testing(Web::PageId page_id)
+{
+    if (auto* page = m_client.page(page_id))
+        page->release_system_camera_answer_for_testing();
+}
+
+Messages::WebContentTestClient::DidRequestCameraStateForTestingResponse WebContentTestClient::did_request_camera_state_for_testing(Web::PageId page_id)
+{
+    if (auto* page = m_client.page(page_id))
+        return page->camera_state_for_testing();
     return "{}"_string;
 }
 

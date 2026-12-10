@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <LibJS/HostClassBuilder.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/FileAPI/File.h>
@@ -13,9 +12,9 @@
 #include <LibWeb/HTML/HTMLFormControlsCollection.h>
 #include <LibWeb/HTML/HTMLFormElement.h>
 #include <LibWeb/HTML/LocalNavigable.h>
-#include <LibWeb/HTML/RadioButtonGroupRegistry.h>
 #include <LibWeb/HTML/RadioNodeList.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
+#include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/XHR/FormData.h>
 
 namespace Web::HTML {
@@ -23,7 +22,7 @@ namespace Web::HTML {
 extern "C" {
 
 // Called by Bindings/Rust/src/html/html_form_element.rs.
-void web_html_form_element_submittable_elements(JSObject* form, void* elements, void (*on_element)(void*, DOM::Element*));
+void web_html_form_element_submittable_elements(HTMLFormElement&, void* elements, void (*on_element)(void*, DOM::Element*));
 
 // Defined in Bindings/Rust/src/html/form_submission.rs.
 void web_html_entry_list_append_entry(void* list, XHR::FormDataEntryABI entry);
@@ -35,7 +34,7 @@ void fire_formdata_event(HTMLFormElement& form, XHR::FormData& form_data)
 {
     // 7. Fire an event named formdata at form using FormDataEvent, with the formData attribute initialized to form data
     //    and the bubbles attribute initialized to true.
-    auto form_data_event = create_form_data_event(relevant_realm(form), HTML::EventNames::formdata, { .bubbles = true }, form_data);
+    auto form_data_event = create_form_data_event(HighResolutionTime::current_high_resolution_time(HTML::relevant_settings_object(form)), HTML::EventNames::formdata, { .bubbles = true }, form_data);
     form.dispatch_event(form_data_event);
 }
 
@@ -136,15 +135,6 @@ u64 plan_form_navigation(HTMLFormElement& form, DOM::RustFFI::FormNavigation con
     return task_id.value();
 }
 
-RadioButtonGroupRegistry& ensure_radio_button_group_registry(HTMLFormElement& form)
-{
-    if (auto* registry = DOM::RustFFI::rust_html_form_radio_button_group_registry(&form))
-        return *static_cast<RadioButtonGroupRegistry*>(registry);
-    auto registry = GC::Heap::the().allocate<RadioButtonGroupRegistry>();
-    DOM::RustFFI::rust_html_form_set_radio_button_group_registry(&form, registry.ptr());
-    return *registry;
-}
-
 // https://html.spec.whatwg.org/multipage/forms.html#category-submit
 GC::RootVector<GC::Ref<DOM::Element>> form_submittable_elements(HTMLFormElement const& form)
 {
@@ -199,10 +189,9 @@ GC::Ref<HTMLFormControlsCollection> create_form_controls_collection(HTMLFormElem
     }));
 }
 
-void web_html_form_element_submittable_elements(JSObject* form, void* elements, void (*on_element)(void*, DOM::Element*))
+void web_html_form_element_submittable_elements(HTMLFormElement& form, void* elements, void (*on_element)(void*, DOM::Element*))
 {
-    auto& form_element = as<HTMLFormElement>(*Bindings::wrappable_impl_from(JS::HostABI::object_from_abi(form)));
-    for (auto& element : form_submittable_elements(form_element))
+    for (auto& element : form_submittable_elements(form))
         on_element(elements, element.ptr());
 }
 

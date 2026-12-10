@@ -15,6 +15,7 @@ use super::hooks::InsertionKind;
 use super::hooks::ParserInserter;
 use super::id_map;
 use super::links;
+use super::links::SubtreeRoots;
 use super::mutation_observers::queue_a_tree_mutation_record;
 use super::node::NodeCell;
 use super::node_class::NODE_CLASS_HAS_POST_CONNECTION_STEPS;
@@ -27,6 +28,8 @@ use super::remove::remove_all_children;
 use super::rooted_nodes::RootedNodeListCore;
 use super::rooted_nodes::RootedNodes;
 use super::slots::assign_slots_after_linking;
+use super::steps::connecting_element_insertion_steps_do_nothing;
+use super::steps::connecting_text_insertion_steps_do_nothing;
 use super::steps::insertion_steps_do_nothing;
 use super::tree::for_each_shadow_including_inclusive_descendant;
 use super::tree_version::bump_dom_tree_version;
@@ -177,12 +180,17 @@ fn insert_nodes<I: Inserter>(
         // 1. Adopt node into parent’s node document.
         adopt(main_thread, node, parent.document());
 
-        // AD-HOC: A document leaves out a child it does not allow, as DOM::Document::is_child_allowed() says, where
-        //         the parser appends one.
+        // AD-HOC: A document leaves out a child it does not allow where the parser appends one.
         if child.is_some() || document_allows_child(parent, node) {
             // 2. If child is null, then append node to parent’s children.
             // 3. Otherwise, insert node into parent’s children before child’s index.
-            links::insert_child(main_thread, parent, node, child);
+            links::insert_child_with_subtree_roots(
+                main_thread,
+                parent,
+                node,
+                child,
+                subtree_roots_for_insertion(parent),
+            );
 
             // 4. If parent is a shadow host whose shadow root’s slot assignment is "named" and node is a slottable,
             //    then assign a slot for node.
@@ -209,7 +217,13 @@ fn insert_nodes<I: Inserter>(
         if I::KIND == InsertionKind::Dom && parent.is_connected() {
             hooks::inserted_into_connected_children(main_thread, parent, node, &mut any_node_has_post_connection_steps);
         } else {
-            run_insertion_steps_for_subtree::<I>(main_thread, node, &mut any_node_has_post_connection_steps);
+            run_insertion_steps_for_subtree::<I>(
+                main_thread,
+                node,
+                false,
+                false,
+                &mut any_node_has_post_connection_steps,
+            );
         }
     }
 
@@ -274,6 +288,23 @@ fn insert_nodes<I: Inserter>(
     bump_dom_tree_version(main_thread, parent);
 }
 
+/// Which nodes of the subtree of a node that is about to join `parent`'s children take `parent`'s root as their root as
+/// it is linked.
+///
+/// OPTIMIZATION: The walk that connects a subtree that joins a connected parent visits every node of it, and gives each
+///               its new root on the way, see run_insertion_steps_for_subtree(), where nothing reads the root of a node
+///               below the subtree's root before the walk. Of the steps between the two, those of slots do nothing
+///               where parent is no shadow host and its root is no shadow root. The callback for the DOM's insertions
+///               into a connected parent gives the nodes their root itself before it does anything that could read
+///               it, see RustDOMHooks::inserted_into_connected_children() in DOM/Node.cpp.
+#[inline(always)]
+fn subtree_roots_for_insertion(parent: NodeRef) -> SubtreeRoots {
+    if parent.is_connected() && parent.shadow_root().is_none() && !parent.root().is_shadow_root() {
+        return SubtreeRoots::RootOnly;
+    }
+    SubtreeRoots::All
+}
+
 /// Whether `parent` allows `node` as its last child, which every node but a document does for every node it can be
 /// given: a document allows a comment, a processing instruction, and a doctype or an element where it has none yet.
 #[inline(always)]
@@ -306,11 +337,15 @@ fn is_html_li_element(node: NodeRef) -> bool {
 }
 
 /// Step 7.7 of inserting nodes: the walk over the shadow-including inclusive descendants of `node`, which has just
-/// joined its parent's children.
+/// joined its parent's children, inside the C++ scope that serves the insertion steps of the subtree where
+/// `in_subtree_insertion_scope` says so, see hooks::inserted_into_connected_children(). Inside the scope,
+/// `content_blocker_has_cosmetic_rules` says whether the content blocker has cosmetic rules.
 /// https://dom.spec.whatwg.org/#concept-node-insert
 fn run_insertion_steps_for_subtree<I: Inserter>(
     main_thread: &mut MainThread<'_>,
     node: NodeRef,
+    in_subtree_insertion_scope: bool,
+    content_blocker_has_cosmetic_rules: bool,
     any_node_has_post_connection_steps: &mut bool,
 ) {
     // 7. For each shadow-including inclusive descendant inclusiveDescendant of node, in shadow-including tree order:
@@ -332,7 +367,11 @@ fn run_insertion_steps_for_subtree<I: Inserter>(
     //     run, since those can ask about nodes that come later in the subtree.
     let connects = node.parent().is_some_and(|parent| parent.is_connected());
     if connects {
+        let (old_root, root) = (node.pointer(), node.core().root());
         for_each_shadow_including_inclusive_descendant(node, &mut |inclusive_descendant| {
+            // NB: The nodes below node take its root here where linking left them their old one, see
+            //     subtree_roots_for_insertion().
+            links::settle_root(inclusive_descendant, old_root, root);
             inclusive_descendant.core().set_connected_by_insertion();
             id_map::element_connected(main_thread, inclusive_descendant);
         });
@@ -354,8 +393,29 @@ fn run_insertion_steps_for_subtree<I: Inserter>(
                 inclusive_descendant.core().take_awaits_connection_steps();
             }
         }
-        // OPTIMIZATION: The cores tell which nodes the insertion steps have nothing to do for, see steps.rs.
-        if insertion_steps_do_nothing(inclusive_descendant) {
+        // OPTIMIZATION: The cores tell which nodes the insertion steps have nothing to do for, see steps.rs. A node that
+        //               awaits its connection steps is connected, and the insertion steps of a connected node always
+        //               have something to do.
+        if !connects && insertion_steps_do_nothing(inclusive_descendant) {
+            return;
+        }
+        // OPTIMIZATION: The cores also tell which Text nodes below the root of a subtree that connects inside the scope
+        //               the insertion steps have nothing to do for, see steps.rs. Such a node has no post-connection
+        //               steps.
+        if connects
+            && in_subtree_insertion_scope
+            && inclusive_descendant != node
+            && connecting_text_insertion_steps_do_nothing(inclusive_descendant)
+        {
+            return;
+        }
+        // OPTIMIZATION: The same goes for plain HTML elements, with what the scope knows of the content blocker. Such an
+        //               element has no post-connection steps either.
+        if connects
+            && in_subtree_insertion_scope
+            && inclusive_descendant != node
+            && connecting_element_insertion_steps_do_nothing(inclusive_descendant, content_blocker_has_cosmetic_rules)
+        {
             return;
         }
         hooks::run_insertion_steps::<I>(main_thread, inclusive_descendant);
@@ -411,16 +471,27 @@ pub unsafe extern "C" fn rust_dom_parser_insert(parent: &NodeCell, node: &NodeCe
 
 /// Runs step 7.7 of inserting nodes for `node`, which has just joined its parent's children, setting
 /// `any_node_has_post_connection_steps` if a node it connected awaits its post-connection steps, for the callback of
-/// InsertionKind::Dom that serves step 7 for a node.
+/// InsertionKind::Dom that serves step 7 for a node. `content_blocker_has_cosmetic_rules` says whether the content
+/// blocker has cosmetic rules.
 ///
 /// # Safety
 ///
 /// The node must be live, and the call must be made on the main thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_dom_run_insertion_steps(node: &NodeCell, any_node_has_post_connection_steps: &mut bool) {
+pub unsafe extern "C" fn rust_dom_run_insertion_steps(
+    node: &NodeCell,
+    content_blocker_has_cosmetic_rules: bool,
+    any_node_has_post_connection_steps: &mut bool,
+) {
     // SAFETY: Guaranteed by the caller.
     let mut main_thread = unsafe { main_thread() };
     // SAFETY: The node is live.
     let node = unsafe { NodeRef::from_cell(node, &main_thread) };
-    run_insertion_steps_for_subtree::<DomInserter>(&mut main_thread, node, any_node_has_post_connection_steps);
+    run_insertion_steps_for_subtree::<DomInserter>(
+        &mut main_thread,
+        node,
+        true,
+        content_blocker_has_cosmetic_rules,
+        any_node_has_post_connection_steps,
+    );
 }

@@ -437,6 +437,40 @@ Optional<AppKitScrollMomentumTransition> take_appkit_scroll_momentum_transition_
     return {};
 }
 
+// AppKit can only track a swipe from a scroll event of fingers that are still on the touchpad. Qt delivers wheel events
+// after AppKit dispatched them, and the page answers later still, so the event has to be kept until then. Each gesture
+// is numbered, so that an answer that comes after another gesture began does not take that one over.
+static NSEvent* s_latest_scroll_event_of_fingers = nil;
+static u64 s_current_scroll_gesture = 0;
+static u64 s_current_scroll_gesture_began_at = 0;
+
+static void record_appkit_scroll_event_of_fingers(NSEvent* event)
+{
+    if (event.type != NSEventTypeScrollWheel)
+        return;
+    if (event.phase == NSEventPhaseBegan) {
+        ++s_current_scroll_gesture;
+        s_current_scroll_gesture_began_at = qt_timestamp_for_appkit_event(event);
+    }
+    bool fingers_are_scrolling = event.phase == NSEventPhaseBegan || event.phase == NSEventPhaseChanged;
+    [s_latest_scroll_event_of_fingers release];
+    s_latest_scroll_event_of_fingers = fingers_are_scrolling ? [event retain] : nil;
+}
+
+// AppKit may have dispatched the scroll events of the next gesture by the time Qt delivers a wheel event, so the wheel
+// event's time tells which gesture it is of. Any gesture before the current one will not match a swipe to track.
+u64 appkit_scroll_gesture_of(QWheelEvent const& wheel_event)
+{
+    if (static_cast<u64>(wheel_event.timestamp()) < s_current_scroll_gesture_began_at)
+        return s_current_scroll_gesture - 1;
+    return s_current_scroll_gesture;
+}
+
+void* latest_appkit_scroll_event_of_fingers_in(u64 gesture)
+{
+    return gesture == s_current_scroll_gesture ? s_latest_scroll_event_of_fingers : nil;
+}
+
 class LadybirdAppKitEventCaptureFilter final : public QAbstractNativeEventFilter {
 public:
     AK_ALLOC_WITH_KMALLOC;
@@ -449,6 +483,7 @@ public:
         auto* event = static_cast<NSEvent*>(message);
         follow_mouse_while_inactive(event);
         record_appkit_scroll_momentum_transition(event);
+        record_appkit_scroll_event_of_fingers(event);
 
         if (perform_force_click_look_up(event))
             return true;
@@ -571,10 +606,25 @@ static NSScreen* appkit_screen_of_window(QWidget& widget)
     return screen;
 }
 
-bool appkit_window_screen_shows_high_dynamic_range(QWidget& widget)
+Optional<float> appkit_window_screen_high_dynamic_range_headroom(QWidget& widget)
 {
     auto* screen = appkit_screen_of_window(widget);
-    return screen != nil && screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.0;
+    if (screen == nil || screen.maximumPotentialExtendedDynamicRangeColorComponentValue <= 1.0)
+        return {};
+    return max(1.f, static_cast<float>(screen.maximumExtendedDynamicRangeColorComponentValue));
+}
+
+Function<void()> observe_appkit_screen_parameters_changes(QObject& object, void (*callback)(QObject&))
+{
+    QPointer<QObject> receiver(&object);
+    auto observer = [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
+                                                                    object:nil
+                                                                     queue:NSOperationQueue.mainQueue
+                                                                usingBlock:^(NSNotification*) {
+                                                                    if (receiver)
+                                                                        callback(*receiver);
+                                                                }];
+    return [observer] { [NSNotificationCenter.defaultCenter removeObserver:observer]; };
 }
 
 Optional<u64> appkit_display_id_for_window(QWidget& widget)

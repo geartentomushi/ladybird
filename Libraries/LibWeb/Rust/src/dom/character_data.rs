@@ -44,7 +44,7 @@ use ak::Utf16StringUnits;
 crate::stage::main_thread_ffi_entries!(without_host);
 
 /// The data `data` with `count` code units from `offset` on replaced by `replacement`.
-fn replaced_data(
+pub(crate) fn replaced_data(
     data: &Utf16StringUnits<'_>,
     offset: usize,
     count: usize,
@@ -63,8 +63,8 @@ fn replaced_data(
             Utf16(units) => code_units.extend_from_slice(&units[range]),
         }
     }
-    let data_length = units_length(data);
-    let replacement_length = units_length(replacement);
+    let data_length = data.len();
+    let replacement_length = replacement.len();
     let mut code_units = Vec::with_capacity(data_length - count + replacement_length);
     push(&mut code_units, data, 0..offset);
     push(&mut code_units, replacement, 0..replacement_length);
@@ -72,18 +72,10 @@ fn replaced_data(
     ak::Utf16String::from_utf16(&code_units)
 }
 
-#[inline(always)]
-fn units_length(units: &Utf16StringUnits<'_>) -> usize {
-    match units {
-        Utf16StringUnits::Ascii(units) | Utf16StringUnits::Latin1(units) => units.len(),
-        Utf16StringUnits::Utf16(units) => units.len(),
-    }
-}
-
 /// https://dom.spec.whatwg.org/#concept-cd-replace
 /// Answers false where it throws an "IndexSizeError" DOMException. `data_string` is a string with the code units of
 /// `data`, where the caller has one, which a replacement of the whole data shares.
-pub(super) fn replace_data(
+pub(crate) fn replace_data(
     main_thread: &mut MainThread<'_>,
     node: NodeRef,
     offset: usize,
@@ -96,7 +88,7 @@ pub(super) fn replace_data(
     let old_units = unsafe { (*field).units() };
 
     // 1. Let length be node's length.
-    let length = units_length(&old_units);
+    let length = old_units.len();
 
     // 2. If offset is greater than length, then throw an "IndexSizeError" DOMException.
     if offset > length {
@@ -113,7 +105,7 @@ pub(super) fn replace_data(
     // 5. Insert data into node's data after offset code units.
     // 6. Let deleteOffset be offset + data's length.
     // 7. Starting from deleteOffset code units, remove count code units from node's data.
-    let data_length = units_length(&data);
+    let data_length = data.len();
     let new_data = match data_string {
         Some(data_string) if offset == 0 && count == length => data_string.to_utf16_string(),
         _ => replaced_data(&old_units, offset, count, &data),
@@ -203,7 +195,7 @@ pub(super) fn replace_data(
 ///
 /// The code units must be live for the lifetime the caller picks.
 #[inline(always)]
-pub(super) unsafe fn units_of_view<'a>(latin1: *const u8, utf16: *const u16, length: usize) -> Utf16StringUnits<'a> {
+pub(crate) unsafe fn units_of_view<'a>(latin1: *const u8, utf16: *const u16, length: usize) -> Utf16StringUnits<'a> {
     // SAFETY: Guaranteed by the caller.
     unsafe {
         match latin1.is_null() {
@@ -275,7 +267,7 @@ pub(super) fn substring_data(
     let units = data.units();
 
     // 1. Let length be node's length.
-    let length = units_length(&units);
+    let length = units.len();
 
     // 2. If offset is greater than length, then throw an "IndexSizeError" DOMException.
     if offset > length {
@@ -289,7 +281,7 @@ pub(super) fn substring_data(
 /// https://dom.spec.whatwg.org/#concept-cd-substring
 pub(super) fn substring_of_data(data: &StringField, offset: usize, count: usize) -> ak::Utf16String {
     let units = data.units();
-    let length = units_length(&units);
+    let length = units.len();
     // 3. If offset + count is greater than length, return a string whose value is the code units from the offsetth
     //    code unit to the end of node's data, and then return.
     // 4. Return a string whose value is the code units from the offsetth code unit to the offset+countth code unit in
@@ -333,7 +325,7 @@ pub(super) fn split_text_after_checking_offset(
 ) -> Option<NodeRef> {
     // 3. Let count be length minus offset.
     let data = node.read(main_thread).data();
-    let count = units_length(&data.units()) - offset;
+    let count = data.units().len() - offset;
 
     // 4. Let new data be the result of substringing data with node node, offset offset, and count count.
     let new_data = substring_of_data(data, offset, count);
@@ -406,7 +398,7 @@ fn contiguous_exclusive_text_nodes_excluding_itself(node: NodeRef) -> impl Itera
 /// https://dom.spec.whatwg.org/#concept-node-length
 #[inline(always)]
 fn length_of(main_thread: &MainThread<'_>, node: NodeRef) -> usize {
-    units_length(&node.read(main_thread).data().units())
+    node.read(main_thread).data().units().len()
 }
 
 /// https://dom.spec.whatwg.org/#dom-node-normalize

@@ -85,7 +85,7 @@ void FetchEventAbortSignal::abort(Optional<HTML::IPCSerializationRecord> const& 
 
 static void signal_fetch_event_abort(DOM::AbortSignal& signal, ServiceWorkerGlobalScope& scope, Optional<IPC::MessageDataType> reason)
 {
-    auto& realm = scope.realm();
+    auto& realm = Bindings::main_world_realm(scope);
     Optional<HTML::IPCSerializationRecord> record;
     if (reason.has_value())
         record = HTML::IPCSerializationRecord { reason.release_value() };
@@ -97,8 +97,8 @@ void FetchEventAbortSignal::follow(DOM::AbortSignal& signal, ServiceWorkerGlobal
     static thread_local u64 next_token = 0;
     auto token = next_token++;
     auto step = GC::create_function(GC::Heap::the(), GC::captures(signal, scope), [](auto& signal, auto& scope, SerializedReason reason) {
-        HTML::queue_global_task(HTML::Task::Source::Networking, scope.realm().global_object(), GC::create_function(GC::Heap::the(), GC::captures(signal, scope, move(reason)), [](auto& signal, auto& scope, auto& reason) {
-            HTML::TemporaryExecutionContext context { scope.realm(), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+        HTML::queue_global_task(HTML::Task::Source::Networking, Bindings::main_world_realm(scope).global_object(), GC::create_function(GC::Heap::the(), GC::captures(signal, scope, move(reason)), [](auto& signal, auto& scope, auto& reason) {
+            HTML::TemporaryExecutionContext context { Bindings::main_world_realm(scope), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
             signal_fetch_event_abort(signal, scope, move(reason));
         }));
     });

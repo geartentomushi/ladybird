@@ -1,0 +1,3 @@
+Legend display: block
+Legend transitions: 0
+Control transitions: 1

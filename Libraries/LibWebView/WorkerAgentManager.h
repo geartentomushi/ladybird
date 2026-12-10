@@ -90,6 +90,15 @@ public:
 
     // A process goes on without pages for as long as it runs a shared worker, as the worker's owners can be anywhere.
     bool hosts_shared_worker(WebContentClient const&) const;
+    void set_navigation_service_worker_registration(WebContentClient&, URL::URL, bool);
+    void set_navigation_service_worker_active(WebContentClient&, Web::HTML::WorkerAgentOwnerToken, bool);
+    struct NavigationServiceWorker {
+        WebContentClient& host;
+        URL::URL scope;
+        Web::HTML::WorkerAgentOwnerToken owner_token;
+    };
+    Optional<NavigationServiceWorker> navigation_service_worker_for(BrowsingSession const&, URL::URL const&);
+    void forget_navigation_service_workers(WebContentClient&);
 
     size_t client_count() const { return m_agents.size(); }
 
@@ -114,6 +123,7 @@ private:
         RequestServerSiteBindings const& request_server_site_bindings;
         bool may_read_local_files { false };
         bool has_cross_site_ancestor { false };
+        bool is_window_thread { false };
     };
     void register_dedicated_worker(DedicatedWorkerOwner const&, CanonicalEnvironmentSettingsObject const& outside_settings, Web::HTML::WorkerAgentStartRequest, IPC::TransportHandle worker_transport);
 
@@ -135,6 +145,7 @@ private:
     void shared_worker_did_close(Web::HTML::WorkerAgentId);
     void worker_did_die(Web::HTML::WorkerAgentId);
     void worker_thread_did_exit(WebWorkerClient&);
+    void remove_navigation_service_worker(WebWorkerClient&);
 
     enum class AgentRemovalCause {
         OwnerSetEmptied,
@@ -168,6 +179,12 @@ private:
     // A worker counts toward the workers of its top-level site until its thread closes its connection as it ends, also
     // once its agent is gone.
     Vector<NonnullRefPtr<WebWorkerClient>> m_clients;
+    Vector<WebWorkerClient*> m_navigation_service_workers;
+    struct NavigationServiceWorkerRegistration {
+        WeakPtr<WebContentClient> host;
+        URL::URL scope;
+    };
+    Vector<NavigationServiceWorkerRegistration> m_navigation_service_worker_registrations;
 
     Web::HTML::WorkerAgentId m_next_agent_id { 0 };
     HashMap<Web::HTML::WorkerAgentId, WorkerAgent> m_agents;

@@ -5,62 +5,26 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <LibGC/Heap.h>
-#include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/WorkerGlobalScope.h>
 #include <LibWeb/HTML/WorkerNavigator.h>
-#include <LibWeb/PermissionsAPI/Permissions.h>
+#include <LibWeb/ServiceWorker/ServiceWorkerContainer.h>
 
 namespace Web::HTML {
 
-GC_DEFINE_ALLOCATOR(WorkerNavigator);
+extern "C" {
+// Defined in Bindings/Rust/src/html/worker_navigator.rs.
+void* web_rust_worker_navigator_create(WorkerGlobalScope*);
+ServiceWorker::ServiceWorkerContainer* web_rust_worker_navigator_service_worker(WorkerNavigator*, EnvironmentSettingsObject*);
+}
 
 GC::Ref<WorkerNavigator> WorkerNavigator::create(WorkerGlobalScope& global_scope)
 {
-    return GC::Heap::the().allocate<WorkerNavigator>(global_scope);
+    return *static_cast<WorkerNavigator*>(web_rust_worker_navigator_create(&global_scope));
 }
 
-WorkerNavigator::WorkerNavigator(WorkerGlobalScope& global_scope)
-    : m_global_scope(global_scope)
+GC::Ref<ServiceWorker::ServiceWorkerContainer> WorkerNavigator::service_worker(EnvironmentSettingsObject& settings)
 {
-}
-
-WorkerNavigator::~WorkerNavigator() = default;
-
-void WorkerNavigator::visit_edges(GC::Cell::Visitor& visitor)
-{
-    Base::visit_edges(visitor);
-    visit_navigator_id_edges(visitor);
-    visitor.visit(m_global_scope);
-    visitor.visit(m_media_capabilities);
-    visitor.visit(m_service_worker_container);
-    visitor.visit(m_permissions);
-}
-
-EnvironmentSettingsObject& WorkerNavigator::navigator_storage_settings_object() const
-{
-    return relevant_settings_object(*m_global_scope);
-}
-
-GC::Ref<MediaCapabilitiesAPI::MediaCapabilities> WorkerNavigator::media_capabilities()
-{
-    if (!m_media_capabilities)
-        m_media_capabilities = MediaCapabilitiesAPI::MediaCapabilities::create();
-    return *m_media_capabilities;
-}
-
-GC::Ref<ServiceWorker::ServiceWorkerContainer> WorkerNavigator::service_worker()
-{
-    if (!m_service_worker_container)
-        m_service_worker_container = ServiceWorker::ServiceWorkerContainer::create(relevant_settings_object(*m_global_scope));
-    return *m_service_worker_container;
-}
-
-GC::Ref<PermissionsAPI::Permissions> WorkerNavigator::permissions()
-{
-    if (!m_permissions)
-        m_permissions = PermissionsAPI::Permissions::create();
-    return *m_permissions;
+    return *web_rust_worker_navigator_service_worker(this, &settings);
 }
 
 }

@@ -19,7 +19,7 @@ use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::event_target::{CppEvent, CppEventTarget, GetTheParent};
 use crate::bindings::global_object::window_or_worker_global_scope_from_global_object;
 use crate::bindings::interface::{Inherits, InterfaceCell, Ref, Wrappable, allocate, cell_into_abi};
-use crate::bindings::promise::{TaskSource, exception_value, queue_a_global_task};
+use crate::bindings::promise::{OnceSteps, TaskSource, exception_value, queue_a_global_task};
 use crate::bindings::{CallContext, Exception, WebIdlResult};
 use crate::scheduling::task_signal::TaskSignal;
 
@@ -51,6 +51,7 @@ impl CppAbortAlgorithm {
 pub(crate) enum AbortAlgorithm {
     Cpp(CppAbortAlgorithm),
     Rust(Gc<NativeFunction>),
+    Steps(OnceSteps),
 }
 
 impl AbortAlgorithm {
@@ -62,6 +63,7 @@ impl AbortAlgorithm {
                 let result = call(vm, Value::from_object(*algorithm), Value::UNDEFINED, &[]);
                 assert!(result.is_ok() || vm.interrupt_requested());
             }
+            Self::Steps(steps) => steps.run(vm),
         }
     }
 }
@@ -445,11 +447,11 @@ pub extern "C" fn web_rust_abort_signal_reason(signal: &InterfaceCell) -> u64 {
 /// Adds a C++ abort algorithm and returns its identifier if the signal accepts it.
 #[unsafe(no_mangle)]
 pub extern "C" fn web_rust_abort_signal_add_abort_algorithm(
-    vm: &Vm,
     signal: &InterfaceCell,
     algorithm: &LentCppCell<cpp_class::AbortAlgorithm>,
     id: &mut u64,
 ) -> bool {
+    let vm = signal.vm();
     let signal = AnyAbortSignal::from_cell(signal);
     let algorithm = AbortAlgorithm::Cpp(CppAbortAlgorithm::from_lent(algorithm));
     let Some(algorithm_id) = signal.add_abort_algorithm(vm, algorithm) else {
@@ -461,15 +463,14 @@ pub extern "C" fn web_rust_abort_signal_add_abort_algorithm(
 
 /// Removes the abort algorithm with the identifier.
 #[unsafe(no_mangle)]
-pub extern "C" fn web_rust_abort_signal_remove_abort_algorithm(vm: &Vm, signal: &InterfaceCell, id: u64) {
-    AnyAbortSignal::from_cell(signal).remove_abort_algorithm(vm, id);
+pub extern "C" fn web_rust_abort_signal_remove_abort_algorithm(signal: &InterfaceCell, id: u64) {
+    AnyAbortSignal::from_cell(signal).remove_abort_algorithm(signal.vm(), id);
 }
 
 /// Signals abort with the reason in the realm.
 #[unsafe(no_mangle)]
-pub extern "C" fn web_rust_abort_signal_signal_abort(vm: &Vm, signal: &InterfaceCell, reason: Value, realm: Gc<Realm>) {
-    let signal = AnyAbortSignal::from_cell(signal);
-    signal.signal_abort(vm, Some(reason), realm);
+pub extern "C" fn web_rust_abort_signal_signal_abort(signal: &InterfaceCell, reason: Value, realm: Gc<Realm>) {
+    AnyAbortSignal::from_cell(signal).signal_abort(signal.vm(), Some(reason), realm);
 }
 
 /// Creates a dependent AbortSignal from the signals.

@@ -21,7 +21,7 @@ jobs:
     permissions:
       contents: read
     container:
-      image: ghcr.io/ladybirdbrowser/ladybird-ci:2026.11.21
+      image: ghcr.io/ladybirdbrowser/ladybird-ci:2026.12.01
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -61,7 +61,7 @@ jobs:
     runs-on: ${{ github.repository == 'LadybirdBrowser/ladybird' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     if: github.repository == 'LadybirdBrowser/ladybird' || github.repository == 'geartentomushi/ladybird'
     container:
-      image: ghcr.io/ladybirdbrowser/ladybird-ci:2026.11.21
+      image: ghcr.io/ladybirdbrowser/ladybird-ci:2026.12.01
 
     steps:
       - uses: actions/checkout@v7.0.1

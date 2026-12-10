@@ -12,11 +12,11 @@
 #include <AK/Utf16FlyString.h>
 #include <AK/Utf16String.h>
 #include <AK/Vector.h>
+#include <LibCamera/Forward.h>
 #include <LibCamera/StreamRequest.h>
 #include <LibGC/Forward.h>
 #include <LibGC/Root.h>
 #include <LibGC/Weak.h>
-#include <LibJS/Forward.h>
 #include <LibWeb/Bindings/MediaStreamConstraints.h>
 #include <LibWeb/DOM/EventTarget.h>
 #include <LibWeb/DOM/IDLEventListener.h>
@@ -38,9 +38,20 @@ struct DeviceIdConstraint final {
     bool is_required { false };
 };
 
+struct GroupIdConstraint final {
+    Optional<Vector<Utf16String>> exact;
+    Vector<Utf16String> ideal;
+};
+
+struct AudioRequest final {
+    Optional<DeviceIdConstraint> device_id_constraint;
+    GroupIdConstraint group_id_constraint;
+};
+
 // What a getUserMedia() call wants of its "video": which camera, and what to ask it for.
 struct VideoRequest final {
     Optional<DeviceIdConstraint> device_id_constraint;
+    GroupIdConstraint group_id_constraint;
     Camera::StreamRequest stream_request;
     // What the constraints require of the track's settings, which the camera is only asked to come close to.
     decltype(MediaTrackConstraints::width) width;
@@ -61,6 +72,8 @@ public:
     HTML::Window& window() const { return m_window; }
     // getUserMedia() waits while the page lacks system focus, and the Window sees no event when that changes.
     void system_focus_changed();
+    // Whether a track of the camera or the microphone is live.
+    bool is_capturing() const;
 
     [[nodiscard]] static GC::Ref<MediaDevices> create(HTML::Window&);
     void stop_all_sources();
@@ -68,9 +81,6 @@ public:
     MediaTrackSupportedConstraints get_supported_constraints();
     void enumerate_devices(GC::Ref<WebIDL::Promise>);
     void get_user_media(Optional<MediaStreamConstraints> const& constraints, GC::Ref<WebIDL::Promise>);
-
-    void set_ondevicechange(WebIDL::CallbackType* event_handler);
-    WebIDL::CallbackType* ondevicechange();
 
 private:
     struct StoredDevice final {
@@ -83,7 +93,7 @@ private:
 
     struct PendingGetUserMediaRequest final {
         GC::Ref<WebIDL::Promise> promise;
-        Optional<DeviceIdConstraint> device_id_constraint;
+        AudioRequest audio_request;
         bool audio_requested { true };
         Optional<VideoRequest> video_request;
 
@@ -110,17 +120,18 @@ private:
     bool has_live_device_of_kind(Utf16FlyString const& kind) const;
     void set_device_information_exposure(bool audio_requested, bool video_requested, bool value);
     void queue_enumerate_devices_task(GC::Ref<WebIDL::Promise>);
-    void queue_get_user_media_task(GC::Ref<WebIDL::Promise>, Optional<DeviceIdConstraint>, Optional<VideoRequest>);
-    void start_get_user_media(GC::Ref<WebIDL::Promise>, bool audio_requested, Optional<DeviceIdConstraint>, Optional<VideoRequest>);
+    void queue_get_user_media_task(GC::Ref<WebIDL::Promise>, AudioRequest, Optional<VideoRequest>);
+    void start_get_user_media(GC::Ref<WebIDL::Promise>, bool audio_requested, AudioRequest, Optional<VideoRequest>);
     // Resolves the promise with the stream, once it has the track of a camera if one was asked for.
     void finish_get_user_media(GC::Ref<WebIDL::Promise>, GC::Ref<MediaStream>, Optional<VideoRequest>);
     void acquire_video_track(GC::Ref<WebIDL::Promise>, GC::Ref<MediaStream>, VideoRequest);
+    void try_video_candidates(GC::Ref<WebIDL::Promise>, GC::Ref<MediaStream>, VideoRequest, Vector<Camera::DeviceInfo>, Optional<StringView> failed_constraint);
     // Rejects the promise and stops any tracks acquired before the failure.
     void fail_get_user_media(WebIDL::Promise&, MediaStream&, GC::Ref<WebIDL::DOMException>);
     void process_pending_enumerate_devices_requests();
     void process_pending_get_user_media_requests();
     GC::RootVector<GC::Ref<MediaDeviceInfo>> create_list_of_device_info_objects(Vector<StoredDevice> const& device_list);
-    void run_device_change_notification_steps(Vector<StoredDevice> const& device_list);
+    void run_device_change_notification_steps(Vector<StoredDevice> const& device_list, GC::RootVector<GC::Ref<MediaDeviceInfo>> const& last_exposed_devices);
     static Vector<StoredDevice> current_device_snapshot();
     void did_observe_audio_device_cache_update();
     void did_observe_camera_device_list_update();
@@ -140,7 +151,11 @@ private:
     void end_tracks(GC::RootVector<GC::Ref<MediaStreamTrack>>);
     virtual void visit_edges(Cell::Visitor&) override;
 
+    ByteString device_id_salt();
+
     GC::Ref<HTML::Window> m_window;
+    ByteString m_fallback_device_id_salt;
+    ByteString m_group_id_salt;
 
     // https://w3c.github.io/mediacapture-main/#mediadevices
     // [[devicesLiveMap]]
@@ -168,5 +183,5 @@ private:
 
 }
 
-GC_UNTRACED_CAPTURE(Web::MediaCapture::DeviceIdConstraint);
+GC_UNTRACED_CAPTURE(Web::MediaCapture::AudioRequest);
 GC_UNTRACED_CAPTURE(Web::MediaCapture::VideoRequest);

@@ -39,9 +39,9 @@ pub enum MaskLayerSet {
 pub(crate) struct SvgResourceWalk {
     pub enclosing_context: ContextRef,
     pub draws_clip_path_geometry: bool,
-    // The rect of the walk's recorded space that whatever consumes the resource clips it to: the mask
-    // region or the pattern tile. Clipping the resource's groups to it bounds their ink, filters
-    // included, without changing what they draw.
+    // The rect of the recording's space, outside any group recorded under a transform, that whatever consumes the
+    // resource clips it to: the mask region or the pattern tile. Clipping the resource's groups to it bounds their
+    // ink, filters included, without changing what they draw.
     pub consumer_clip_rect: FloatRect,
 }
 
@@ -338,7 +338,13 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 self.source,
                 resource_box,
             );
-        let mut content_units_transform_in_recorded_space = if content_units_object_bbox {
+        let target_is_css_box = self
+            .source
+            .node_kind_if_live(target)
+            .is_some_and(|kind| !crate::painting::style_queries::kind_is_svg_element_box(kind));
+        let mut content_units_transform_in_recorded_space = if target_is_css_box && draws_clip_path_geometry {
+            crate::painting::svg_masking::css_box_clip_path_content_transform(self.source, target, resource_box)
+        } else if content_units_object_bbox {
             crate::painting::svg_masking::object_bounding_box_content_units_transform(self.source, resource_box)
         } else {
             AffineTransform::identity()
@@ -347,11 +353,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
         content_units_transform_in_recorded_space =
             scale_affine_for_device_pixels(content_units_transform_in_recorded_space, device_scale);
         let mut target_to_enclosing_space = target_to_enclosing_space;
-        if self
-            .source
-            .node_kind_if_live(target)
-            .is_some_and(|kind| !crate::painting::style_queries::kind_is_svg_element_box(kind))
-        {
+        if target_is_css_box {
             // A CSS box records in absolute layout pixels.
             let origin = crate::painting::paintable_geometry::absolute_border_box_rect(self.source, target).location();
             target_to_enclosing_space = multiply_affine(
@@ -692,7 +694,12 @@ impl<O: Observer> PaintRecorder<'_, O> {
                         &transformed_rect_path(viewport_to_recorded_space, rect),
                         libgfx_rust::WindingRule::Nonzero,
                     )]);
-                viewport_to_recorded_space.map_rect(rect)
+                let viewport_in_recorded_space = viewport_to_recorded_space.map_rect(rect);
+                self.recorder
+                    .enclosing_group_transform()
+                    .map_or(viewport_in_recorded_space, |to_outer_space| {
+                        to_outer_space.map_rect(viewport_in_recorded_space)
+                    })
             });
         let consumer_clip = viewport_clip
             .or_else(|| self.svg_resource_walk.map(|walk| walk.consumer_clip_rect))
@@ -850,10 +857,41 @@ impl<O: Observer> PaintRecorder<'_, O> {
                     *winding_rule,
                 )]);
         }
-        let effects_group = facts
-            .effects_data()
-            .map(|effects| (self.recorder.begin_isolated_group(), effects));
+        let effects_group = facts.effects_data().map(|effects| {
+            // A filter's lengths are in the box's own coordinate system, so its group runs under the box's transform.
+            if effects.filter.is_some() && !to_enclosing_space.is_identity() {
+                let group = self.recorder.begin_isolated_group_under_transform(to_enclosing_space);
+                to_enclosing_space = AffineTransform::identity();
+                return (group, effects);
+            }
+            (self.recorder.begin_isolated_group(), effects)
+        });
+        let consumer_clip_rect = self
+            .recorder
+            .enclosing_group_transform()
+            .and_then(AffineTransform::inverse)
+            .map_or(walk.consumer_clip_rect, |to_group_space| {
+                to_group_space.map_rect(walk.consumer_clip_rect)
+            });
 
+        // NB: The clipping path that clips a <clipPath> applies to the element the <clipPath> clips, in its user space,
+        //     not in the space objectBoundingBox content units give the <clipPath>'s content.
+        let mut masks_to_enclosing_space = to_enclosing_space;
+        if self.source.node_kind_if_live(svg_box) == Some(NodeKind::SVGClipBox)
+            && crate::painting::paintable_geometry::committed_svg_resource_content_units_are_object_bounding_box(
+                self.source,
+                svg_box,
+            )
+        {
+            let mut content_units_transform =
+                crate::painting::svg_masking::object_bounding_box_content_units_transform(self.source, svg_box);
+            let device_scale = self.inputs.device_pixels_per_css_pixel as f32;
+            content_units_transform.values[4] *= device_scale;
+            content_units_transform.values[5] *= device_scale;
+            if let Some(inverse) = content_units_transform.inverse() {
+                masks_to_enclosing_space = multiply_affine(masks_to_enclosing_space, inverse);
+            }
+        }
         let mut mask_groups: Vec<(OpenRecorderGroup, MaskData, usize)> = Vec::new();
         let has_layered_svg_masks = crate::painting::svg_masking::layered_mask_resources(self.source, svg_box)
             .next()
@@ -867,7 +905,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
             let clip_depth = self.recorder.ambient_inline_clip_depth();
             if mask.origin != MaskLayerOrigin::SvgClip {
                 self.recorder
-                    .push_ambient_inline_clips(&[transformed_int_rect_clip(to_enclosing_space, mask.rect)]);
+                    .push_ambient_inline_clips(&[transformed_int_rect_clip(masks_to_enclosing_space, mask.rect)]);
             }
             mask_groups.push((self.recorder.begin_isolated_group(), *mask, clip_depth));
         }
@@ -942,7 +980,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 self.record_referenced_svg_mask_or_clip_content(
                     svg_box,
                     mask.origin,
-                    to_enclosing_space,
+                    masks_to_enclosing_space,
                     walk.consumer_clip_rect,
                 );
                 if mask.origin == MaskLayerOrigin::SvgClip && self.recorder.group_mask_is_empty(&group) {
@@ -953,9 +991,9 @@ impl<O: Observer> PaintRecorder<'_, O> {
             self.recorder.finish_group_with_effects(
                 group,
                 IsolatedGroupEffects {
-                    clip_rect: walk.consumer_clip_rect,
+                    clip_rect: consumer_clip_rect,
                     clip_geometry_bounds: (mask.origin == MaskLayerOrigin::SvgClip)
-                        .then(|| to_enclosing_space.map_rect(mask.rect.to_float())),
+                        .then(|| masks_to_enclosing_space.map_rect(mask.rect.to_float())),
                     opacity: 1.0,
                     filter: None,
                     compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,
@@ -968,7 +1006,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
             self.recorder.finish_group_with_effects(
                 group,
                 IsolatedGroupEffects {
-                    clip_rect: walk.consumer_clip_rect,
+                    clip_rect: consumer_clip_rect,
                     clip_geometry_bounds: None,
                     opacity: effects.opacity,
                     filter: effects.filter,

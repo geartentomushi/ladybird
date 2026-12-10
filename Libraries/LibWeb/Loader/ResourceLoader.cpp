@@ -358,16 +358,16 @@ void ResourceLoader::handle_file_load_request(Fetch::Engine::NetworkLoadRequest&
 
     auto const& url = request.url().value();
 
-    FileRequest file_request(url.file_path(), [request, on_file, on_error, url](ErrorOr<i32> file_or_error) mutable {
+    FileRequest file_request(url.file_path(), [request, on_file, on_error, url](ErrorOr<Core::Handle> file_or_error) mutable {
         if (file_or_error.is_error()) {
             auto const message = ByteString::formatted("{}", file_or_error.error());
             on_error(message);
             return;
         }
 
-        auto const fd = file_or_error.value();
+        auto handle = file_or_error.release_value();
 
-        auto maybe_is_valid_directory = Core::Directory::is_valid_directory(fd);
+        auto maybe_is_valid_directory = Core::Directory::is_valid_directory(handle);
         if (!maybe_is_valid_directory.is_error() && maybe_is_valid_directory.value()) {
             auto maybe_response = load_file_directory_page(url);
             if (maybe_response.is_error()) {
@@ -384,7 +384,7 @@ void ResourceLoader::handle_file_load_request(Fetch::Engine::NetworkLoadRequest&
             return;
         }
 
-        auto maybe_file = Core::File::adopt_fd(fd, Core::File::OpenMode::Read);
+        auto maybe_file = Core::File::adopt_handle(move(handle), Core::File::OpenMode::Read);
         if (maybe_file.is_error()) {
             on_error(ByteString::formatted("{}", maybe_file.error()));
             return;
@@ -553,6 +553,7 @@ RefPtr<Fetch::Engine::NetworkTransportHandle> ResourceLoader::load(Fetch::Engine
 
         NetworkRequestEnd network_request_end {
             .request_id = network_transport->request_id(),
+            .transport_id = network_transport->id(),
             .total_size = total_size,
             .network_error = network_error,
         };
@@ -577,17 +578,6 @@ RefPtr<Fetch::Engine::NetworkTransportHandle> ResourceLoader::load(Fetch::Engine
     return network_transport;
 }
 
-static NonnullRefPtr<HTTP::HeaderList const> headers_with_normalized_values(HTTP::HeaderList const& headers)
-{
-    if (all_of(headers, [](auto const& header) { return HTTP::is_header_value(header.value); }))
-        return headers;
-
-    auto normalized_headers = HTTP::HeaderList::create();
-    for (auto const& header : headers)
-        normalized_headers->append_with_normalized_name({ header.name, HTTP::normalize_header_value(header.value) });
-    return normalized_headers;
-}
-
 RefPtr<Requests::Request> ResourceLoader::start_network_request(Fetch::Engine::NetworkLoadRequest const& request, Requests::RequestClient::TransferLease transfer_lease)
 {
     // FIXME: We could put this request in a queue until the client connection is re-established.
@@ -601,7 +591,7 @@ RefPtr<Requests::Request> ResourceLoader::start_network_request(Fetch::Engine::N
         ? Requests::RequestClient::CacheMissNotification::Yes
         : Requests::RequestClient::CacheMissNotification::No;
     auto originating_page_id = request.originating_page_id().map([](auto page_id) { return page_id.value(); }).value_or(0);
-    auto headers = headers_with_normalized_values(request.headers());
+    auto headers = request.headers().with_normalized_values();
     auto protocol_request = request_client->start_request(request.method(), request.url().value(), request.same_site_context(), *headers, request.body(), request.cache_mode(), request.include_credentials(), transfer_lease, {}, cache_miss_notification, originating_page_id, request.network_isolation_key());
     if (!protocol_request) {
         log_failure(request, "Failed to initiate load"sv);

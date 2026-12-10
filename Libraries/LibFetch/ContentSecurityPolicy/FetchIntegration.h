@@ -10,6 +10,7 @@
 #include <AK/Function.h>
 #include <AK/NonnullRefPtr.h>
 #include <LibFetch/Export.h>
+#include <LibHTTP/Forward.h>
 #include <LibWebCommon/ContentSecurityPolicy/Directives/Directive.h>
 
 namespace Web::Fetch::Infrastructure {
@@ -28,7 +29,7 @@ class PolicyList;
 using ViolationReporter = Function<void(NonnullRefPtr<Policy const>)>;
 
 // https://w3c.github.io/webappsec-csp/#abstract-opdef-parse-a-responses-content-security-policies
-[[nodiscard]] FETCH_API PolicyList parse_a_responses_content_security_policies(Fetch::Infrastructure::Response const&);
+[[nodiscard]] FETCH_API PolicyList parse_a_responses_content_security_policies(Fetch::Infrastructure::Response const&, HTTP::HeaderList const* exposed_headers = nullptr);
 
 // https://w3c.github.io/webappsec-csp/#report-for-request
 FETCH_API void report_content_security_policy_violations_for_request(Fetch::Infrastructure::Request const&, ViolationReporter const&);

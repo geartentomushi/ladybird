@@ -28,16 +28,16 @@ ErrorOr<FramePlaneLayout> frame_plane_layout(Gfx::IntSize size, u8 bit_depth, Su
     auto v_offset = align_up_to(u_offset + plane_sizes.u, PLANE_ALIGNMENT);
     Checked<size_t> checked_total_byte_count = v_offset;
     checked_total_byte_count += plane_sizes.v;
-    if (checked_total_byte_count.has_overflow())
-        return Error::from_string_literal("Video frame plane layout overflows");
-    auto alpha_offset = has_alpha ? align_up_to(checked_total_byte_count.value(), PLANE_ALIGNMENT) : 0;
-    auto alpha_size = has_alpha ? static_cast<size_t>(size.width()) * size.height() : 0;
-    if (has_alpha) {
+    size_t alpha_offset = 0;
+    size_t alpha_size = 0;
+    if (has_alpha && !checked_total_byte_count.has_overflow()) {
+        alpha_offset = align_up_to(checked_total_byte_count.value(), PLANE_ALIGNMENT);
+        alpha_size = plane_sizes.y;
         checked_total_byte_count = alpha_offset;
         checked_total_byte_count += alpha_size;
-        if (checked_total_byte_count.has_overflow())
-            return Error::from_string_literal("Video frame alpha plane layout overflows");
     }
+    if (checked_total_byte_count.has_overflow())
+        return Error::from_string_literal("Video frame plane layout overflows");
 
     return FramePlaneLayout {
         .y_size = plane_sizes.y,
@@ -64,6 +64,14 @@ bool VideoFrameMetadata::is_valid() const
     // No frame is made with an identity matrix on subsampled planes.
     if (color_metadata.cicp.matrix_coefficients() == MatrixCoefficients::Identity && subsampling != Subsampling::yuv444())
         return false;
+    if (alpha_type.has_value() && alpha_type != Gfx::AlphaType::Premultiplied && alpha_type != Gfx::AlphaType::Unpremultiplied)
+        return false;
+    if (attached_alpha_bit_depth.has_value()) {
+        if (!alpha_type.has_value())
+            return false;
+        if (attached_alpha_bit_depth != 8 && attached_alpha_bit_depth != 10 && attached_alpha_bit_depth != 12)
+            return false;
+    }
     return color_metadata.cicp.is_valid_or_unspecified();
 }
 
@@ -76,7 +84,8 @@ VideoFrameMetadata VideoFrameMetadata::for_frame(VideoFrame const& frame)
         .bit_depth = frame.bit_depth(),
         .subsampling = frame.subsampling(),
         .color_metadata = frame.color_metadata(),
-        .has_alpha = frame.has_alpha(),
+        .alpha_type = frame.alpha_type(),
+        .attached_alpha_bit_depth = frame.attached_alpha().map([](auto const& attached_alpha) { return attached_alpha.bit_depth; }),
     };
 }
 
@@ -94,7 +103,8 @@ ErrorOr<void> encode(Encoder& encoder, Media::VideoFrameMetadata const& metadata
     TRY(encoder.encode(metadata.subsampling.x()));
     TRY(encoder.encode(metadata.subsampling.y()));
     TRY(encoder.encode(metadata.color_metadata));
-    TRY(encoder.encode(metadata.has_alpha));
+    TRY(encoder.encode(metadata.alpha_type));
+    TRY(encoder.encode(metadata.attached_alpha_bit_depth));
     return {};
 }
 
@@ -111,7 +121,8 @@ ErrorOr<Media::VideoFrameMetadata> decode(Decoder& decoder)
         TRY(decoder.decode<bool>()),
     };
     metadata.color_metadata = TRY(decoder.decode<Media::ColorMetadata>());
-    metadata.has_alpha = TRY(decoder.decode<bool>());
+    metadata.alpha_type = TRY(decoder.decode<Optional<Gfx::AlphaType>>());
+    metadata.attached_alpha_bit_depth = TRY(decoder.decode<Optional<u8>>());
     if (!metadata.is_valid())
         return Error::from_string_literal("Video frame metadata describes a frame that could not have been decoded");
     return metadata;

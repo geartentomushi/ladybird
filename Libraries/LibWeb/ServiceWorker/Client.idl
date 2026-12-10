@@ -1,5 +1,5 @@
 // https://w3c.github.io/ServiceWorker/#client-interface
-[Exposed=ServiceWorker]
+[Exposed=ServiceWorker, RustBindings]
 interface Client {
     readonly attribute USVString url;
     readonly attribute FrameType frameType;

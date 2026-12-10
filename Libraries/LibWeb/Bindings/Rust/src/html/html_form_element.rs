@@ -12,6 +12,9 @@ use ak::Utf16String;
 use libjs_rust::api::{MarkedVec, Vm};
 use libweb_rust::dom::bindings::{self as dom_bindings, RequestSubmitError};
 
+/// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#selectionmode
+pub(crate) use libweb_rust::dom::bindings::SelectionMode;
+
 use crate::bindings::conversions::{CppInterface, UsvString};
 use crate::bindings::dom_node::{DomNode, dom_exception, wrap_wrappable};
 use crate::bindings::interface::{Ref, cell_from_abi};
@@ -54,7 +57,7 @@ impl CppHTMLFormElement {
         // SAFETY: The form is live, and the list outlives the call.
         unsafe {
             web_html_form_element_submittable_elements(
-                self.0.wrapper().as_ptr().cast(),
+                self.0.cell_ptr().as_ptr(),
                 (&raw const elements).cast_mut().cast(),
                 on_element,
             );

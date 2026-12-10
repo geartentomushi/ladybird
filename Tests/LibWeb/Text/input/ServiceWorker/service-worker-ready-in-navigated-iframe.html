@@ -36,6 +36,7 @@
             let initialReady;
             if (readBeforeNavigation) {
                 initialReady = frame.contentWindow.navigator.serviceWorker.ready;
+                internals.gc();
                 await new Promise(resolve => setTimeout(resolve, 0));
             }
             await new Promise(resolve => {
@@ -44,6 +45,8 @@
             });
             const child = frame.contentWindow;
             println(`${name}: reused initial Window: ${child.initialWindow === true}`);
+            if (readBeforeNavigation)
+                await initialReady;
             const ready = child.navigator.serviceWorker.ready;
             if (readBeforeNavigation)
                 println(`${name}: reused initial ready promise: ${ready === initialReady}`);

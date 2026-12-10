@@ -156,6 +156,7 @@ fn element_adjustment_input() -> FfiBoxTypeTransformationInput {
         position: keyword::STATIC,
         float_value: keyword::NONE,
         is_br_element: false,
+        is_legend_element: false,
         is_document_element: false,
         is_mathml_element: false,
         is_mathml_mtable: false,

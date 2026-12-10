@@ -5,14 +5,11 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use core::ffi::c_void;
+use libjs_rust::api::{Trace, Value, Vm};
 
-use libjs_rust::api::{Gc, Realm, Trace, Value, Vm};
-
-use crate::bindings::interface::{Inherits, InterfaceCell, Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::{CallContext, WebIdlResult};
 use crate::dom::abort_signal::{AbortSignal, AnyAbortSignal};
-use crate::scheduling::task_controller::TaskController;
 
 #[derive(Trace)]
 pub(crate) struct AbortController {
@@ -39,6 +36,15 @@ impl AbortController {
         Ok(Self::create(cx.vm()))
     }
 
+    pub(crate) fn signal(&self) -> Ref<AbortSignal> {
+        match self.signal {
+            AnyAbortSignal::AbortSignal(signal) => signal,
+            AnyAbortSignal::TaskSignal(_) => {
+                unreachable!("Navigation creates an AbortController, not a TaskController")
+            }
+        }
+    }
+
     // https://dom.spec.whatwg.org/#dom-abortcontroller-signal
     pub(crate) fn get_signal(&self, _: &mut CallContext) -> WebIdlResult<AnyAbortSignal> {
         // The signal getter steps are to return this’s signal.
@@ -57,36 +63,4 @@ impl AbortController {
         // To signal abort on an AbortController controller with an optional reason, signal abort on controller’s signal with reason if it is given.
         self.signal.signal_abort(cx.vm(), reason, cx.realm());
     }
-
-    fn from_cell(cell: &InterfaceCell) -> &Self {
-        if let Some(controller) = cell.implementation_if::<Self>() {
-            controller
-        } else {
-            cell.implementation::<TaskController>().parent()
-        }
-    }
-}
-
-/// Creates an AbortController.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_abort_controller_create(vm: &Vm) -> *mut c_void {
-    cell_into_abi(AbortController::create(vm))
-}
-
-/// Returns the controller’s signal.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_abort_controller_signal(controller: &InterfaceCell) -> *mut c_void {
-    AbortController::from_cell(controller).signal.into_abi()
-}
-
-/// Aborts the controller with the reason in the realm.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_abort_controller_abort(
-    vm: &Vm,
-    realm: Gc<Realm>,
-    controller: &InterfaceCell,
-    reason: Value,
-) {
-    let controller = AbortController::from_cell(controller);
-    controller.signal_abort(&CallContext::new(vm, realm), Some(reason));
 }

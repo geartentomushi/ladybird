@@ -1,6 +1,6 @@
 // https://w3c.github.io/webcodecs/#encodedvideochunk-interface
 // FIXME: The spec marks this interface Serializable.
-[Exposed=(Window,DedicatedWorker)]
+[Exposed=(Window,DedicatedWorker), RustBindings]
 interface EncodedVideoChunk {
     constructor(EncodedVideoChunkInit init);
     readonly attribute EncodedVideoChunkType type;
@@ -9,7 +9,7 @@ interface EncodedVideoChunk {
     readonly attribute unsigned long byteLength;
 
     // FIXME: The destination should be an AllowSharedBufferSource.
-    undefined copyTo(BufferSource destination);
+    undefined copyTo([PassBufferSourceObject] BufferSource destination);
 };
 
 // https://w3c.github.io/webcodecs/#dictdef-encodedvideochunkinit

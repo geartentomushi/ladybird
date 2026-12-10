@@ -30,10 +30,10 @@ void ServiceWorkerRecord::run_if_needed(HTML::EnvironmentSettingsObject& client)
     HTML::WorkerOptions options {};
     options.type = worker_type;
     auto worker_object = client.get_service_worker_object(this);
-    auto outside_port = HTML::MessagePort::create(client.realm());
+    auto outside_port = HTML::MessagePort::create(client);
     auto snapshot = *registration_snapshot;
     snapshot.initially_active = state == ServiceWorkerState::Activated;
-    agent = HTML::WorkerAgentParent::create(script_url, options, false, outside_port, client, worker_object, HTML::AgentType::ServiceWorker, move(snapshot));
+    agent = HTML::WorkerAgentParent::create(script_url, options, false, outside_port, client, worker_object->event_target(), HTML::AgentType::ServiceWorker, move(snapshot), worker_object);
 }
 
 }

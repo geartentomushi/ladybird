@@ -47,6 +47,8 @@ flatpak_runtime_libs = [
     "harfbuzz",
     "libjpeg-turbo",
     "libpng",
+    "libva",
+    "libvpx",
     "nghttp2",
     "qtbase",
     "qtpositioning",
@@ -70,8 +72,6 @@ vcpkg_host_tools = [
 vcpkg_not_linux = [
     "dirent",
     "md4c",
-    "mman",
-    "pthread",
     "sparkle",
 ]
 

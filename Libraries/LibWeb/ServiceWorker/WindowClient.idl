@@ -1,5 +1,5 @@
 // https://w3c.github.io/ServiceWorker/#windowclient-interface
-[Exposed=ServiceWorker]
+[Exposed=ServiceWorker, RustBindings]
 interface WindowClient : Client {
     readonly attribute DocumentVisibilityState visibilityState;
     readonly attribute boolean focused;

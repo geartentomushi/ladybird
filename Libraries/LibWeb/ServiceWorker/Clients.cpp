@@ -5,6 +5,7 @@
  */
 
 #include <LibGC/Heap.h>
+#include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/ServiceWorker/Clients.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerGlobalScope.h>
 #include <LibWeb/WebIDL/DOMException.h>
@@ -44,11 +45,11 @@ void Clients::match_all(Bindings::ClientQueryOptions const& options, GC::Ref<Web
 // https://w3c.github.io/ServiceWorker/#clients-claim
 GC::Ref<WebIDL::Promise> Clients::claim()
 {
-    auto& realm = m_global_scope->realm();
+    auto& settings = HTML::relevant_settings_object(*m_global_scope);
 
     // 1. If the service worker is not an active worker, return a promise rejected with an "InvalidStateError" DOMException.
     if (!m_global_scope->is_active_worker())
-        return WebIDL::create_rejected_promise(realm, WebIDL::InvalidStateError::create("claim() can only be called by an active service worker"_utf16));
+        return WebIDL::create_rejected_promise_for(settings, WebIDL::InvalidStateError::create("claim() can only be called by an active service worker"_utf16));
 
     // 2. Let promise be a new promise.
     // 3. Run the following substeps in parallel:

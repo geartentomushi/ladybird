@@ -1,0 +1,196 @@
+/*
+ * Copyright (c) 2024, Andrew Kaster <andrew@ladybird.org>
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+//! ServiceWorker, https://w3c.github.io/ServiceWorker/#serviceworker-interface
+//!
+//! A ServiceWorker object represents a service worker, which C++ keeps as a ServiceWorkerRecord.
+
+use core::cell::Cell;
+use core::ffi::c_void;
+use core::ptr::NonNull;
+
+use ak::Utf16String;
+use libjs_rust::api::{Gc, MarkedVec, Object, Realm, Trace, Value};
+
+use crate::bindings::conversions::UsvString;
+use crate::bindings::cpp_cell::CppCell;
+use crate::bindings::event_target::{CppEventTarget, GetTheParent};
+use crate::bindings::interface::{Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::{CallContext, WebIdlResult};
+use crate::html::message_port::StructuredSerializeOptions;
+use crate::html::structured_serialize::structured_serialize_with_transfer;
+use crate::html::structured_serialize::transfer_record::TransferRecord;
+
+unsafe extern "C" {
+    /// The serialization of the script URL of the service worker, which LibWeb hands over.
+    fn web_service_worker_record_script_url(record: *mut c_void) -> usize;
+    fn web_service_worker_record_unref(record: *mut c_void);
+    fn web_service_worker_post_message(worker: *mut c_void, settings: *mut c_void, record: *mut c_void);
+}
+
+// https://w3c.github.io/ServiceWorker/#enumdef-serviceworkerstate
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(web_idl_bindings, expect(dead_code, reason = "C++ passes the variants"))]
+pub(crate) enum ServiceWorkerState {
+    Parsed,
+    Installing,
+    Installed,
+    Activating,
+    Activated,
+    Redundant,
+}
+
+// https://w3c.github.io/ServiceWorker/#serviceworker-interface
+#[derive(Trace)]
+pub(crate) struct ServiceWorker {
+    event_target: CppEventTarget,
+    realm: Gc<Realm>,
+    settings: CppCell,
+    /// The service worker that the object represents.
+    #[gc(untraced = "a ServiceWorkerRecord is no cell")]
+    service_worker: NonNull<c_void>,
+    #[gc(untraced = "an enum holds no cells")]
+    state: Cell<ServiceWorkerState>,
+}
+
+impl Drop for ServiceWorker {
+    fn drop(&mut self) {
+        // SAFETY: Each ServiceWorker holds a reference to its record.
+        unsafe { web_service_worker_record_unref(self.service_worker.as_ptr()) };
+    }
+}
+
+impl Wrappable for ServiceWorker {
+    fn relevant_realm(&self) -> Option<Gc<Realm>> {
+        Some(self.realm)
+    }
+
+    fn cpp_parent(&self) -> Option<NonNull<c_void>> {
+        self.event_target.as_cpp_parent()
+    }
+}
+
+impl GetTheParent for ServiceWorker {
+    fn get_the_parent(&self) -> Option<CppEventTarget> {
+        None
+    }
+}
+
+impl ServiceWorker {
+    // https://w3c.github.io/ServiceWorker/#dom-serviceworker-scripturl
+    pub(crate) fn script_url(&self, _: &mut CallContext) -> WebIdlResult<UsvString> {
+        // The scriptURL getter steps are to return the service worker's serialized script url.
+        // SAFETY: The service worker is live, and LibWeb hands over the string.
+        let script_url =
+            unsafe { Utf16String::from_raw_owned(web_service_worker_record_script_url(self.service_worker.as_ptr())) };
+        Ok(UsvString::from_ascii_string(script_url))
+    }
+
+    // https://w3c.github.io/ServiceWorker/#dom-serviceworker-state
+    pub(crate) fn state(&self, _: &mut CallContext) -> WebIdlResult<ServiceWorkerState> {
+        // The state attribute must return the value (in ServiceWorkerState enumeration) to which it was last set.
+        Ok(self.state.get())
+    }
+
+    pub(crate) fn post_message(
+        &self,
+        cx: &mut CallContext,
+        message: Value,
+        transfer: MarkedVec<'_, Gc<Object>>,
+    ) -> WebIdlResult<()> {
+        let record = structured_serialize_with_transfer(cx, message, &transfer.values())?;
+        if self.state.get() != ServiceWorkerState::Redundant {
+            let record = TransferRecord::into_cpp(record, cx.vm());
+            // SAFETY: The worker and its settings are live. C++ takes ownership of the transfer record.
+            unsafe {
+                web_service_worker_post_message(
+                    self.service_worker.as_ptr(),
+                    self.settings.as_ptr(),
+                    record.into_raw(),
+                );
+            };
+        } else {
+            TransferRecord::discard(record);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn post_message_with_options(
+        &self,
+        cx: &mut CallContext,
+        message: Value,
+        options: StructuredSerializeOptions<'_>,
+    ) -> WebIdlResult<()> {
+        self.post_message(cx, message, options.transfer)
+    }
+}
+
+/// A new ServiceWorker in the realm that represents the service worker, whose state it takes.
+///
+/// # Safety
+///
+/// `settings` must be a live settings object; `service_worker` transfers a reference to a live record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_rust_service_worker_create(
+    realm: Gc<Realm>,
+    settings: *mut c_void,
+    service_worker: NonNull<c_void>,
+    state: ServiceWorkerState,
+) -> *mut c_void {
+    // SAFETY: The caller passes a live realm.
+    let vm = unsafe { crate::bindings::cpp_cell::vm_of_cell(realm.as_ptr().cast()) };
+    let object = allocate(vm, |_| ServiceWorker {
+        event_target: CppEventTarget::new(),
+        realm,
+        // SAFETY: The caller passes a live settings object.
+        settings: unsafe { CppCell::from_raw(settings) },
+        service_worker,
+        state: Cell::new(state),
+    });
+    object.event_target.set_owner(object);
+    cell_into_abi(object)
+}
+
+/// # Safety
+///
+/// The worker must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_rust_service_worker_set_state(worker: *mut c_void, state: ServiceWorkerState) {
+    // SAFETY: The caller passes a live worker.
+    unsafe { crate::bindings::interface::cell_from_abi::<ServiceWorker>(worker) }
+        .state
+        .set(state);
+}
+
+/// # Safety
+///
+/// The worker must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_rust_service_worker_event_target(worker: *mut c_void) -> *mut c_void {
+    // SAFETY: The caller passes a live worker.
+    unsafe { crate::bindings::interface::cell_from_abi::<ServiceWorker>(worker) }
+        .event_target
+        .as_ptr()
+}
+
+/// # Safety
+///
+/// The worker must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_rust_service_worker_record(worker: *mut c_void) -> *mut c_void {
+    // SAFETY: The caller passes a live worker.
+    unsafe { crate::bindings::interface::cell_from_abi::<ServiceWorker>(worker) }
+        .service_worker
+        .as_ptr()
+}
+
+/// The ServiceWorker that a cell of the interface is.
+pub(crate) fn service_worker_from_abi(cell: *mut c_void) -> Option<Ref<ServiceWorker>> {
+    // SAFETY: LibWeb passes null or the live cell of a ServiceWorker.
+    (!cell.is_null()).then(|| unsafe { crate::bindings::interface::cell_from_abi::<ServiceWorker>(cell) })
+}

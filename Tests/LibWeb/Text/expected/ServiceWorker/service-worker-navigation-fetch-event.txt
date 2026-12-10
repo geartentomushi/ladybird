@@ -1,6 +1,7 @@
 registered
 out of scope: controller null | access out-of-scope.html
 intercepted navigation: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access page.html
+loaded empty.html, body ""
 network fallback: controller activated | access network.html
 fetched by worker: controller activated | access fetched.html
 fetched by worker: controller activated | access other-file.html
@@ -17,3 +18,16 @@ out of scope: controller null | access out-of-scope.html
 loaded no-location.html, body "redirect without a location"
 out of scope: controller null | access out-of-scope.html
 intercepted navigation: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access page.html
+history navigation false: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access history.html
+network fallback: controller activated | access network.html
+history navigation true: controller activated, navigate manual iframe, clientId empty, resultingClientId set
+navigation cache mode default: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access cache-mode.html
+navigation cache mode no-cache: controller activated, navigate manual iframe, clientId empty, resultingClientId set
+POST network fallback: controller activated
+worker declined POST
+network POST body: message=unhandled, requests: 1
+POST network fallback: controller activated
+worker found POST client: true
+out of scope: controller null
+worker found redirected client: true
+delayed navigation: controller activated, navigate manual iframe, clientId empty, resultingClientId set | access delayed.html

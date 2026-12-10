@@ -47,6 +47,7 @@ public:
     [[nodiscard]] SerializedPolicy serialize() const;
 
     void remove_directive(Utf16FlyString const& name);
+    void redact_reporting_details();
     void set_self_origin(URL::Origin const& origin);
 
 private:

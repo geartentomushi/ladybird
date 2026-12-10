@@ -6,6 +6,33 @@ Status tags:
 - **Active** — additive to upstream and kept in the fork.
 - **Fixed upstream / Superseded** — upstream later landed its own fix or full implementation; our fork-only code was dropped during sync (regression tests kept where useful).
 
+### Fork sync follow-up — Give rendering threads more stack for deep layout *(Active)*
+- **Issue**: Deep trees can exhaust the 64 MiB rendering-stage stack after the upstream layout merge.
+- **Why it existed**: Block layout recurses once per nesting level; the Render thread reaches its stack guard during the existing 8,000-level tests.
+- **Fix**: Reserve a 128 MiB stack for rendering-stage threads. The stack is reserved rather than committed, so this increases address-space headroom without preallocating the memory.
+
+### Fork sync follow-up — Keep layout jobs on the rendering stack *(Active)*
+- **Issue**: Upstream's caller-thread optimization could run layout writes and reclaimed layout frames on the main thread's 8 MiB stack.
+- **Why it existed**: `DocumentHost::run` and frame landing used the caller-thread fast path even for jobs that recurse through the layout tree.
+- **Fix**: Force state-writing jobs and reclaimed layout frames through the 128 MiB Render thread while retaining the caller-thread optimization for non-layout state reads.
+
+### Fork sync follow-up — Keep resource timing entries for iframe navigations *(Active)*
+- **Issue**: An iframe's resource timing entry could be missing when the response passed the timing-allow check.
+- **Why it existed**: Navigation fetches moved to the UI process, which cleared the iframe fallback without reporting an entry to the parent document.
+- **Fix**: Keep the fallback until UI-process navigation fetches can report their own resource timing.
+
+### Fork sync follow-up — Blockify legend display before transitions *(Active)*
+- **Issue**: A standalone legend started a transition from inline to block display when first rendered.
+- **Fix**: Blockify the legend's starting and normal display through the same style adjustment, keeping starting-style transitions for other elements.
+
+### Fork sync follow-up — Select capture devices by group ID *(Active)*
+- **Issue**: Audio and video capture ignored exact and ideal group IDs exposed by device enumeration.
+- **Fix**: Select devices by the document's salted group IDs. An unsatisfied exact group rejects with `OverconstrainedError` and identifies `groupId`; an unsatisfied ideal group allows fallback.
+
+### Fork sync follow-up — Scope WebDriver click sequences to one command *(Active)*
+- **Issue**: Separate WebDriver actions commands could be combined into a double click.
+- **Fix**: Do not persist completed click sequences across commands. A pressed button still retains its count until release.
+
 ---
 
 ## WebCodecs & Video Playback
@@ -25,11 +52,6 @@ Status tags:
 - **Why it existed**: `TexImageSource` only accepted images, canvases, and `<video>` elements, not `VideoFrame`.
 - **Fix**: Added `VideoFrame` to WebGL's `TexImageSource` upload path.
 
-### [PR #31](https://github.com/geartentomushi/ladybird/pull/31) — Honor `VideoDecoder`'s `optimizeForLatency` *(Superseded by upstream `DecoderLatency`)*
-- **Issue**: Low-latency WebCodecs streams buffered extra frames before producing output.
-- **Why it existed**: FFmpeg defaults to frame-level multithreading, which holds back frames until later frames arrive.
-- **Fix**: Originally added a fork-only `VideoDecoderOptions` struct to enable slice threading and `AV_CODEC_FLAG_LOW_DELAY`. Upstream subsequently added `Media::DecoderLatency::{Default, Low}` with the exact same behavior, so during the upstream sync we dropped `VideoDecoderOptions` and wired `WebCodecsVideoDecoder` directly to upstream's `DecoderLatency`.
-
 ### [PR #33](https://github.com/geartentomushi/ladybird/pull/33) — Limit WebCodecs decoders and queued chunk backlog *(Active)*
 - **Issue**: A buggy or abusive page could open unbounded `VideoDecoder` threads or queue unbounded encoded chunks in `MediaServer`, exhausting memory.
 - **Why it existed**: `MediaServer` accepted every `create_webcodecs_video_decoder` and `decode` IPC without per-client or process-wide caps.
@@ -38,22 +60,16 @@ Status tags:
 ### [PR #38](https://github.com/geartentomushi/ladybird/pull/38) — Use CPU-readable decoders for WebCodecs *(Active)*
 - **Issue**: On Linux, WebCodecs failed to read back decoded frames when a hardware/Vulkan decoder produced GPU-only dma-buf surfaces.
 - **Why it existed**: `VideoDecoderRegistry` selected the highest-priority decoder regardless of whether its output frames could be read back into CPU memory for `VideoFrame` sharing.
-- **Fix**: Added `outputs_frames_that_read_back` to `VideoDecoderRegistration` and `requires_frames_that_read_back` to decoder selection so WebCodecs skips GPU-only decoders.
+- **Fix**: Require readback in WebCodecs capability queries and decoder creation. Skip unreadable registrations and the delegated Linux hardware decoder set while still letting normal media playback use it.
 
-### [PR #15](https://github.com/geartentomushi/ladybird/pull/15) — Decode and composite VP9 WebM alpha *(Active)*
-- **Issue**: Transparent VP9 WebM videos rendered with an opaque background instead of transparency.
-- **Why it existed**: Ladybird ignored Matroska `BlockAdditional` alpha data and did not decode or composite the separate VP9 alpha plane.
-- **Fix**: Demuxed VP9 alpha side-data, decoded the alpha plane alongside color frames with a bounded pending-alpha byte budget, and composited alpha when rendering video frames.
+### [PR #15](https://github.com/geartentomushi/ladybird/pull/15) — Preserve VP9 WebM alpha when seeking Media Source frames *(Active)*
+- **Issue**: Seeking can lose alpha data when Media Source reconstructs a coded frame to adjust codec configuration.
+- **Fix**: Preserve alpha data in the reconstructed frame. Upstream `ff0bad317ff`, `d3b1c993a23`, and `861d7d40908` replace the fork's general VP9 alpha demuxing, decoding, and compositing.
 
-### [PR #7](https://github.com/geartentomushi/ladybird/pull/7) — Accept empty MP4 track handler names *(Fixed upstream)*
-- **Issue**: Certain MP4 files with a zero-length `hdlr` box name failed to demux or crashed playback.
-- **Why it existed**: `ISOBMFF::Streamer::read_null_terminated_string` did not handle a `maximum_size` of `0` cleanly.
-- **Fix**: Upstream landed the same fix in commit `442282c466`. During the upstream sync we dropped our duplicate check in `Streamer.cpp` and kept our unit/crash tests.
-
-### [PR #5](https://github.com/geartentomushi/ladybird/pull/5) — Open `application/ogg` resources as media documents *(Fixed upstream)*
-- **Issue**: Navigating directly to an `application/ogg` URL hit a `VERIFY` assertion and crashed `WebContent`.
-- **Why it existed**: `DocumentLoading.cpp` did not treat `application/ogg` as a media document MIME type.
-- **Fix**: Upstream landed the same fix in commit `116071d1bf`. During the upstream sync we took upstream's `DocumentLoading.cpp` and kept our crash test.
+### [PR #7](https://github.com/geartentomushi/ladybird/pull/7) — Finish loading MP4s with empty track handler names *(Active)*
+- **Issue**: The empty MP4 track-handler regression fixture no longer finishes loading after the upstream sync, even though upstream `442282c466e` fixes the original demuxer crash.
+- **Why it existed**: Upstream `b10626380f8` made the playback manager go directly from Starting to Ended when it encounters end of stream, leaving this on-demand media waiting for data to complete its load event.
+- **Fix**: Limit the immediate Starting-to-Ended transition to live playback, preserving on-demand startup behavior without duplicating the upstream demuxer fix.
 
 ---
 
@@ -129,10 +145,10 @@ Status tags:
 - **Why it existed**: A dedicated worker runs in its own thread, which does not know the page's service worker registrations, so its fetches skipped the service worker.
 - **Fix**: The worker's script fetch and, once the worker is controlled, its requests are handed to the owner page, which sends them to its service worker as a `FetchEvent` (with the worker's own client id) and falls back to the network when the worker does not answer.
 
-### [PR #119](https://github.com/geartentomushi/ladybird/pull/119) — Resolve service worker readiness in navigated iframes *(Active)*
-- **Issue**: `navigator.serviceWorker.ready` stayed pending after a same-origin iframe loaded an HTTP(S) page in the worker's scope.
-- **Why it existed**: The reused Window still used its initial `about:blank` URL when looking up a service worker.
-- **Fix**: Use the loaded page's creation URL when reusing the Window for an HTTP(S) navigation. Fresh `about:blank` frames are unchanged.
+### [PR #119](https://github.com/geartentomushi/ladybird/pull/119) — Retry service worker readiness in navigated iframes *(Active)*
+- **Issue**: Reading `navigator.serviceWorker.ready` before an iframe leaves `about:blank` can leave its promise pending after a same-origin navigation into an active worker's scope.
+- **Why it existed**: Upstream updates a reused Window's creation URL, but returning a cached ready promise does not retry the registration lookup.
+- **Fix**: Re-run the lookup when navigation reuses the initial Window or a worker activates. Pending promises retain their identity, and repeated reads do not queue additional lookups.
 
 ### [PR #144](https://github.com/geartentomushi/ladybird/pull/144) — Abort fetches forwarded by service workers *(Active)*
 - **Issue**: A service worker could keep fetching a request that the page had already canceled.
@@ -143,6 +159,11 @@ Status tags:
 - **Issue**: A service worker only saw a page's subresource requests. Navigating a page or iframe inside its scope (an offline page, an app shell, a redirect) never reached the worker's `fetch` handler.
 - **Why it existed**: The "handle fetch" step was only run for subresource requests. Also, the browser process refused any navigation response that the page's own process produced, because only the network was allowed to produce one.
 - **Fix**: Navigations in a registration's scope now go to the active worker, and `resultingClientId` is set. A redirect the worker answers with, including an opaque redirect it fetched, is followed, and the new document has the URL that was navigated to. An opaque redirect without a Location loads only when it is from the navigated URL's origin, so a document never gets one origin's URL and another's origin. A response the worker makes is accepted only when the reporting process has only hosted that response's site, has already hosted a page of the response's exact origin, and goes on to host the document, so no process can pass off made-up content as another site's. A worker response the browser process refuses loads from the network instead, except a form POST, which is canceled so the form is not sent twice. A sandboxed iframe without `allow-same-origin` and a Ctrl+Shift+R reload skip the worker. A redirected navigation reaches the worker as a request for the URL it ended at; the sites it passed through still count for SameSite cookies and `Sec-Fetch-Site`. A worker only gets navigations to its own origin (an HSTS upgrade after it was picked sends the navigation to the network).
+- **Upstream sync**: The Hub records window-thread registrations only, and only for renderers hosting a document of that origin. These are the registrations available to window setup and Clear-Site-Data. It matches the full navigation URL to the longest registered scope and sends the request only if that scope has a live active worker in an eligible renderer. It does not probe other renderers. Closing an unrelated tab does not fail a pending fetch. A routing miss or a worker that neither responds nor cancels permits the first network request, including a form POST. The loaded document still uses the client ID the worker saw even if the navigation reuses its initial window or follows a same-origin redirect out of scope. Renderer loss, worker errors, and rejected response provenance do not retry the POST after dispatch.
+- **Sync follow-up**: A null response body becomes an empty byte stream when the response is loaded as a document. Responses that do not create a document (such as HTTP 204) are unchanged.
+- **Sync follow-up**: Navigation fetch IPC preserves the history-navigation flag alongside the reload flag so the worker sees whether the request came from a history traversal.
+- **Sync follow-up**: CORS navigation responses expose only the worker-visible headers to the document loader. The Hub builds the policy container from the internal headers, so unexposed policies such as CSP still apply but an unexposed Refresh does not. The renderer and body provenance checks still apply.
+- **Sync follow-up**: A provenance-verified worker response can sandbox its iframe with CSP. The Hub passes the verified bytes to the renderer selected by normal sandbox isolation; the iframe has an opaque origin and does not become a controlled client.
 
 ### [PR #120](https://github.com/geartentomushi/ladybird/pull/120) — Find and message service worker clients *(Active)*
 - **Issue**: Service workers could not list or look up the pages and workers they serve or reply to a specific client. Clearing site data could leave an unregistered worker running, and changing `updateViaCache` could replace a worker even when its scripts hadn't changed.
@@ -179,12 +200,11 @@ Status tags:
 - **Why it existed**: List boxes rebuilt their option rows in a later task, so a synchronous layout read could run before the options were assigned to the control's internal slot.
 - **Fix**: Batch pending row updates until style preparation, so layout sees the current options even when a script forces it before the next task.
 
-### [PR #251](https://github.com/geartentomushi/ladybird/pull/251) — Early upstream pick: rebuild select shadow trees *(Active)*
-- **Issue**: Changing a `<select>` from a sized list box to a multiple list box could crash WebContent.
-- **Why it existed**: The list box's manually assigned options remained attached to the old shadow tree after the tree was discarded, so rebuilding the list box later tried to resolve a slot whose shadow root no longer had a host.
-- **Fix**: Upstream commit [`581d3691feb`](https://github.com/LadybirdBrowser/ladybird/commit/581d3691feb2667e9cc411216424e8b3edf08945) clears the old slot assignment and replaces the children of the existing shadow root instead of discarding it. The fork picked this upstream fix early; drop this entry once the upstream sync includes the commit.
-
 ## Layout & Rendering
+
+### Reset canvas caps on font assignment
+- **Issue**: After upstream added small-caps synthesis, a previous `fontVariantCaps` setting visibly survived assignment of a new canvas font.
+- **Fix**: Reset the caps setting on successful `font` assignment, not when re-resolving a font or ignoring an invalid assignment.
 
 ### [PR #293](https://github.com/geartentomushi/ladybird/pull/293) — Keep classic viewport scrollbars on the right and bottom in vertical writing modes *(Active)*
 - **Issue**: Pages with `writing-mode: vertical-rl` on the root element and classic scrollbars shifted content 15px to the right, breaking orthogonal writing-mode sizing tests (`sizing-orthog-vrl-in-htb-*`).
@@ -256,7 +276,7 @@ Status tags:
 - **Why it existed**: The paint parser rejected both keywords, and marker recording carried no context paint.
 - **Fix**: Resolve the keywords per marker placement or `<use>` instance. Markers use the referencing shape's resolved colors, while `<use>` instances resolve `currentColor` in the instance tree. Gradients and patterns use the context element's coordinate system.
 
-### Share SVG pattern tiles in the display list *(Active)*
+### [PR #276](https://github.com/geartentomushi/ladybird/pull/276) — Share SVG pattern tiles in the display list *(Active)*
 - **Issue**: A page drawing many shapes with one SVG pattern could use far more memory than the pattern itself needed.
 - **Why it existed**: Display-list fill and stroke commands each copied the entire recorded pattern tile, even when they all drew the same tile.
 - **Fix**: Store each shared tile once in the display list and keep it available to reused chunks and embedded SVG images. Fill and stroke commands reference it by ID.
@@ -387,10 +407,16 @@ Status tags:
 - **Why it existed**: Scroll anchoring searched the entire scrollport, even when scroll padding marked part of it as outside the viewing region.
 - **Fix**: Choose the anchor within the scroll-padding-adjusted viewing region, even when scroll snapping is disabled.
 
+### Preserve smooth scrolls across scroll anchor adjustments *(Active; PR pending)*
+- **Issue**: Hovering a fragment link could change its height and stop the smooth scroll before it reached its destination.
+- **Why it existed**: A scroll anchor adjustment sent an instant scroll to the same scroller, replacing the active animation.
+- **Fix**: Ignore anchor adjustments while their scroller has an ongoing smooth scroll.
+
 ### [PR #194](https://github.com/geartentomushi/ladybird/pull/194) — Preserve a relative scroll after an anchor adjustment *(Active)*
 - **Issue**: A page could lose a scripted `scrollBy()` after a same-frame scroll anchor adjustment.
 - **Why it existed**: The compositor used the new scroller's final offset from the frame, but then replaced it with the preceding adjustment.
 - **Fix**: Keep the frame's final offset when it already includes both a jump and a subsequent relative scroll.
+- **Sync follow-up**: Flush anchor adjustments queued by fallback layout before returning client rects; otherwise the caller can compute a relative scroll from geometry measured before the adjustment.
 
 ### [PR #188](https://github.com/geartentomushi/ladybird/pull/188) — Keep visible positioned content anchored in multicolumn layout *(Active)*
 - **Issue**: Visible text inside an absolutely positioned box in a multicolumn layout could jump when content above it grew.
@@ -488,7 +514,7 @@ Status tags:
 - **Fix**: In fragmented column flexboxes, continue the block children independently of the flex item box, so overflowing contents can resume alongside the next items in the flex line. Reuse the detached overflow handoff so a following block can start after the flexbox even when item contents continue into later columns.
 - **Fallbacks**: Keep the flexbox intact when its positioned descendants cannot use the column handoff, including in right-to-left columns and column groups adjacent to a spanner. A baseline-aligned flexbox that fits in the current column uses ordinary flex layout, even if its item contents overflow.
 
-### Move size-contained column flex items across columns intact *(Active; PR pending)*
+### [PR #281](https://github.com/geartentomushi/ladybird/pull/281) — Move size-contained column flex items across columns intact *(Active)*
 - **Issue**: A size-contained item prevented its single-line column flexbox from continuing across columns (WPT `single-line-column-flex-fragmentation-026`).
 - **Fix**: Break before the item when it does not fit. Lay it out intact in the next column, even if it is taller than that column, then resume the remaining items.
 
@@ -497,32 +523,31 @@ Status tags:
 - **Why it existed**: Ladybird rounded the font's x-height to a layout pixel increment before multiplying it by the CSS length, which magnified small rounding errors.
 - **Fix**: Keep the font's x-height unrounded when resolving `ex` and `rex` lengths.
 
-### Keep inline floats aligned with trimmed line edges *(Active; PR pending)*
+### [PR #290](https://github.com/geartentomushi/ladybird/pull/290) — Keep inline floats aligned with trimmed line edges *(Active)*
 - **Issue**: The first and last lines lost their leading, but a float could stay at the untrimmed edge and enlarge an auto-height formatting context.
 - **Fix**: Fit floats against the untrimmed first line, then shift their placement and exclusion area by the start trim. Place floats after the last line at its trimmed end. The trim metrics come from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986).
 - **Scope**: Horizontal, unfragmented, unclamped inline layout.
 
-### Preserve trimmed line height for list items *(Active; PR pending)*
+### [PR #289](https://github.com/geartentomushi/ladybird/pull/289) — Preserve trimmed line height for list items *(Active)*
 - **Issue**: An outside marker's full line height could enlarge a list item after its line was trimmed, leaving excess space between items.
 - **Fix**: Port the marker sizing check from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). When trimming reaches a list item, keep its trimmed size instead of flooring it to the marker's untrimmed line height again.
 
-### Skip first-line backgrounds on lines containing only MathML *(Active; PR pending)*
+### [PR #295](https://github.com/geartentomushi/ladybird/pull/295) — Skip first-line backgrounds on lines containing only MathML *(Active)*
 - **Issue**: A `::first-line` background appeared behind a standalone inline formula.
 - **Why it existed**: The background painter counted inline math boxes as first-line content even when they were the only content.
 - **Fix**: Suppress the background when the first line contains only inline math boxes rather than moving it to a later line.
-- **PR**: [#295](https://github.com/geartentomushi/ladybird/pull/295)
 
-### Paint the `::first-line` background color *(Active; PR pending)*
+### [PR #287](https://github.com/geartentomushi/ladybird/pull/287) — Paint the `::first-line` background color *(Active)*
 - **Issue**: The first-line background color computed correctly but was not painted, so `text-box-trim-first-line-pseudo-003` did not match its reference.
 - **Fix**: Paint the solid background behind the first formatted line using its inline extent and the pseudo font's ascent and descent, aligned to the baseline positioned by the existing trim metrics from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986).
 - **Scope**: Background images and other box decorations are unchanged.
 
-### Use the `::first-line` font for shaping and text-box trimming *(Active; PR pending)*
+### [PR #282](https://github.com/geartentomushi/ladybird/pull/282) — Use the `::first-line` font for shaping and text-box trimming *(Active)*
 - **Issue**: First-line font size and family computed correctly but did not affect glyphs, wrapping, or the root inline box's trim metrics.
 - **Fix**: Shape and measure the first formatted line with its pseudo font. Resume with the ordinary font at the accepted break's text node and UTF-16 offset. Use the same first-line font for the root strut and the [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986) trim metrics. First-line background painting is separate.
 - **Scope**: This handles lines made from direct text and forced breaks, including beside previously placed floats. Mixed inline content, floats in the inline content, fragmentation, line clamping, and optimized wrapping keep ordinary font layout.
 
-### Paint foreground color on `::first-line` text *(Active; PR pending)*
+### [PR #277](https://github.com/geartentomushi/ladybird/pull/277) — Paint foreground color on `::first-line` text *(Active)*
 - **Issue**: `::first-line { color: … }` computed correctly but text on the first formatted line still painted in the ordinary text color.
 - **Why it existed**: The paint recorder used only the text fragment's ordinary style.
 - **Fix**: Apply the [first-line pseudo-element](https://drafts.csswg.org/css-pseudo-4/#first-line-styling)'s foreground color to inheriting first-line text. This fixes the forced-break and soft-wrap text trim reftests without changing trim geometry or font metrics.
@@ -567,20 +592,24 @@ Status tags:
 - **Why it existed**: The root-line trimming from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986) covered only horizontal writing.
 - **Fix**: Apply the CSS Inline 3 trimming rules in the block's writing mode. In `vertical-lr`, trim the first line at its line-under edge and the last line at its line-over edge.
 
-### [PR #184](https://github.com/geartentomushi/ladybird/pull/184) — Trim text across nested horizontal blocks *(Active)*
-- **Issue**: Text inside nested blocks kept extra space at the outer edges, including when a parent mixed text and block children.
-- **Why it existed**: Ladybird only trimmed lines belonging directly to the box that requested trimming.
-- **Fix**: Port the nested edge checks from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). Trim the first and last lines through eligible child blocks and anonymous wrappers, stopping at intervening padding, borders, or formatting contexts that do not propagate trimming.
+### [PR #184](https://github.com/geartentomushi/ladybird/pull/184) — Invalidate cached layout when nested text trimming changes *(Active)*
+- **Issue**: A change in inherited trim eligibility can leave nested lines at their old size.
+- **Why it existed**: A block layout memo could match even after the set of sides to trim had changed.
+- **Fix**: Include trim eligibility in the layout cache and in-flow reuse checks. Upstream supplies the underlying horizontal and nested block trim algorithm.
 
-### [PR #166](https://github.com/geartentomushi/ladybird/pull/166) — Trim the first and last lines of horizontal blocks *(Active)*
-- **Issue**: Horizontal blocks kept extra space above the first line and below the last line even when authors requested text box trimming.
-- **Why it existed**: Ladybird understood the CSS properties but did not use them when sizing lines.
-- **Fix**: Port sideshowbarker's line trimming and font metrics from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). Trim the block's first and last formatted lines to the requested font edges without changing the spacing between lines.
+### [PR #166](https://github.com/geartentomushi/ladybird/pull/166) — Preserve horizontal text trimming around float clearance *(Active)*
+- **Issue**: The presence of a float can change whether a trimmed line contributes clearance.
+- **Why it existed**: The basic upstream horizontal block trim implementation does not cover floats among trimmed lines.
+- **Fix**: Preserve the line-builder handling and float dependencies for trimmed lines with clearance.
 
 ### [PR #148](https://github.com/geartentomushi/ladybird/pull/148) — Scale SVG viewports under CSS zoom *(Active)*
 - **Issue**: SVG shapes stayed too small under CSS zoom, including in two CSS masking tests.
 - **Why it existed**: SVG lengths stayed in user units, but the viewport did not apply CSS zoom to those units.
 - **Fix**: Size the outer SVG box in zoomed CSS pixels and map SVG user units through its viewport. Convert embedded HTML back to SVG user units so its CSS zoom is not applied twice.
+
+### Honor CSS zoom in nested SVG clip paths on CSS boxes *(Active)*
+- **Issue**: A nested SVG clip path clipped a zoomed CSS box to its unzoomed geometry.
+- **Fix**: Resolve clip percentages and object bounding boxes in unzoomed user space, then apply the CSS box's zoom once to paint the clip chain.
 
 ### Report computed margins and padding on SVG graphics *(Active)*
 - **Issue**: `getComputedStyle()` returned zero for margins and padding on SVG graphics even when nonzero values were specified.
@@ -819,11 +848,6 @@ Status tags:
 - **Why it existed**: The emergency wrap path only considered non-whitespace text.
 - **Fix**: Allow the line to break before an overflowing preserved space or tab, and count the break for min-content sizing when the wrap mode requires it.
 
-### [PR #153](https://github.com/geartentomushi/ladybird/pull/153) — Parse and report CSS text box trimming values *(Active)*
-- **Issue**: Ladybird ignored `text-box`, `text-box-trim`, and `text-box-edge` declarations and reported no values for them in computed style.
-- **Why it existed**: The CSS engine did not register these properties or understand their values.
-- **Fix**: Port sideshowbarker's parsing, inheritance, and computed-style support from [upstream Ladybird PR #16986](https://github.com/LadybirdBrowser/ladybird/pull/16986). Visual trimming is not part of this change.
-
 ### [PR #71](https://github.com/geartentomushi/ladybird/pull/71) — Paint CSS image masks on SVG graphics *(Active)*
 - **Issue**: A shape or group inside an SVG ignored ordinary CSS image and gradient masks.
 - **Why it existed**: SVG painting only recorded masks and clip paths that referenced SVG resources.
@@ -848,11 +872,13 @@ Status tags:
 - **Issue**: CSS Grid items using `last baseline` alignment were positioned using first baselines or start edges.
 - **Why it existed**: Grid layout lacked last-baseline collection and alignment support.
 - **Fix**: Added last-baseline alignment support to CSS Grid layout.
+- **Sync follow-up**: Keep absolutely positioned grid children with `last baseline` self-end aligned even when they overflow, without changing explicit `safe` alignment.
 
 ### [PR #21](https://github.com/geartentomushi/ladybird/pull/21) — Scroller item baselines & vertical central baselines *(Active)*
 - **Issue**: Scrollable flex/grid items aligned to the wrong baseline, and vertical writing modes misaligned central-baseline items.
 - **Why it existed**: Scroll containers synthesized a box-edge baseline instead of deriving it from content, and vertical central-baseline synthesis was missing.
 - **Fix**: Derived scroller baselines from content and added central-baseline alignment in vertical writing modes.
+- **Sync follow-up**: Empty text editors reserve one line in their logical block axis and export both baseline coordinates, so typing in a vertical text input does not move adjacent content.
 
 ### Outside marker baselines for nested first lines *(Active)*
 - **Issue**: Changing the font of a vertical list item shifted the outside marker relative to its box even when the marker and the nested first line kept their fonts.
@@ -1154,10 +1180,10 @@ Status tags:
 - **Why it existed**: The style-query evaluator did not receive the container's attributes, and changes to those attributes did not invalidate queries that read them.
 - **Fix**: Supply the queried container's attributes during substitution and re-evaluate dependent styles when its attributes change.
 
-### [PR #75](https://github.com/geartentomushi/ladybird/pull/75) — Scope CSS counter updates inside style containment *(Active)*
-- **Issue**: Counter increments and assignments inside a size query container or an explicit style container could change numbering outside it.
-- **Why it existed**: Counter resolution reused the innermost matching counter without checking whether it was created in the same containment scope.
-- **Fix**: Start a local counter when a scoped update would otherwise change an outer counter; keep outer values visible to read-only counter uses.
+### [PR #75](https://github.com/geartentomushi/ladybird/pull/75) — Refresh CSS counter readers when style containment changes *(Active)*
+- **Issue**: Toggling style containment can leave counter readers stale, including readers outside a nested scope. A `display: contents` element should not create a counter scope.
+- **Why it existed**: Upstream scopes counter increments and assignments, but its invalidation can miss affected readers when the boundary changes.
+- **Fix**: Invalidate counter readers through the enclosing scope when containment changes and exclude `display: contents` from counter scope creation.
 
 ### [PR #68](https://github.com/geartentomushi/ladybird/pull/68) — Compare unitless zero correctly in container style queries *(Active)*
 - **Issue**: A style query could match when it compared a plain zero with a zero angle, time, or other incompatible unit.
@@ -1168,6 +1194,16 @@ Status tags:
 - **Issue**: A canvas fallback element made visible by a size container query could not take focus immediately after the canvas resized.
 - **Why it existed**: The focus check could read styles based on the previous container size.
 - **Fix**: Bring stale layout up to date before deciding focusability when the element or an ancestor depends on a size container query.
+
+### CSSOM inherited container-query values after sibling layout *(Active; sync follow-up)*
+- **Issue**: A retained `getComputedStyle()` object could return an inherited custom property from before a sibling resize changed its size container.
+- **Why it existed**: Layout settled the container geometry, but the CSSOM read did not refresh the target's inheritance chain when its own layout node stayed valid.
+- **Fix**: Refresh the target style after layout settles container-query inputs, including the normal targeted-style path.
+
+### Flex absolutely positioned safe alignment with an outer containing block *(Active; sync follow-up)*
+- **Issue**: A safe-aligned absolutely positioned flex child was forced to the flex container's start edge even when its containing block was an outer positioned ancestor.
+- **Why it existed**: The static-position overflow fallback was applied against the flex box before the abspos alignment used the outer containing block.
+- **Fix**: Apply the flex static-position fallback only when the flex box itself establishes the child's containing block.
 
 ### [PR #59](https://github.com/geartentomushi/ladybird/pull/59) — Honor CSS zoom in container size queries *(Active)*
 - **Issue**: A width or height condition could stop matching when CSS zoom magnified the container.
@@ -1199,6 +1235,11 @@ Status tags:
 - **Why it existed**: Canceled provisional transitions (including on pseudo-elements) were still published after the transition decision, causing style stabilization to loop or hit an assertion.
 - **Fix**: Stopped publishing canceled provisional transitions once the transition decision is made and added crash tests for both elements and pseudo-elements.
 
+### Keep starting-style reads on the current style pass *(Active; PR pending)*
+- **Issue**: Shopify could crash while a descendant resolved its starting style.
+- **Why it existed**: An ancestor's animation queued a derived custom-property input during installation. The starting-style read treated that input as an outstanding prerequisite, even though it belongs to the next style pass.
+- **Fix**: Resolve starting styles against the current pass without rejecting deferred inputs. Ordinary style demands still check for those inputs.
+
 ### [PR #39](https://github.com/geartentomushi/ladybird/pull/39) — Reduce selector checks on Rakuten *(Active)*
 - **Issue**: Rakuten took noticeably longer to load in Ladybird.
 - **Why it existed**: As the page added or removed elements, Ladybird checked thousands of CSS `:has()` conditions, including many the change could not affect.
@@ -1212,6 +1253,14 @@ Status tags:
 ---
 
 ## Loading, Compatibility & Web APIs
+
+### Reject local WebRTC SDP without a generated description
+- **Issue**: Setting a foreign offer or answer before generating one on the connection returned a backend `OperationError` instead of `InvalidModificationError`.
+- **Fix**: Reject nonempty local SDP when there is no generated description of that type to apply. This keeps upstream's support for modifications to a generated description.
+
+### Clear the Hub's initial about:blank state on `document.open()`
+- **Issue**: A same-origin navigation could reuse the initial window after `document.open()` reset its document.
+- **Fix**: Notify the Hub when the active initial document is opened, so subsequent navigation uses the updated state when deciding whether to reuse the window.
 
 ### [PR #292](https://github.com/geartentomushi/ladybird/pull/292) — Exclude scrollbars from IntersectionObserver root bounds *(Active)*
 - **Issue**: With classic (space-taking) scrollbars, IntersectionObserver reported root bounds 15px too wide or tall, so 12 WPT files in `/intersection-observer/` failed in the nightly.
@@ -1247,7 +1296,7 @@ Status tags:
 - **Issue**: Sites could not use a response header to reset stored data, and service workers could continue controlling pages after a site requested a reset.
 - **Why it existed**: Ladybird did not process `Clear-Site-Data` on network responses.
 - **Fix**: Clear the requested origin's HTTP cache and storage, unregister its service workers immediately, and clear cookies for the response site's registered domain in the request's cookie partition.
-- **Limitations**: `executionContexts` is not implemented. Ladybird has no client-hints, prefetch, or prerender cache to clear. In-memory caches and IndexedDB are cleared on WebContent main agents; worker-agent storage and caches are not yet cleared. The response proceeds after five seconds if an affected renderer has not acknowledged clearing.
+- **Limitations**: `executionContexts` is not implemented. Ladybird has no client-hints, prefetch, or prerender cache to clear. IndexedDB clearing runs in the Hub; in-memory caches and CacheStorage in worker agents are not yet cleared. The response proceeds after five seconds if an affected renderer has not acknowledged clearing.
 
 ### Skip speculative fetches for lazy images *(Active)*
 - **Issue**: Berkeley's homepage fetched an offscreen 43 MiB image before it was needed, delaying other resources.
@@ -1279,24 +1328,9 @@ Status tags:
 - **Why it existed**: The iframe marks itself as delaying the parent's `load` event when a navigation starts. Three timings of the reload left that mark set: a reload that cancels the navigation never cleared it; a navigation that starts while the reload is applied was dropped without clearing it; and a reload that started before a newer navigation still reloaded the old document, which could cancel the newer navigation's response so it never finished.
 - **Fix**: The mark is cleared once a reload or traversal that cancelled the navigation has finished; a navigation that starts while a reload is applied now waits for the reload and then loads (matching Chrome, Firefox and Safari on the WPT test); and a reload no longer reloads an iframe that a newer navigation is loading.
 
-### [PR #1](https://github.com/geartentomushi/ladybird/pull/1) — Reject unsupported `CredentialsContainer` requests with `NotSupportedError` *(Superseded by upstream WebAuthn)*
-- **Issue**: Sites calling `navigator.credentials.get()` hung or threw an unexpected error on login pages.
-- **Why it existed**: `CredentialsContainer` had no WebAuthn implementation yet.
-- **Fix**: Originally returned `NotSupportedError` so login pages could fall back cleanly. Upstream subsequently landed full WebAuthn/passkey support (`4d0c8c1134`), so during the upstream sync we dropped our stub and adopted upstream's full implementation.
-
 ---
 
 ## Testing, Tooling & Linters
-
-### [PR #267](https://github.com/geartentomushi/ladybird/pull/267) — Stop waiting for the initial load in the gamepad test *(Active)*
-- **Issue**: The gamepad exposure test sometimes timed out before loading its iframe.
-- **Why it existed**: A prelaunched WebContent process could finish loading `about:blank` before the test view started listening for load completion.
-- **Fix**: Backport [upstream PR #17016](https://github.com/LadybirdBrowser/ladybird/pull/17016) so the fixture loads the iframe page immediately and waits for that load instead.
-
-### [PR #255](https://github.com/geartentomushi/ladybird/pull/255) — Finish the redirect before stopping its fetch *(Active)*
-- **Issue**: The HSTS redirect test sometimes failed with an unexpected stop request.
-- **Why it existed**: The test could stop the original request before the client handled its completion.
-- **Fix**: Backport [upstream PR #16854](https://github.com/LadybirdBrowser/ladybird/pull/16854) so the client handles the redirect's completion before the test stops the fetch.
 
 ### PR: TBD — Keep visible WebDriver targets in place when typing *(Active)*
 - **Issue**: WebDriver moved the page when typing into a field that was already visible.
@@ -1327,11 +1361,6 @@ Status tags:
 - **Issue**: The WebDriver BiDi test failed when a request with a custom `User-Agent` still sent the browser's default User-Agent Client Hints.
 - **Why it existed**: The test expected `network.setExtraHeaders` to remove the hints, but the command only sets the named headers. The upstream sync restored header processing that leaves the other headers unchanged.
 - **Fix**: Check that the three default hints are present before the override and that their values stay the same afterward. Keep verifying the custom `User-Agent` and scope header in both tabs and the child frame.
-
-### [PR #43](https://github.com/geartentomushi/ladybird/pull/43) — Fix C++ formatting failures in fork CI *(Active)*
-- **Issue**: The fork's code lint failed on five C++ files after the CI workflows were merged into master.
-- **Why it existed**: The files had include ordering and whitespace that did not match the project's formatting rules.
-- **Fix**: Reformatted the five Fetch and media files with clang-format. No application behavior changed.
 
 ### [PR #42](https://github.com/geartentomushi/ladybird/pull/42) — Fix hosted CTest cleanup and view-source synchronization *(Active)*
 - **Issue**: Hosted Linux CTest could fail while removing a directory containing a directory symlink, and the view-source regression test could race when fragment JavaScript ran before the source tab finished loading.

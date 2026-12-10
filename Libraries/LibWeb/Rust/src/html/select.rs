@@ -50,12 +50,8 @@ pub struct SelectCore {
     pub user_validity: Cell<bool>,
 }
 
-/// The size of the AutocompleteElement base of HTMLSelectElement, a pointer to a table of virtual functions and a flag,
-/// between its HTMLElement base and its SelectCore.
-pub const SELECT_AUTOCOMPLETE_ELEMENT_SIZE: usize = 16;
-
-/// Where the SelectCore of a select element starts.
-const SELECT_CORE_OFFSET: usize = HTML_ELEMENT_PAYLOAD_OFFSET + SELECT_AUTOCOMPLETE_ELEMENT_SIZE;
+/// Where the SelectCore of a select element starts: right after its HTMLElement base.
+const SELECT_CORE_OFFSET: usize = HTML_ELEMENT_PAYLOAD_OFFSET;
 
 /// The core of `select`, a select element.
 #[inline(always)]
@@ -192,14 +188,16 @@ fn placeholder_label_option(main_thread: &MainThread<'_>, select: NodeRef) -> Op
         return None;
     }
     // and if the value of the first option element in the select element's list of options (if any) is the empty
-    // string, and that option element's parent node is the select element (and not an optgroup element), then that
-    // option is the select element's placeholder label option.
+    // string, and that option element does not have an ancestor optgroup in between itself and the select element,
+    // then that option is the select element's placeholder label option.
     let mut first_option = None;
     for_each_option(select, |option| {
         first_option = Some(option);
         false
     });
-    first_option.filter(|option| option::value(main_thread, *option).is_empty() && option.parent() == Some(select))
+    first_option.filter(|option| {
+        option::value(main_thread, *option).is_empty() && !has_optgroup_ancestor_below(*option, select)
+    })
 }
 
 /// https://html.spec.whatwg.org/multipage/form-elements.html#the-select-element%3Asuffering-from-being-missing
@@ -446,7 +444,7 @@ pub(crate) fn value(main_thread: &MainThread<'_>, select: NodeRef) -> ak::Utf16S
     clippy::unnecessary_wraps,
     reason = "the element steps table takes the optional value"
 )]
-pub(crate) fn form_value(main_thread: &MainThread<'_>, select: NodeRef) -> Option<ak::Utf16String> {
+pub(crate) fn form_value(main_thread: &mut MainThread<'_>, select: NodeRef) -> Option<ak::Utf16String> {
     Some(value(main_thread, select))
 }
 
@@ -646,19 +644,4 @@ pub unsafe extern "C" fn rust_html_select_list_of_options(select: &NodeCell, res
         result.push(option);
         true
     });
-}
-
-/// Whether `select` is suffering from being missing, for C++.
-/// https://html.spec.whatwg.org/multipage/form-elements.html#the-select-element%3Asuffering-from-being-missing
-///
-/// # Safety
-///
-/// The select element must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_select_suffering_from_being_missing(select: &NodeCell) -> bool {
-    // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The select element is live.
-    let select = unsafe { NodeRef::from_cell(select, &main_thread) };
-    suffering_from_being_missing(&main_thread, select)
 }

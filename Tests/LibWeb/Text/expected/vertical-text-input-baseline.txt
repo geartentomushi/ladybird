@@ -1,0 +1,4 @@
+lr: input stable: true
+lr: text stable: true
+rl: input stable: true
+rl: text stable: true

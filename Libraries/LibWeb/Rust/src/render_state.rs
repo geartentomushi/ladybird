@@ -901,7 +901,7 @@ impl ChangeQueue {
 /// has run every job the calling thread made for it, so the job comes after them as it would there, and the calling
 /// thread's stack has room for the job to recurse through a tree `tree_depth` levels deep. Otherwise the Render
 /// thread runs it.
-fn on_render_side<R: Send>(tree_depth: u32, job: impl FnOnce() -> R + Send) -> R {
+fn on_render_side<R: Send>(tree_depth: u32, force_render_thread: bool, job: impl FnOnce() -> R + Send) -> R {
     if cfg!(test) {
         return job();
     }
@@ -912,7 +912,8 @@ fn on_render_side<R: Send>(tree_depth: u32, job: impl FnOnce() -> R + Send) -> R
     // OPTIMIZATION: A host waits for a job it hands the Render thread anyway, so running it right here saves both
     //               threads a hand-off, which costs more than a small job such as a forced layout read takes.
     // A job claimed by the Render thread holds the slot as it runs, so the slot orders this one after it.
-    if (thread.ran_every_job_handed_from_here() || thread.only_claimed_jobs_unfinished_from_here())
+    if !force_render_thread
+        && (thread.ran_every_job_handed_from_here() || thread.only_claimed_jobs_unfinished_from_here())
         && stack_has_room_for_render_job(tree_depth)
     {
         return owner::hold(job);

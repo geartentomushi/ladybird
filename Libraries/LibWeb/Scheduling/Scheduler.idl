@@ -20,5 +20,5 @@ interface Scheduler {
 };
 
 partial interface mixin WindowOrWorkerGlobalScope {
-    [Replaceable] readonly attribute Scheduler scheduler;
+    [Replaceable, ImplementedIn=Rust] readonly attribute Scheduler scheduler;
 };

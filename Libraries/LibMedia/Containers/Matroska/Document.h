@@ -134,9 +134,10 @@ public:
     struct VideoTrack {
         u64 pixel_width { 0 };
         u64 pixel_height { 0 };
+        // AlphaMode. Whether blocks hold alpha is answered by track_has_alpha_in_block_additions().
+        bool says_block_additions_hold_alpha { false };
 
         ColorFormat color_format;
-        bool has_alpha { false };
     };
 
     struct AudioTrack {
@@ -304,6 +305,15 @@ inline CodecID codec_id_from_matroska_track_entry(TrackEntry const& track)
     return CodecID::Unknown;
 }
 
+// https://www.matroska.org/technical/codec_specs.html
+inline bool track_has_alpha_in_block_additions(TrackEntry const& track)
+{
+    auto video_track = track.video_track();
+    if (!video_track.has_value() || !video_track.value().says_block_additions_hold_alpha)
+        return false;
+    return first_is_one_of(codec_id_from_matroska_track_entry(track), CodecID::VP8, CodecID::VP9);
+}
+
 inline Track track_from_track_entry(TrackEntry const& track_entry, bool is_first_of_type)
 {
     // https://dev.w3.org/html5/html-sourcing-inband-tracks/#webm
@@ -361,7 +371,6 @@ inline Track track_from_track_entry(TrackEntry const& track_entry, bool is_first
                 .pixel_width = video_track->pixel_width,
                 .pixel_height = video_track->pixel_height,
                 .color_metadata = color_metadata,
-                .has_alpha = video_track->has_alpha,
             });
         }
     }
@@ -371,11 +380,6 @@ inline Track track_from_track_entry(TrackEntry const& track_entry, bool is_first
 
 class Block {
 public:
-    struct DataRange {
-        size_t position;
-        size_t size;
-    };
-
     enum Lacing : u8 {
         None = 0b00,
         XIPH = 0b01,
@@ -400,8 +404,6 @@ public:
     // The brightest light in the scene in cd/m², from HDR10+ carried alongside the block.
     Optional<float> maximum_scene_luminance() const { return m_maximum_scene_luminance; }
     void set_maximum_scene_luminance(Optional<float> luminance) { m_maximum_scene_luminance = luminance; }
-    Optional<DataRange> alpha_data() const { return m_alpha_data; }
-    void set_alpha_data(Optional<DataRange> data) { m_alpha_data = data; }
     size_t data_position() const { return m_data_position; }
     size_t data_size() const { return m_data_size; }
     void set_data(size_t position, size_t size)
@@ -409,6 +411,13 @@ public:
         m_data_position = position;
         m_data_size = size;
     }
+    // The BlockAdditional of BlockAddID 1, which is alpha only where track_has_alpha_in_block_additions() is true.
+    struct DataExtent {
+        size_t position { 0 };
+        size_t size { 0 };
+    };
+    Optional<DataExtent> alpha_extent() const { return m_alpha_extent; }
+    void set_alpha_extent(Optional<DataExtent> extent) { m_alpha_extent = extent; }
 
 private:
     u64 m_track_number { 0 };
@@ -419,9 +428,9 @@ private:
     Lacing m_lacing { None };
     bool m_discardable { true };
     Optional<float> m_maximum_scene_luminance;
-    Optional<DataRange> m_alpha_data;
     size_t m_data_position { 0 };
     size_t m_data_size { 0 };
+    Optional<DataExtent> m_alpha_extent;
 };
 
 class Cluster {

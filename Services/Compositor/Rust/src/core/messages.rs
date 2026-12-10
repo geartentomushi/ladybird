@@ -308,14 +308,24 @@ impl MessagesFromWebContent<'_> {
                 scroll_offsets: &scroll_offsets,
                 ..ReplayFrame::unscrolled(time_ns)
             };
+            let mut start = painter.start;
             let selection = match &inside_context {
                 Some((inside_context, clips_left_to_composite)) => {
-                    painter.set_matrix(&inside_context.canvas_matrix());
+                    start.matrix = inside_context.canvas_matrix();
+                    painter.set_matrix(&start.matrix);
                     inside_context.replay_selection(clips_left_to_composite)
                 }
                 None => ReplaySelection::default(),
             };
-            replay_display_list(&tree, &storage, properties.root_group_color, &frame, selection, painter);
+            replay_display_list(
+                &tree,
+                &storage,
+                properties.root_group_color,
+                &frame,
+                selection,
+                start,
+                painter,
+            );
         });
         Ok(success)
     }
@@ -1253,8 +1263,19 @@ impl compositor_control_server::Stub for MessagesFromControl<'_> {
         if !message.refresh_rate.is_finite() || message.refresh_rate <= 0.0 {
             return Err(Misbehavior("Invalid display refresh rate"));
         }
-        self.core
-            .set_display_metadata(message.context_id, message.display_id, message.refresh_rate, self.now);
+        if message
+            .high_dynamic_range_headroom
+            .is_some_and(|headroom| !headroom.is_finite() || headroom < 1.0)
+        {
+            return Err(Misbehavior("Invalid display HDR headroom"));
+        }
+        self.core.set_display_metadata(
+            message.context_id,
+            message.display_id,
+            message.refresh_rate,
+            message.high_dynamic_range_headroom,
+            self.now,
+        );
         Ok(())
     }
 

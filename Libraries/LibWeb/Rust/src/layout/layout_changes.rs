@@ -35,6 +35,8 @@ pub(crate) enum LayoutChange {
     SetNeedsFullLayoutTreeUpdate,
     /// See [`LayoutNodeArena::forces_parallel_layout`].
     ForceParallelLayout,
+    /// See [`LayoutNodeArena::verifies_reused_layouts`].
+    VerifyReusedLayouts,
     /// Loads filled faces into the font cascades of these addresses in place, so the styles naming them stay as they
     /// are: the boxes whose text renders in one of them lay out again.
     RelayoutUsersOfFontLists {
@@ -146,10 +148,9 @@ pub(crate) enum LayoutChange {
     },
     /// A layout committed: the text find in page searches is mapped again.
     InvalidateSearchableText,
-    /// The frameset the row was built for published another layout: the row takes it, and lays out again where it
-    /// changed.
+    /// The frameset published another layout: the row it is bound to takes it, and lays out again where it changed.
     RestampFrameSetLayout {
-        node: NodeSlotId,
+        element: StyleNodeID,
     },
     /// The element the row was built for published other table spans: the row takes them, and lays out again where
     /// they changed.
@@ -206,9 +207,10 @@ impl LayoutChange {
     pub(crate) fn row_write(&self) -> crate::render_state::RowWrite {
         use crate::render_state::RowWrite;
         match self {
-            Self::InvalidateSearchableText | Self::RecordLastSuccessfulPositionOptions | Self::ForceParallelLayout => {
-                RowWrite::None
-            }
+            Self::InvalidateSearchableText
+            | Self::RecordLastSuccessfulPositionOptions
+            | Self::ForceParallelLayout
+            | Self::VerifyReusedLayouts => RowWrite::None,
             Self::StyleNodeChanged { .. } => RowWrite::Identities,
             Self::SetNodeFlag { flag, .. } if *flag as u32 & NodeFlag::IDENTITY != 0 => RowWrite::Identities,
             Self::SetNodeStyle { .. } => RowWrite::NamedStyles,
@@ -294,6 +296,7 @@ impl LayoutChange {
             Self::InvalidateAutoSvgGroupBounds => arena.invalidate_auto_svg_group_bounds(),
             Self::SetNeedsFullLayoutTreeUpdate => arena.set_needs_full_layout_tree_update(true),
             Self::ForceParallelLayout => arena.force_parallel_layout(),
+            Self::VerifyReusedLayouts => arena.verify_reused_layouts(),
             Self::RelayoutUsersOfFontLists { font_lists } => arena.relayout_users_of_font_lists(&font_lists),
             Self::MarkBox { target, marks } => marks.apply(arena, target),
             Self::ApplyLayoutTreeUpdateMark { node, mark } => arena.apply_layout_tree_update_mark(node, mark),
@@ -375,7 +378,8 @@ impl LayoutChange {
                 }
             }
             Self::InvalidateSearchableText => arena.invalidate_searchable_text(),
-            Self::RestampFrameSetLayout { node } => {
+            Self::RestampFrameSetLayout { element } => {
+                let node = arena.bound_row(element);
                 if arena.slot_is_live(node) && arena.restamp_frameset_layout(node) {
                     arena.set_needs_layout_update(node, true);
                 }
@@ -441,6 +445,8 @@ pub(crate) enum LayoutWrite<'a> {
     PropagateRootStylesToViewport,
     /// Prepares every row of the subtree the row heads for leaving the layout tree.
     PrepareSubtreeForDetach { root: NodeSlotId },
+    /// Prepares the rows of the subtree `root` heads for leaving the layout tree, detaches it and frees it.
+    RetireSubtree { root: NodeSlotId },
 }
 
 /// What a write answers: whether the subtree it dropped was attached, and what it owes the host.
@@ -505,6 +511,14 @@ impl LayoutWrite<'_> {
             }
             Self::PrepareSubtreeForDetach { root } => {
                 super::layout_node_arena::prepare_subtree_for_detach(host_calls, arena, root);
+                false
+            }
+            Self::RetireSubtree { root } => {
+                if arena.slot_is_live(root) {
+                    super::layout_node_arena::prepare_subtree_for_detach(host_calls, arena, root);
+                    arena.detach_from_parent(root);
+                    host_calls.free_subtree(arena, root);
+                }
                 false
             }
         };
@@ -587,6 +601,12 @@ pub extern "C" fn render_state_set_needs_full_layout_tree_update(host: &Document
 #[unsafe(no_mangle)]
 pub extern "C" fn render_state_force_parallel_layout(host: &DocumentHost) {
     queue(host, LayoutChange::ForceParallelLayout);
+}
+
+/// See [`LayoutNodeArena::verifies_reused_layouts`].
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_verify_reused_layouts(host: &DocumentHost) {
+    queue(host, LayoutChange::VerifyReusedLayouts);
 }
 
 #[unsafe(no_mangle)]
@@ -909,11 +929,6 @@ pub extern "C" fn render_state_set_owned_image_natural_size(
 #[unsafe(no_mangle)]
 pub extern "C" fn render_state_invalidate_searchable_text(host: &DocumentHost) {
     queue(host, LayoutChange::InvalidateSearchableText);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn render_state_restamp_frameset_layout(host: &DocumentHost, node: NodeSlotId) {
-    queue(host, LayoutChange::RestampFrameSetLayout { node });
 }
 
 #[unsafe(no_mangle)]

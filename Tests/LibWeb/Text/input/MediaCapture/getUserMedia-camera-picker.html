@@ -1,0 +1,49 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        await internals.setPermission("camera", "granted");
+        const cameras = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === "videoinput");
+        const picked = cameras[0];
+        const other = cameras[1];
+
+        async function promptForCamera(video) {
+            await internals.setPermission("camera", "prompt");
+            internals.setNextPermissionPromptOutcome("camera", "allow");
+            return (await navigator.mediaDevices.getUserMedia({ video })).getVideoTracks()[0];
+        }
+
+        const track = await promptForCamera({ groupId: { ideal: other.groupId } });
+        println(`Picked camera opened despite another ideal group: ${track.getSettings().deviceId === picked.deviceId}`);
+        track.stop();
+
+        await internals.setPermission("camera", "prompt");
+        internals.setNextPermissionPromptOutcome("camera", "allow", true);
+        const requests = [
+            [navigator.mediaDevices.getUserMedia({ video: true }), picked, "Picker request"],
+            [navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: other.deviceId } } }), other, "Joined exact deviceId request"],
+            [navigator.mediaDevices.getUserMedia({ video: { groupId: { exact: other.groupId } } }), other, "Joined exact groupId request"],
+        ];
+        internals.releaseHeldPermissionPrompt(3);
+        for (const [promise, expected, label] of requests) {
+            const [track] = (await promise).getVideoTracks();
+            println(`${label} opened its camera: ${track.getSettings().deviceId === expected.deviceId}`);
+            track.stop();
+        }
+
+        try {
+            const track = await promptForCamera({ frameRate: { min: 61 } });
+            println("Picked camera accepted an unsupported frame rate");
+            track.stop();
+        } catch (error) {
+            println(`Picked camera's unsupported frame rate: ${error instanceof OverconstrainedError}, ${error.constraint}`);
+        }
+
+        await internals.setPermission("camera", "prompt");
+        internals.setNextPermissionPromptOutcome("camera", "allow", false, 1);
+        const nonDefault = await navigator.mediaDevices.getUserMedia({ video: { groupId: { ideal: picked.groupId } } });
+        const [nonDefaultTrack] = nonDefault.getVideoTracks();
+        println(`Non-default picker choice opened despite the default camera's ideal group: ${nonDefaultTrack.getSettings().deviceId === other.deviceId}`);
+        nonDefaultTrack.stop();
+    });
+</script>

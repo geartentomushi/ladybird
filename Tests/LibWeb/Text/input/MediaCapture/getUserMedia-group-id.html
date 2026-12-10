@@ -1,0 +1,41 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        for (const [kind, permission, inputKind] of [
+            ["audio", "microphone", "audioinput"], ["video", "camera", "videoinput"],
+        ]) {
+            await internals.setPermission(permission, "granted");
+            const devices = (await navigator.mediaDevices.enumerateDevices())
+                .filter(device => device.kind === inputKind);
+            const selected = devices.at(-1);
+            for (const key of ["exact", "ideal"]) {
+                const stream = await navigator.mediaDevices.getUserMedia({ [kind]: { groupId: { [key]: selected.groupId } } });
+                const [track] = stream.getTracks();
+                const device = devices.find(device => device.deviceId === track.getSettings().deviceId);
+                println(`${kind} ${key} group matches: ${!!selected.groupId && device?.groupId === selected.groupId && track.getSettings().groupId === selected.groupId}`);
+                track.stop();
+            }
+            if (kind === "video") {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({
+                        video: { groupId: { ideal: selected.groupId }, frameRate: { min: 45 } },
+                    });
+                    const [track] = stream.getVideoTracks();
+                    const settings = track.getSettings();
+                    println(`video ideal group falls back for required frame rate: ${settings.groupId !== selected.groupId && settings.frameRate >= 45}`);
+                    track.stop();
+                } catch (error) {
+                    println(`video ideal group fallback rejected: ${error.name}`);
+                }
+            }
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ [kind]: { groupId: { exact: "unknown" } } });
+                stream.getTracks().forEach(track => track.stop());
+                println(`${kind} invalid exact group was accepted`);
+            } catch (error) {
+                println(`${kind} invalid exact group: ${error.name}, ${error.constraint}`);
+            }
+        }
+    });
+</script>

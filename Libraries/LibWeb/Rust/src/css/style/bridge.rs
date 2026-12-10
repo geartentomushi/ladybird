@@ -267,6 +267,9 @@ pub struct FfiDocumentStyleComputationInputs {
     /// keeps the inputs.
     pub custom_functions: FfiHostHandle,
     pub custom_function_count: usize,
+    /// Whether a style scope of the document holds a `@starting-style` rule, without which every element's starting
+    /// style is its after-change style.
+    pub has_starting_style_rules: bool,
 }
 
 /// One `@function` rule of a scope (a `StyleScope`'s identity), or, with no function, a scope that
@@ -350,6 +353,7 @@ impl Default for FfiDocumentStyleComputationInputs {
             media_length_resolution_context: FfiHostHandle { address: 0 },
             custom_functions: FfiHostHandle { address: 0 },
             custom_function_count: 0,
+            has_starting_style_rules: false,
         }
     }
 }
@@ -399,6 +403,7 @@ pub const FONT_SYNTHESIS_NO_WEIGHT: u8 = 1;
 pub const FONT_SYNTHESIS_STYLE_SHIFT: u8 = 1;
 pub const FONT_SYNTHESIS_STYLE_NONE: u8 = 1;
 pub const FONT_SYNTHESIS_STYLE_OBLIQUE_ONLY: u8 = 2;
+pub const FONT_SYNTHESIS_NO_SMALL_CAPS: u8 = 1 << 3;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -415,8 +420,9 @@ pub struct FfiFontResolutionRequest {
     pub font_optical_sizing: u8,
     /// The angle of the oblique style `font-style` asks for, in degrees: 14 for italic and for a bare `oblique`.
     pub font_oblique_angle: f64,
-    /// Which synthesis the `font-synthesis` longhands forbid: `FONT_SYNTHESIS_NO_WEIGHT`, and the
-    /// `font-synthesis-style` value shifted by `FONT_SYNTHESIS_STYLE_SHIFT` (0 auto, 1 none, 2 oblique-only).
+    /// Which synthesis the `font-synthesis` longhands forbid: `FONT_SYNTHESIS_NO_WEIGHT`, the
+    /// `font-synthesis-style` value shifted by `FONT_SYNTHESIS_STYLE_SHIFT` (0 auto, 1 none, 2 oblique-only), and
+    /// `FONT_SYNTHESIS_NO_SMALL_CAPS`.
     pub font_synthesis: u8,
     /// The computed `font-size-adjust`: its kind, the metric it normalizes (a
     /// `font_size_adjust_metric` value), and the number for `FontSizeAdjustKind::Number`. The
@@ -632,8 +638,10 @@ pub const LAST_ELEMENT_REFERENCE_PSEUDO_ELEMENT_KIND: u8 = 19;
 /// adjustments read. C++ `ElementStyleAdjustmentFact` mirrors those it publishes, and
 /// `dom::element_kind_facts` holds those an element's class decides.
 pub mod element_adjustment_fact {
-    pub const IS_BR: u32 = 1 << 0;
-    pub const IS_WBR: u32 = 1 << 1;
+    pub const SPECIAL_DISPLAY_ELEMENT_MASK: u32 = 0b11;
+    pub const IS_BR: u32 = 0b01;
+    pub const IS_WBR: u32 = 0b10;
+    pub const IS_LEGEND: u32 = 0b11;
     pub const DISALLOW_DISPLAY_CONTENTS: u32 = 1 << 2;
     pub const REWRITE_INLINE_FLOW: u32 = 1 << 3;
     pub const IS_BUTTON: u32 = 1 << 4;
@@ -801,6 +809,9 @@ pub mod element_construction_fact {
     pub const IS_SVG_GROUP_ELEMENT: u32 = 1 << 15;
     pub const IS_SVG_MARKER_ELEMENT: u32 = 1 << 21;
     pub const IS_SVG_USE_ELEMENT: u32 = 1 << 22;
+    /// The element holds the editable text of a text input, inside the input's internal shadow tree. Its box has the
+    /// baselines of one empty line while it has no content, as the text has none before the input has a value.
+    pub const IS_TEXT_INPUT_INNER_EDITOR: u32 = 1 << 23;
     /// The layout algorithm a MathML element's tag name selects, as a `MathLayoutKind` in these bits.
     pub const MATHML_LAYOUT_KIND_SHIFT: u32 = 16;
     pub const MATHML_LAYOUT_KIND_MASK: u32 = 0x1f << MATHML_LAYOUT_KIND_SHIFT;
@@ -1218,83 +1229,6 @@ impl StyleEngine {
     }
 }
 
-/// Replaces the `@keyframes` row of one style scope: each name the scope defines, packed into one
-/// buffer of code units with a length each, with the keyframe set for it, by the address of a set
-/// the host holds a reference to. The row takes references of its own. An empty row gives the
-/// scope's row up; a shadow root's scope is named by the root's pointer identity as well.
-///
-/// The host publishes a scope whenever its rule cache is built. The row is written as the host's
-/// other writes are, ahead of the next job, which is the first that resolves keyframes from it.
-///
-/// # Safety
-/// Every set must be a keyframe set the host holds a reference to.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn style_engine_set_tree_scope_animation_keyframes(
-    host: &DocumentHost,
-    tree_scope: u32,
-    name_lengths: ak::Span<'_, u32>,
-    name_units: ak::Span<'_, u16>,
-    keyframe_sets: ak::Span<'_, usize>,
-) {
-    assert_eq!(
-        name_lengths.as_slice().len(),
-        keyframe_sets.as_slice().len(),
-        "each keyframes name has a set"
-    );
-    let keyframe_sets: Vec<_> = keyframe_sets
-        .as_slice()
-        .iter()
-        .map(|&set| {
-            let set = set as *const crate::animations::keyframes::KeyframeSet;
-            // SAFETY: Guaranteed by the caller; the row takes a reference of its own.
-            unsafe {
-                std::sync::Arc::increment_strong_count(set);
-                std::sync::Arc::from_raw(set)
-            }
-        })
-        .collect();
-    let row = super::animations::AnimationKeyframes::row(name_lengths.as_slice(), name_units.as_slice(), keyframe_sets);
-    let write = super::engine_calls::EngineWrite::AnimationKeyframes {
-        tree_scope: TreeScopeID(tree_scope),
-        row,
-    };
-    super::engine_calls::queue(host, write);
-}
-
-/// Replaces the `@position-try` row of one style scope: each name the scope defines, packed into one buffer of code
-/// units with a length each, with the declarations of the rule that name resolves to. An empty row gives the scope's
-/// row up.
-///
-/// # Safety
-/// Each declaration pointer must be a live `SharedDeclarationBlock` the call borrows.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn style_engine_set_tree_scope_position_try_rules(
-    host: &DocumentHost,
-    tree_scope: u32,
-    name_lengths: ak::Span<'_, u32>,
-    name_units: ak::Span<'_, u16>,
-    declarations: ak::Span<'_, *const c_void>,
-) {
-    assert_eq!(
-        name_lengths.as_slice().len(),
-        declarations.as_slice().len(),
-        "each @position-try name has declarations"
-    );
-    // SAFETY: Guaranteed by the caller.
-    let row = unsafe {
-        super::position_try::PositionTryRules::row(
-            name_lengths.as_slice(),
-            name_units.as_slice(),
-            declarations.as_slice(),
-        )
-    };
-    let write = super::engine_calls::EngineWrite::PositionTryRules {
-        tree_scope: TreeScopeID(tree_scope),
-        row,
-    };
-    super::engine_calls::queue(host, write);
-}
-
 /// Keeps the store behind an environment an element holds, and what a child inherits of it,
 /// `inheritable` with its store: the engine resolves the environments of an element's children
 /// over it, and substitutes the element's own values under an animation overlay.
@@ -1471,16 +1405,29 @@ pub extern "C" fn style_engine_set_element_inline_style_properties(
     let Some(node) = StyleNodeID::from_raw(node) else {
         return false;
     };
+    let has_transitions = block.is_some_and(DeclarationBlock::declares_transitions);
+    let reads_attributes = block.is_some_and(DeclarationBlock::reads_attributes);
+    let declares_custom = block.is_some_and(DeclarationBlock::has_custom_properties);
+    let memo = host.engine_memo();
+    let previous_had_custom = memo.projection.borrow().inline_declarations_has_custom_properties(node);
+
+    // OPTIMIZATION: Defer freezing a mutable inline declaration block into a packed
+    // SharedDeclarationBlock until the next publication barrier when neither attr() nor
+    // custom properties require immediate inspection.
+    if !reads_attributes && !declares_custom && !previous_had_custom {
+        let staged = block.filter(|block| !block.is_empty()).cloned();
+        memo.unpublished.borrow_mut().inline_declarations.insert(node, staged);
+        return has_transitions;
+    }
+
+    memo.unpublished.borrow_mut().inline_declarations.remove(&node);
     let data = block.map(DeclarationBlock::data).filter(|data| !data.is_empty());
-    let has_transitions = data.as_ref().is_some_and(|data| data.declares_transitions());
     if let Some(data) = &data
         && data.reads_attributes()
     {
         super::host_atoms::note_attr_names_read_by_block(host, data);
     }
-    let declares_custom = data.as_ref().is_some_and(|data| !data.custom_properties().is_empty());
-    let previous = host
-        .engine_memo()
+    let previous = memo
         .projection
         .borrow_mut()
         .write_inline_declarations(node, data.clone());

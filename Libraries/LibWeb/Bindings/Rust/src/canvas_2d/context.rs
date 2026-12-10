@@ -27,6 +27,7 @@ use super::host::CompositorTransport;
 use crate::bindings::interface::Wrappable;
 use crate::html::canvas_rendering_context2d::CanvasDirection;
 use crate::html::canvas_rendering_context2d_settings::CanvasRenderingContext2DSettings;
+use crate::html::canvas_text_drawing_styles::CanvasFontVariantCaps;
 use crate::html::predefined_color_space::PredefinedColorSpace;
 
 pub(crate) type CanvasRecorder = Recorder<CompositorTransport>;
@@ -277,7 +278,7 @@ impl ContextState {
 
     /// Empties the list of subpaths of the current default path.
     pub(crate) fn clear_path(&self) {
-        self.path.replace(empty_path());
+        self.path.borrow_mut().clear();
     }
 
     /// The matrix in whose coordinates the current default path is.
@@ -638,6 +639,16 @@ impl ContextState {
         }
     }
 
+    pub(crate) fn set_font_from_attribute(&self, vm: &Vm, font: &Utf16String) {
+        let mut selection = FontSelection::of(&self.drawing_state());
+        selection.font_variant_caps = CanvasFontVariantCaps::Normal;
+        if let Some(font) = self.canvas.resolve_font(font, selection) {
+            let mut state = self.drawing_state_mut(vm);
+            state.font_variant_caps = CanvasFontVariantCaps::Normal;
+            state.font = Some(font);
+        }
+    }
+
     /// Whether the direction of text is 'rtl', as step 7 of the text preparation algorithm determines it,
     /// https://html.spec.whatwg.org/multipage/canvas.html#text-preparation-algorithm
     pub(crate) fn direction_is_rtl(&self) -> bool {
@@ -647,7 +658,7 @@ impl ContextState {
             // If the target object's direction attribute has the value "rtl": Let direction be 'rtl'.
             CanvasDirection::Rtl => true,
             // If the target object's direction attribute has the value "inherit":
-            // 1. Let sourceObject be object's font style source object.
+            // 1. Let sourceObject be target's font style source object.
             // 2. If sourceObject is a canvas element, then let direction be sourceObject's directionality.
             // 3. Otherwise:
             //    1. Assert: sourceObject is an OffscreenCanvas object.
@@ -796,12 +807,11 @@ impl ContextState {
             }
         }
 
-        let path_bytes = path.serialize_to_bytes();
         {
             let state = self.drawing_state();
             self.record_draw(&state, |recorder, compositing| {
                 let paint = paint_of(recorder, &state.fill_style, self.context_attributes.color_space);
-                recorder.fill_path(&path_bytes, &paint, winding_rule, compositing);
+                recorder.fill_path(path, &paint, winding_rule, compositing);
             });
         }
         self.did_draw();
@@ -819,7 +829,6 @@ impl ContextState {
         }
 
         let dash_array = self.drawing_state().dash_array();
-        let path_bytes = path.serialize_to_bytes();
 
         {
             let state = self.drawing_state();
@@ -833,7 +842,7 @@ impl ContextState {
             };
             self.record_draw(&state, |recorder, compositing| {
                 let paint = paint_of(recorder, &state.stroke_style, self.context_attributes.color_space);
-                recorder.stroke_path(&path_bytes, &paint, &stroke, compositing);
+                recorder.stroke_path(path, &paint, &stroke, compositing);
             });
         }
         self.did_draw();
@@ -843,8 +852,7 @@ impl ContextState {
         if !self.recorder_is_ready() {
             return;
         }
-        let path_bytes = path.serialize_to_bytes();
-        self.record(|recorder| recorder.clip_path(&path_bytes, winding_rule));
+        self.record(|recorder| recorder.clip_path(path, winding_rule));
     }
 }
 

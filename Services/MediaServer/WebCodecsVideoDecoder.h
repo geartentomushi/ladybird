@@ -19,7 +19,6 @@
 #include <LibGfx/ShareableBitmap.h>
 #include <LibMediaCodecs/CodecParameters.h>
 #include <LibMediaCodecs/DecoderError.h>
-#include <LibMediaCodecs/DecoderLatency.h>
 #include <LibMediaCodecs/VideoDecoder.h>
 #include <LibThreading/Thread.h>
 
@@ -36,7 +35,7 @@ public:
         Function<void()> on_chunk_dequeued;
     };
 
-    static NonnullRefPtr<WebCodecsVideoDecoder> create(Media::ParsedCodec, ByteBuffer description, Media::DecoderLatency, Callbacks);
+    static NonnullRefPtr<WebCodecsVideoDecoder> create(Media::ParsedCodec, ByteBuffer description, Callbacks);
     ~WebCodecsVideoDecoder();
 
     // How many decoders have a thread that has not exited yet.
@@ -60,7 +59,7 @@ private:
     };
     using Command = Variant<DecodeCommand, FlushCommand>;
 
-    WebCodecsVideoDecoder(Core::EventLoop& main_thread_event_loop, Media::ParsedCodec, ByteBuffer description, Media::DecoderLatency, Callbacks);
+    WebCodecsVideoDecoder(Core::EventLoop& main_thread_event_loop, Media::ParsedCodec, ByteBuffer description, Callbacks);
 
     intptr_t run();
     void enqueue(Command);
@@ -80,7 +79,6 @@ private:
     Core::EventLoop& m_main_thread_event_loop;
     Media::ParsedCodec m_codec;
     ByteBuffer m_description;
-    Media::DecoderLatency m_latency { Media::DecoderLatency::Default };
     Callbacks m_callbacks;
 
     Mutex m_mutex;

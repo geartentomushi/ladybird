@@ -12,14 +12,13 @@
 #include <LibAudio/RecordStream.h>
 #include <LibCamera/CaptureStream.h>
 #include <LibCore/Timer.h>
-#include <LibFetch/Fetch/Engine/NetworkActivity.h>
 #include <LibFetch/Loader/ContentBlocker.h>
 #include <LibGC/Heap.h>
 #include <LibGC/HeapVector.h>
 #include <LibGfx/Bitmap.h>
+#include <LibGfx/ImageFormats/PNGWriter.h>
 #include <LibIPC/Decoder.h>
 #include <LibIPC/Encoder.h>
-#include <LibJS/HostClassBuilder.h>
 #include <LibWeb/Bindings/CSS.h>
 #include <LibWeb/CSS/StyleComputer.h>
 #include <LibWeb/CSS/StyleEngineInput.h>
@@ -38,6 +37,7 @@
 #include <LibWeb/HTML/Focus.h>
 #include <LibWeb/HTML/FormAssociatedElement.h>
 #include <LibWeb/HTML/HTMLIFrameElement.h>
+#include <LibWeb/HTML/HTMLImageElement.h>
 #include <LibWeb/HTML/HTMLInputElement.h>
 #include <LibWeb/HTML/HTMLMediaElement.h>
 #include <LibWeb/HTML/HTMLSelectElement.h>
@@ -67,6 +67,7 @@
 #include <LibWeb/Translation/DocumentTranslator.h>
 #include <LibWeb/WebIDL/Promise.h>
 #include <LibWebCommon/Clipboard/SystemClipboard.h>
+#include <LibWebCommon/Fetch/Engine/NetworkActivity.h>
 #include <LibWebCommon/HTML/NavigationPopulationRequest.h>
 #include <LibWebCommon/HTML/SelectedFile.h>
 #include <LibWebCommon/Loader/ContentBlocking.h>
@@ -74,8 +75,8 @@
 extern "C" {
 
 // Defined in Bindings/Rust/src/web_gl/exports.rs.
-void web_webgl_lose_contexts_of_this_thread(JSVM*);
-void web_webgl_restore_contexts_of_this_thread(JSVM*);
+void web_webgl_lose_contexts_of_this_thread();
+void web_webgl_restore_contexts_of_this_thread();
 }
 
 namespace Web {
@@ -158,7 +159,7 @@ Compositor::CompositorHost const& Page::compositor_host() const
     return *compositor_host;
 }
 
-void Page::visit_edges(JS::Cell::Visitor& visitor)
+void Page::visit_edges(GC::Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
     if (m_context_menu_request.has_value())
@@ -316,9 +317,9 @@ void Page::navigable_document_destroyed(Badge<DOM::Document>, HTML::LocalNavigab
         m_mouse_event_tracking_navigable = nullptr;
 }
 
-void Page::queue_screenshot_task(Optional<UniqueNodeID> node_id)
+void Page::queue_screenshot_task(Optional<UniqueNodeID> node_id, ScreenshotOrigin origin)
 {
-    m_screenshot_tasks.enqueue({ node_id });
+    m_screenshot_tasks.enqueue({ node_id, origin });
     local_traversable()->set_needs_repaint();
     client().request_frame();
 }
@@ -330,6 +331,10 @@ void Page::process_screenshot_requests()
         return;
     auto& client = this->client();
     auto navigable = local_traversable();
+    // The compositor measures a screenshot's origin from the viewport's corner, and these rects from the document's.
+    auto screenshot_origin = [&](DevicePixelRect const& rect) {
+        return (rect.location() - enclosing_device_rect(navigable->viewport_rect()).location()).to_type<int>();
+    };
     while (!m_screenshot_tasks.is_empty()) {
         auto task = m_screenshot_tasks.dequeue();
         if (task.node_id.has_value()) {
@@ -347,6 +352,10 @@ void Page::process_screenshot_requests()
                 continue;
             }
             auto rect = enclosing_device_rect(Painting::border_box_rect_of_fragments(*layout_node));
+            // The box's client rect is where it shows in the viewport, past every scroll that moves it (or none, for a
+            // fixed box).
+            auto client_rect = Painting::bounding_client_rect(*layout_node, Painting::viewport_mapping(layout_node->document()));
+            auto origin = enclosing_device_rect(client_rect).location().to_type<int>();
             auto bitmap_or_error = Gfx::Bitmap::create_shareable(Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, rect.size().to_type<int>());
             if (bitmap_or_error.is_error()) {
                 client.page_did_take_screenshot({});
@@ -354,13 +363,14 @@ void Page::process_screenshot_requests()
             }
             auto bitmap = bitmap_or_error.release_value();
             HTML::PaintConfig paint_config { .canvas_fill_rect = rect.to_type<int>() };
-            navigable->render_screenshot(bitmap, paint_config, [bitmap, &client](auto result) {
+            auto on_screenshot = [bitmap, &client](auto result) {
                 if (result == Compositor::ScreenshotResult::Failed) {
                     client.page_did_take_screenshot({});
                     return;
                 }
                 client.page_did_take_screenshot(bitmap->to_shareable_bitmap());
-            });
+            };
+            navigable->render_screenshot(bitmap, paint_config, move(on_screenshot), origin);
         } else {
             Layout::ForcedReadScope read { *navigable->active_document() };
             navigable->active_document()->update_layout(DOM::UpdateLayoutReason::ProcessScreenshot);
@@ -368,6 +378,7 @@ void Page::process_screenshot_requests()
             VERIFY(layout_node && Painting::has_committed_box(*layout_node));
             auto scrollable_overflow_rect = Painting::scrollable_overflow_rect(*layout_node);
             auto rect = enclosing_device_rect(scrollable_overflow_rect.value());
+            auto origin = task.origin == ScreenshotOrigin::Viewport ? Gfx::IntPoint {} : screenshot_origin(rect);
             auto bitmap_or_error = Gfx::Bitmap::create_shareable(Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, rect.size().to_type<int>());
             if (bitmap_or_error.is_error()) {
                 client.page_did_take_screenshot({});
@@ -375,13 +386,14 @@ void Page::process_screenshot_requests()
             }
             auto bitmap = bitmap_or_error.release_value();
             HTML::PaintConfig paint_config { .paint_overlay = true, .canvas_fill_rect = rect.to_type<int>() };
-            navigable->render_screenshot(bitmap, paint_config, [bitmap, &client](auto result) {
+            auto on_screenshot = [bitmap, &client](auto result) {
                 if (result == Compositor::ScreenshotResult::Failed) {
                     client.page_did_take_screenshot({});
                     return;
                 }
                 client.page_did_take_screenshot(bitmap->to_shareable_bitmap());
-            });
+            };
+            navigable->render_screenshot(bitmap, paint_config, move(on_screenshot), origin);
         }
     }
 }
@@ -623,7 +635,6 @@ EventResult Page::handle_mousecancel()
     return handle_mousecancel(local_traversable());
 }
 
-#if defined(AK_OS_MACOS)
 bool Page::select_word_for_dictionary_lookup(DevicePixelPoint position)
 {
     auto navigable = hosted_focused_navigable();
@@ -631,7 +642,6 @@ bool Page::select_word_for_dictionary_lookup(DevicePixelPoint position)
         return false;
     return navigable->local_root()->event_handler().select_word_for_dictionary_lookup(device_to_css_point(position));
 }
-#endif
 
 UniqueNodeID Page::node_id_at_position(DevicePixelPoint position)
 {
@@ -1176,7 +1186,7 @@ GC::Ptr<HTML::LocalNavigable> Page::fullscreen_element_and_its_containers(GC::Re
         doc.fullscreen_element_within_doc(fullscreen_element, request_type);
 
         // 5. Append (fullscreenchange, element) to doc's list of pending fullscreen events.
-        doc.append_pending_fullscreen_change(DOM::PendingFullscreenEvent::Type::Change, fullscreen_element, request_type);
+        doc.append_pending_fullscreen_change(DOM::RustFFI::PendingFullscreenEventType::Change, fullscreen_element, request_type);
     }
 
     // NB: The walk stops at the navigable whose container another process holds. That process runs these steps for
@@ -1209,7 +1219,7 @@ void Page::unfullscreen_descendant_documents(Vector<GC::Root<HTML::Navigable>> c
 
         // 1. Append (fullscreenchange, descendantDoc's fullscreen element) to descendantDoc's list of pending
         //    fullscreen events.
-        descendant_doc->append_pending_fullscreen_change(DOM::PendingFullscreenEvent::Type::Change, *fullscreen_element, fullscreen_element->fullscreen_request_type());
+        descendant_doc->append_pending_fullscreen_change(DOM::RustFFI::PendingFullscreenEventType::Change, *fullscreen_element, fullscreen_element->fullscreen_request_type());
 
         // 2. Unfullscreen descendantDoc.
         descendant_doc->unfullscreen();
@@ -1487,6 +1497,7 @@ void Page::did_request_color_picker(GC::Weak<HTML::HTMLInputElement> target, Col
 {
     if (m_pending_non_blocking_dialog == PendingNonBlockingDialog::None) {
         m_pending_non_blocking_dialog = PendingNonBlockingDialog::ColorPicker;
+        m_value_before_color_picker = target ? Optional<Utf16String> { target->value() } : OptionalNone {};
         m_pending_non_blocking_dialog_target = move(target);
 
         m_client->page_did_request_color_picker(current_color);
@@ -1504,7 +1515,10 @@ void Page::color_picker_update(Optional<Color> picked_color, HTML::ColorPickerUp
 
         if (m_pending_non_blocking_dialog_target) {
             auto& input_element = as<HTML::HTMLInputElement>(*m_pending_non_blocking_dialog_target);
-            input_element.did_pick_color(move(picked_color), state);
+            if (picked_color.has_value())
+                input_element.did_pick_color(move(picked_color), state);
+            else if (state == HTML::ColorPickerUpdateState::Closed)
+                input_element.did_dismiss_color_picker(exchange(m_value_before_color_picker, {}));
             if (state == HTML::ColorPickerUpdateState::Closed)
                 m_pending_non_blocking_dialog_target = nullptr;
         }
@@ -1835,10 +1849,10 @@ void Page::request_permission(HTML::CrossProcessId requesting_document_id, Utf16
     client().page_did_request_permission(request_id, requesting_document_id, name, names_device);
 }
 
-void Page::permission_request_completed(u64 request_id, Web::Permissions::EffectiveState state)
+void Page::permission_request_completed(u64 request_id, Web::Permissions::EffectiveState state, ByteString const& picked_device_id)
 {
     if (auto callback = m_pending_permission_requests.take(request_id); callback.has_value())
-        callback.value()->function()(state);
+        callback.value()->function()(state, picked_device_id);
 }
 
 void Page::add_unloading_canceled_check(Badge<HTML::CheckUnloadingCanceledState>, GC::Ref<HTML::CheckUnloadingCanceledState> check)
@@ -2062,7 +2076,7 @@ void Page::handle_media_session_action(Bindings::MediaSessionAction action, Opti
     auto document = m_active_media_session_tracker->active_document();
     if (!document)
         return;
-    HTML::queue_global_task(HTML::Task::Source::UserInteraction, HTML::relevant_global_object(*document), GC::create_function(heap(), GC::captures(*this, action, seek_offset, seek_time, fast_seek), [](auto& page, auto action, auto seek_offset, auto seek_time, auto fast_seek) {
+    HTML::queue_global_task(HTML::Task::Source::UserInteraction, HTML::relevant_settings_object(*document), GC::create_function(heap(), GC::captures(*this, action, seek_offset, seek_time, fast_seek), [](auto& page, auto action, auto seek_offset, auto seek_time, auto fast_seek) {
         page.active_media_session_tracker().handle_action(action, seek_offset, seek_time, fast_seek);
     }));
 }
@@ -2212,7 +2226,7 @@ void Page::prepare_canvas_contexts_for_compositing()
 
 void Page::notify_all_canvas_elements_of_lost_backing_storage()
 {
-    web_webgl_restore_contexts_of_this_thread(JS::HostABI::vm_to_abi(JS::VM::the()));
+    web_webgl_restore_contexts_of_this_thread();
     for_each_canvas_element([](auto& canvas_element) {
         canvas_element.notify_compositor_backing_storage_lost();
     });
@@ -2220,7 +2234,7 @@ void Page::notify_all_canvas_elements_of_lost_backing_storage()
 
 void Page::notify_all_webgl_contexts_lost()
 {
-    web_webgl_lose_contexts_of_this_thread(JS::HostABI::vm_to_abi(JS::VM::the()));
+    web_webgl_lose_contexts_of_this_thread();
 }
 
 void Page::record_context_menu_request(Badge<EventHandler>, ContextMenuRequest request)
@@ -2233,6 +2247,27 @@ Optional<Page::ContextMenuRequest> Page::take_context_menu_request()
     auto request = m_context_menu_request;
     m_context_menu_request.clear();
     return request;
+}
+
+void Page::copy_context_menu_image()
+{
+    if (!m_image_context_menu_element_id.has_value())
+        return;
+    auto* image_element = as_if<HTML::HTMLImageElement>(DOM::Node::from_unique_id(*m_image_context_menu_element_id));
+    if (!image_element)
+        return;
+    // NB: The copy holds the image's own pixels, which an image shown smaller than its natural size may only have once it
+    //     is decoded at its full size, so that waits until the copy is asked for.
+    auto frame = image_element->default_image_frame();
+    if (!frame.has_value())
+        return;
+    auto encoded = Gfx::PNGWriter::encode(*frame->bitmap_sharing_pixels());
+    if (encoded.is_error())
+        return;
+    Vector<Clipboard::SystemClipboardRepresentation> representations;
+    representations.empend("image/png"_string, ByteString { encoded.value().bytes() });
+    // NB: The user copies the image, not the page, so the copy is not attributed to it.
+    client().page_did_insert_clipboard_item({ move(representations) }, "unspecified"sv, {});
 }
 
 void Page::did_request_media_context_menu(UniqueNodeID media_id, HTML::CrossProcessId local_root_id, CSSPixelPoint position, ByteString const& target, unsigned modifiers, MediaContextMenu const& menu, Optional<HTML::PreparedNavigationDescriptor> navigation)
@@ -2280,6 +2315,24 @@ void Page::toggle_media_loop_state()
         media_element->set_attribute_value(HTML::AttributeNames::loop, Utf16String {});
 }
 
+void Page::toggle_media_statistics_state()
+{
+    auto media_element = media_context_menu_element();
+    if (!media_element || !is<HTML::HTMLVideoElement>(*media_element))
+        return;
+
+    media_element->set_showing_statistics(!media_element->is_showing_statistics());
+}
+
+void Page::set_media_playback_rate(double playback_rate)
+{
+    auto media_element = media_context_menu_element();
+    if (!media_element)
+        return;
+
+    media_element->set_playback_rate_from_user(playback_rate);
+}
+
 void Page::toggle_media_fullscreen_state()
 {
     auto media_element = media_context_menu_element();
@@ -2306,7 +2359,9 @@ void Page::toggle_media_picture_in_picture_state()
     HTML::TemporaryExecutionContext execution_context { document.relevant_settings_object() };
 
     // The request is the page's own, so a page that has changed since the menu opened can still reject it.
-    WebIDL::mark_promise_as_handled(video_element->request_picture_in_picture());
+    auto promise = WebIDL::create_promise_for(document.relevant_settings_object());
+    WebIDL::mark_promise_as_handled(promise);
+    video_element->request_picture_in_picture(promise);
 }
 
 void Page::toggle_media_controls_state()
@@ -2958,11 +3013,11 @@ void Page::process_pending_fullscreen_operations()
                     // 10. If error is true:
                     if (enter.error != DOM::RequestFullscreenError::False) {
                         // 1. Append (fullscreenerror, this) to pendingDoc's list of pending fullscreen events.
-                        enter.pending_doc->append_pending_fullscreen_change(DOM::PendingFullscreenEvent::Type::Error, enter.element, enter.request_type);
+                        enter.pending_doc->append_pending_fullscreen_change(DOM::RustFFI::PendingFullscreenEventType::Error, enter.element, enter.request_type);
 
                         // 2. Reject promise with a TypeError exception and terminate these steps.
                         if (enter.promise)
-                            WebIDL::reject_promise(*enter.promise, JS::TypeError::create(realm, DOM::request_fullscreen_error_to_string(enter.error)));
+                            WebIDL::reject_promise(*enter.promise, WebIDL::SimpleException { WebIDL::SimpleExceptionType::TypeError, Utf16String::from_utf16(DOM::request_fullscreen_error_to_string(enter.error)) });
                         return true;
                     }
 
@@ -3042,7 +3097,7 @@ void Page::process_pending_fullscreen_operations()
 
                     // 1. Append (fullscreenchange, exitDoc's fullscreen element) to exitDoc's list of pending
                     //    fullscreen events.
-                    exit_doc->append_pending_fullscreen_change(DOM::PendingFullscreenEvent::Type::Change, *fullscreen_element, fullscreen_element->fullscreen_request_type());
+                    exit_doc->append_pending_fullscreen_change(DOM::RustFFI::PendingFullscreenEventType::Change, *fullscreen_element, fullscreen_element->fullscreen_request_type());
 
                     // 2. If resize is true, unfullscreen exitDoc.
                     if (exit.resize)
@@ -3127,17 +3182,7 @@ void PageClient::request_navigation_start(HTML::LocalNavigable&, NavigationTarge
     VERIFY_NOT_REACHED();
 }
 
-void PageClient::navigation_params_creation_finished(HTML::LocalNavigable&, HTML::NavigationPopulationRequest, HTML::NavigationPopulationResult)
-{
-    VERIFY_NOT_REACHED();
-}
-
 void PageClient::changing_navigable_history_job_reached_population(HTML::CrossProcessId, HTML::CrossProcessId, HTML::NavigationSourceSnapshot)
-{
-    VERIFY_NOT_REACHED();
-}
-
-void PageClient::history_navigation_params_creation_finished(HTML::CrossProcessId, HTML::CrossProcessId, HTML::NavigationPopulationResult)
 {
     VERIFY_NOT_REACHED();
 }
@@ -3147,7 +3192,7 @@ NonnullRefPtr<Media::AudioOutputFactory> PageClient::create_audio_output_factory
     VERIFY_NOT_REACHED();
 }
 
-NonnullOwnPtr<MediaClient::RemotePlaybackManager> PageClient::create_media_playback_manager()
+NonnullOwnPtr<MediaClient::RemotePlaybackManager> PageClient::create_media_playback_manager(Media::PlaybackMode)
 {
     VERIFY_NOT_REACHED();
 }

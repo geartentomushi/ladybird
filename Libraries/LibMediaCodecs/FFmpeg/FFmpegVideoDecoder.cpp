@@ -5,11 +5,11 @@
  */
 
 #include <AK/GenericShorthands.h>
-#include <AK/ScopeGuard.h>
 #include <LibCore/System.h>
 #include <LibGfx/YUVData.h>
 #include <LibMediaCodecs/CodedFrame.h>
 #include <LibMediaCodecs/VideoFrame.h>
+#include <LibPlatformFeatures/ProcessFeatures.h>
 
 #include "FFmpegVideoDecoder.h"
 #include <LibMediaCodecs/FFmpeg/FFmpegFunctions.h>
@@ -27,7 +27,7 @@ Optional<DecoderCapabilities> FFmpegVideoDecoder::capabilities(FFmpegFunctions c
     return DecoderCapabilities { .smooth = true, .power_efficient = false };
 }
 
-DecoderErrorOr<NonnullOwnPtr<FFmpegVideoDecoder>> FFmpegVideoDecoder::try_create(FFmpegFunctions const& functions, CodecID codec_id, ReadonlyBytes codec_initialization_data, DecoderLatency latency)
+DecoderErrorOr<NonnullOwnPtr<FFmpegVideoDecoder>> FFmpegVideoDecoder::try_create(FFmpegFunctions const& functions, CodecID codec_id, ReadonlyBytes codec_initialization_data)
 {
     AVCodecContext* codec_context = nullptr;
     AVPacket* packet = nullptr;
@@ -48,15 +48,23 @@ DecoderErrorOr<NonnullOwnPtr<FFmpegVideoDecoder>> FFmpegVideoDecoder::try_create
     if (!codec_context)
         return DecoderError::format(DecoderErrorCategory::Memory, "Failed to allocate FFmpeg codec context for codec {}", codec_id);
 
-    TRY(set_codec_initialization_data(functions, *codec_context, codec_id, codec_initialization_data));
+    Optional<Codecs::H265::BaseLayerRestriction> base_layer_restriction;
+    if (codec_id == CodecID::H265 && !PlatformFeatures::ProcessFeatures::is_enabled_in_current_process(PlatformFeatures::Feature::SystemFFmpegH265AlphaLayers))
+        base_layer_restriction = Codecs::H265::BaseLayerRestriction {};
+
+    auto configuration_for_ffmpeg = codec_initialization_data;
+    Optional<ByteBuffer> restricted_configuration;
+    if (base_layer_restriction.has_value())
+        restricted_configuration = DECODER_TRY_ALLOC(base_layer_restriction.value().restricted_configuration(codec_initialization_data));
+    if (restricted_configuration.has_value())
+        configuration_for_ffmpeg = restricted_configuration.value().bytes();
+    TRY(set_codec_initialization_data(functions, *codec_context, codec_id, configuration_for_ffmpeg));
     VERIFY(functions.av_opt_set_int(codec_context, "threads", min(Core::System::hardware_concurrency(), 4u), 0) == 0);
-    if (latency == DecoderLatency::Low) {
-        // Frame threading delays output until later frames arrive. Use slice threading where the codec supports it.
-        VERIFY(functions.av_opt_set_int(codec_context, "thread_type", FF_THREAD_SLICE, 0) == 0);
-        i64 flags = 0;
-        VERIFY(functions.av_opt_get_int(codec_context, "flags", 0, &flags) == 0);
-        VERIFY(functions.av_opt_set_int(codec_context, "flags", flags | AV_CODEC_FLAG_LOW_DELAY, 0) == 0);
-    }
+    // Frame threading and dav1d's frame delay hold decoded frames back until more coded data arrives.
+    VERIFY(functions.av_opt_set_int(codec_context, "thread_type", FF_THREAD_SLICE, 0) == 0);
+    i64 flags = 0;
+    VERIFY(functions.av_opt_get_int(codec_context, "flags", 0, &flags) == 0);
+    VERIFY(functions.av_opt_set_int(codec_context, "flags", flags | AV_CODEC_FLAG_LOW_DELAY, 0) == 0);
     VERIFY(functions.av_opt_set_int(codec_context, "max_pixels", MAX_VIDEO_FRAME_AREA, 0) == 0);
 
     if (functions.avcodec_open2(codec_context, codec, nullptr) < 0)
@@ -75,7 +83,7 @@ DecoderErrorOr<NonnullOwnPtr<FFmpegVideoDecoder>> FFmpegVideoDecoder::try_create
         return DecoderError::format(DecoderErrorCategory::Memory, "Failed to create a video frame pool: {}", frame_pool_result.release_error());
 
     memory_guard.disarm();
-    return DECODER_TRY_ALLOC(try_make<FFmpegVideoDecoder>(functions, codec_id, codec_initialization_data, codec_context, packet, frame, frame_pool_result.release_value()));
+    return DECODER_TRY_ALLOC(try_make<FFmpegVideoDecoder>(functions, codec_id, codec_initialization_data, codec_context, packet, frame, frame_pool_result.release_value(), move(base_layer_restriction)));
 }
 
 Optional<DecoderCapabilities> FFmpegVideoDecoder::capabilities(ParsedCodec const& codec)
@@ -83,13 +91,16 @@ Optional<DecoderCapabilities> FFmpegVideoDecoder::capabilities(ParsedCodec const
     return capabilities(FFmpegFunctions::bundled(), codec);
 }
 
-DecoderErrorOr<NonnullOwnPtr<FFmpegVideoDecoder>> FFmpegVideoDecoder::try_create(CodecID codec_id, ReadonlyBytes codec_initialization_data, DecoderLatency latency)
+DecoderErrorOr<NonnullOwnPtr<FFmpegVideoDecoder>> FFmpegVideoDecoder::try_create(CodecID codec_id, ReadonlyBytes codec_initialization_data)
 {
-    return try_create(FFmpegFunctions::bundled(), codec_id, codec_initialization_data, latency);
+    return try_create(FFmpegFunctions::bundled(), codec_id, codec_initialization_data);
 }
 
-FFmpegVideoDecoder::FFmpegVideoDecoder(FFmpegFunctions const& functions, CodecID codec_id, ReadonlyBytes codec_initialization_data, AVCodecContext* codec_context, AVPacket* packet, AVFrame* frame, NonnullRefPtr<VideoFramePool> frame_pool)
+FFmpegVideoDecoder::FFmpegVideoDecoder(FFmpegFunctions const& functions, CodecID codec_id, ReadonlyBytes codec_initialization_data, AVCodecContext* codec_context, AVPacket* packet, AVFrame* frame, NonnullRefPtr<VideoFramePool> frame_pool, Optional<Codecs::H265::BaseLayerRestriction> base_layer_restriction)
     : m_functions(functions)
+    , m_name(ffmpeg_decoder_name(functions, "Software"sv, codec_id))
+    , m_base_layer_restriction(move(base_layer_restriction))
+    , m_decodes_alpha_layers(codec_id == CodecID::H265 && !m_base_layer_restriction.has_value())
     , m_codec_context(codec_context)
     , m_packet(packet)
     , m_frame(frame)
@@ -104,81 +115,16 @@ FFmpegVideoDecoder::~FFmpegVideoDecoder()
     m_functions.av_packet_free(&m_packet);
     m_functions.av_frame_free(&m_frame);
     m_functions.avcodec_free_context(&m_codec_context);
-    m_functions.av_frame_free(&m_alpha_frame);
-    m_functions.avcodec_free_context(&m_alpha_codec_context);
 }
 
 DecoderErrorOr<void> FFmpegVideoDecoder::receive_coded_data(CodedFrame const& coded_frame, DecodeIntent intent)
 {
     auto key = TRY(m_frames_awaiting_output.add(coded_frame, intent));
-    TRY(send_coded_frame(m_functions, *m_codec_context, *m_packet, coded_frame, key));
-    if (!coded_frame.alpha_data().is_empty())
-        TRY(decode_alpha_plane(coded_frame.alpha_data(), key, intent));
-    return {};
-}
-
-DecoderErrorOr<void> FFmpegVideoDecoder::decode_alpha_plane(ReadonlyBytes data, u64 key, DecodeIntent intent)
-{
-    if (data.size() >= NumericLimits<int>::max())
-        return DecoderError::corrupted("VP9 alpha packet is too large"sv);
-
-    if (!m_alpha_codec_context) {
-        auto* context = m_functions.avcodec_alloc_context3(m_codec_context->codec);
-        auto* frame = m_functions.av_frame_alloc();
-        ArmedScopeGuard free_resources { [&] {
-            m_functions.avcodec_free_context(&context);
-            m_functions.av_frame_free(&frame);
-        } };
-        if (!context || !frame)
-            return DecoderError::with_description(DecoderErrorCategory::Memory, "Failed to allocate a VP9 alpha decoder"sv);
-
-        // Matroska stores alpha as a separate VP9 bitstream, with its samples paired by block.
-        context->thread_count = 1;
-        context->max_pixels = MAX_VIDEO_FRAME_AREA;
-        if (m_functions.avcodec_open2(context, m_codec_context->codec, nullptr) < 0)
-            return DecoderError::with_description(DecoderErrorCategory::Invalid, "Failed to open the VP9 alpha decoder"sv);
-        free_resources.disarm();
-        m_alpha_codec_context = context;
-        m_alpha_frame = frame;
+    if (m_base_layer_restriction.has_value()) {
+        if (auto restricted_frame = DECODER_TRY_ALLOC(m_base_layer_restriction.value().restricted_frame(coded_frame)); restricted_frame.has_value())
+            return send_coded_frame(m_functions, *m_codec_context, *m_packet, restricted_frame.value(), key);
     }
-
-    auto* packet = m_functions.av_packet_alloc();
-    ScopeGuard free_packet { [&] { m_functions.av_packet_free(&packet); } };
-    if (!packet || m_functions.av_new_packet(packet, static_cast<int>(data.size())) < 0)
-        return DecoderError::with_description(DecoderErrorCategory::Memory, "Failed to allocate a VP9 alpha packet"sv);
-    data.copy_to({ packet->data, data.size() });
-    packet->pts = static_cast<i64>(key);
-    auto result = m_functions.avcodec_send_packet(m_alpha_codec_context, packet);
-    if (result < 0)
-        return DecoderError::corrupted("Failed to submit a VP9 alpha packet"sv);
-
-    result = m_functions.avcodec_receive_frame(m_alpha_codec_context, m_alpha_frame);
-    if (result == AVERROR(EAGAIN))
-        return {};
-    if (result < 0)
-        return DecoderError::corrupted("Failed to decode the VP9 alpha plane"sv);
-
-    ScopeGuard unref_frame { [&] { m_functions.av_frame_unref(m_alpha_frame); } };
-    if (intent == DecodeIntent::Reference)
-        return {};
-
-    auto const& alpha = *m_alpha_frame;
-    if (alpha.pts != packet->pts || !alpha.data[0] || alpha.width < 1 || alpha.height < 1 || alpha.linesize[0] < alpha.width
-        || video_frame_exceeds_limits(alpha.width, alpha.height))
-        return DecoderError::corrupted("Invalid decoded VP9 alpha plane"sv);
-    switch (alpha.format) {
-    case AV_PIX_FMT_YUV420P:
-    case AV_PIX_FMT_YUV422P:
-    case AV_PIX_FMT_YUV444P:
-    case AV_PIX_FMT_YUVJ420P:
-    case AV_PIX_FMT_YUVJ422P:
-    case AV_PIX_FMT_YUVJ444P:
-        break;
-    default:
-        return DecoderError::with_description(DecoderErrorCategory::Invalid, "Unsupported VP9 alpha pixel format"sv);
-    }
-
-    return m_frames_awaiting_output.store_alpha_plane(key, { alpha.width, alpha.height }, alpha.data[0], static_cast<size_t>(alpha.linesize[0]));
+    return send_coded_frame(m_functions, *m_codec_context, *m_packet, coded_frame, key);
 }
 
 void FFmpegVideoDecoder::signal_end_of_stream()
@@ -235,18 +181,26 @@ DecoderErrorOr<NonnullRefPtr<VideoFrame>> FFmpegVideoDecoder::take_next_output(C
         case AV_PIX_FMT_YUVJ444P:
         case AV_PIX_FMT_GBRP:
         case AV_PIX_FMT_GRAY8:
+        case AV_PIX_FMT_YUVA420P:
+        case AV_PIX_FMT_YUVA422P:
+        case AV_PIX_FMT_YUVA444P:
             return 8;
         case AV_PIX_FMT_YUV420P10:
         case AV_PIX_FMT_YUV422P10:
         case AV_PIX_FMT_YUV444P10:
         case AV_PIX_FMT_GBRP10:
         case AV_PIX_FMT_GRAY10:
+        case AV_PIX_FMT_YUVA420P10:
+        case AV_PIX_FMT_YUVA422P10:
+        case AV_PIX_FMT_YUVA444P10:
             return 10;
         case AV_PIX_FMT_YUV420P12:
         case AV_PIX_FMT_YUV422P12:
         case AV_PIX_FMT_YUV444P12:
         case AV_PIX_FMT_GBRP12:
         case AV_PIX_FMT_GRAY12:
+        case AV_PIX_FMT_YUVA422P12:
+        case AV_PIX_FMT_YUVA444P12:
             return 12;
         default:
             return {};
@@ -261,6 +215,8 @@ DecoderErrorOr<NonnullRefPtr<VideoFrame>> FFmpegVideoDecoder::take_next_output(C
         case AV_PIX_FMT_YUV420P10:
         case AV_PIX_FMT_YUV420P12:
         case AV_PIX_FMT_YUVJ420P:
+        case AV_PIX_FMT_YUVA420P:
+        case AV_PIX_FMT_YUVA420P10:
         // A picture with no chroma is given the smallest chroma planes there are.
         case AV_PIX_FMT_GRAY8:
         case AV_PIX_FMT_GRAY10:
@@ -270,17 +226,21 @@ DecoderErrorOr<NonnullRefPtr<VideoFrame>> FFmpegVideoDecoder::take_next_output(C
         case AV_PIX_FMT_YUV422P10:
         case AV_PIX_FMT_YUV422P12:
         case AV_PIX_FMT_YUVJ422P:
+        case AV_PIX_FMT_YUVA422P:
+        case AV_PIX_FMT_YUVA422P10:
+        case AV_PIX_FMT_YUVA422P12:
             return Subsampling::yuv422();
         default:
             return Subsampling::yuv444();
         }
     }();
 
+    Optional<Gfx::AlphaType> alpha_type;
+    if (m_decodes_alpha_layers && first_is_one_of(pixel_format, AV_PIX_FMT_YUVA420P, AV_PIX_FMT_YUVA422P, AV_PIX_FMT_YUVA444P, AV_PIX_FMT_YUVA420P10, AV_PIX_FMT_YUVA422P10, AV_PIX_FMT_YUVA444P10, AV_PIX_FMT_YUVA422P12, AV_PIX_FMT_YUVA444P12))
+        alpha_type = m_pending_frame->alpha_type;
+
     Gfx::IntSize size { m_frame->width, m_frame->height };
-    auto const& alpha_plane = m_pending_frame->alpha_plane;
-    if (alpha_plane.has_value() && alpha_plane->size != size)
-        return DecoderError::corrupted("VP9 alpha plane does not match the color frame size"sv);
-    auto layout_result = frame_plane_layout(size, *bit_depth, subsampling, alpha_plane.has_value());
+    auto layout_result = frame_plane_layout(size, *bit_depth, subsampling, alpha_type.has_value());
     if (layout_result.is_error())
         return DecoderError::format(DecoderErrorCategory::Invalid, "Failed to compute video frame plane layout: {}", layout_result.release_error());
     auto layout = layout_result.release_value();
@@ -289,15 +249,10 @@ DecoderErrorOr<NonnullRefPtr<VideoFrame>> FFmpegVideoDecoder::take_next_output(C
     if (!acquired_slot.has_value())
         return DecoderError::with_description(DecoderErrorCategory::TryAgain, "Every video frame slot is held elsewhere"sv);
 
-    auto yuv_data = DECODER_TRY_ALLOC(Gfx::YUVData::create(size, *bit_depth, subsampling, color_metadata.cicp,
-        acquired_slot->bytes.slice(0, layout.y_size),
-        acquired_slot->bytes.slice(layout.u_offset, layout.u_size),
-        acquired_slot->bytes.slice(layout.v_offset, layout.v_size)));
+    auto yuv_data = DECODER_TRY_ALLOC(yuv_data_in_slot(acquired_slot->bytes, size, *bit_depth, subsampling, color_metadata.cicp, alpha_type));
     TRY(copy_pending_frame_into(yuv_data));
-    if (alpha_plane.has_value())
-        alpha_plane->data.bytes().copy_to(acquired_slot->bytes.slice(layout.alpha_offset, layout.alpha_size));
 
-    auto frame = DECODER_TRY_ALLOC(try_make_ref_counted<VideoFrame>(m_pending_frame->timestamp, m_pending_frame->duration, size.to_type<u32>(), *bit_depth, subsampling, move(color_metadata), acquired_slot->storage, alpha_plane.has_value()));
+    auto frame = DECODER_TRY_ALLOC(try_make_ref_counted<VideoFrame>(m_pending_frame->timestamp, m_pending_frame->duration, size.to_type<u32>(), *bit_depth, subsampling, move(color_metadata), acquired_slot->storage, alpha_type));
     m_pending_frame.clear();
     return frame;
 }
@@ -308,15 +263,20 @@ DecoderErrorOr<void> FFmpegVideoDecoder::copy_pending_frame_into(Gfx::YUVData& y
     auto y_plane_size = size.to_type<size_t>();
     auto uv_plane_size = yuv_data.subsampling().subsampled_size(size).to_type<size_t>();
 
-    Bytes buffers[] = { yuv_data.y_data(), yuv_data.u_data(), yuv_data.v_data() };
-    Gfx::Size<size_t> plane_sizes[] = { y_plane_size, uv_plane_size, uv_plane_size };
+    Bytes buffers[] = { yuv_data.y_data(), yuv_data.u_data(), yuv_data.v_data(), {} };
+    Gfx::Size<size_t> plane_sizes[] = { y_plane_size, uv_plane_size, uv_plane_size, y_plane_size };
+    u32 plane_count = 3;
+    if (auto const& alpha_plane = yuv_data.alpha_plane(); alpha_plane.has_value()) {
+        buffers[3] = alpha_plane.value().data;
+        plane_count = 4;
+    }
 
     auto component_size = yuv_data.bit_depth() <= 8 ? 1 : 2;
 
     auto pixel_format = static_cast<AVPixelFormat>(m_frame->format);
     auto has_chroma = !first_is_one_of(pixel_format, AV_PIX_FMT_GRAY8, AV_PIX_FMT_GRAY10, AV_PIX_FMT_GRAY12);
 
-    for (u32 plane = 0; plane < 3; plane++) {
+    for (u32 plane = 0; plane < plane_count; plane++) {
         if (plane > 0 && !has_chroma) {
             // The chroma planes of a picture without chroma are filled with the level that adds no color.
             auto neutral_chroma = 1u << (yuv_data.bit_depth() - 1);
@@ -354,8 +314,6 @@ DecoderErrorOr<void> FFmpegVideoDecoder::copy_pending_frame_into(Gfx::YUVData& y
 void FFmpegVideoDecoder::flush()
 {
     m_functions.avcodec_flush_buffers(m_codec_context);
-    if (m_alpha_codec_context)
-        m_functions.avcodec_flush_buffers(m_alpha_codec_context);
     m_pending_frame.clear();
     m_frames_awaiting_output.flush();
 }

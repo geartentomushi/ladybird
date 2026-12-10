@@ -28,7 +28,10 @@ impl RecordDemand {
         matches!(
             self,
             Self::Element(
-                Element::ElementRead | Element::ElementReadWithoutInlineStyle | Element::ElementReadAgainstParent
+                Element::ElementRead
+                    | Element::ElementReadWithoutInlineStyle
+                    | Element::ElementReadAgainstParent
+                    | Element::ElementStartingStyle
             ) | Self::PseudoElement(Pseudo::ReadOnly, _, _)
         )
     }
@@ -108,6 +111,16 @@ impl RetainedState {
         }
     }
 
+    /// Let go of the starting style of `node` a demand answered, which the host has read.
+    pub(in crate::css::style) fn release_starting_style(&mut self, node: StyleNodeID) {
+        if let Some(record) = self
+            .demand_records
+            .remove(&computed::ComputedStyleTarget::new(node, u8::MAX))
+        {
+            self.computed_group_sets.unpin_style_record(record.raw());
+        }
+    }
+
     /// Whether everything a demand for `node` reads is current: the tree, the rules and the node's
     /// own facts hold no change the next transaction has yet to take, and no ancestor the node
     /// inherits from owes a computation. A read under pending input is the host's.
@@ -116,7 +129,7 @@ impl RetainedState {
         node: StyleNodeID,
         host: &HostState,
     ) -> bool {
-        self.pending_input_of_record_demand(node, host).is_none()
+        self.pending_input_of_record_demand(node, host, true).is_none()
     }
 
     /// What a demand for `node` would read that the next transaction has yet to take, or none where
@@ -125,6 +138,7 @@ impl RetainedState {
         &self,
         node: StyleNodeID,
         host: &HostState,
+        reads_deferred_inputs: bool,
     ) -> Option<PendingDemandInput> {
         if !self.tree.is_live(node) {
             return Some(PendingDemandInput::NodeIsNotLive);
@@ -150,7 +164,12 @@ impl RetainedState {
             .element_inputs
             .nodes()
             .chain(self.projection.pending_change_nodes())
-            .chain(host.deferred_element_style_inputs.keys().copied())
+            .chain(
+                host.deferred_element_style_inputs
+                    .keys()
+                    .copied()
+                    .filter(|_| reads_deferred_inputs),
+            )
             .collect();
         if owing.is_empty() {
             return None;
@@ -163,7 +182,7 @@ impl RetainedState {
             ancestor,
             owes_element_input: host.element_inputs.nodes().any(|owing| owing == ancestor),
             owes_row_change: self.projection.has_pending_change(ancestor),
-            owes_deferred_input: host.deferred_element_style_inputs.contains_key(&ancestor),
+            owes_deferred_input: reads_deferred_inputs && host.deferred_element_style_inputs.contains_key(&ancestor),
             deferred_inputs_are_pending: host.deferred_element_style_inputs_are_pending,
         })
     }

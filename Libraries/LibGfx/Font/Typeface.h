@@ -58,12 +58,36 @@ struct SystemUIFontStyle {
     u8 slope;
 };
 
+// The small capitals that a font draws for the font that hands it its letters. Rust reads the value as the case mapping
+// the font shapes text with.
+enum class SmallCapsVariant : u8 {
+    None,
+    // The face's uppercase glyphs at the size of small capitals: the font shapes text as uppercase.
+    Synthesized,
+    // The face's own small capitals: the font shapes text as lowercase, with them turned on.
+    Native,
+};
+
+// The language whose case mapping a small caps variant shapes text with, as Rust reads it.
+enum class CaseLanguage : u8 {
+    Default,
+    Turkic,
+    Lithuanian,
+    Greek,
+    Armenian,
+};
+
 // https://drafts.csswg.org/css-fonts-4/#font-synthesis-intro
 // How a font is drawn bolder or slanted than its face, where the face lacks the weight or style asked for.
 struct FontSynthesis {
     bool bold { false };
     // The angle of a synthetic oblique, in degrees; positive slants the glyphs' tops toward the end of the line.
     float oblique_angle { 0 };
+    // The small capitals the font draws for another font, and the language whose case mapping it shapes text with.
+    SmallCapsVariant small_caps { SmallCapsVariant::None };
+    CaseLanguage case_language { CaseLanguage::Default };
+    // Whether the font may synthesize small capitals that font-variant-caps asks for and its face lacks.
+    bool allows_small_caps { true };
 
     bool operator==(FontSynthesis const&) const = default;
 };
@@ -79,6 +103,7 @@ struct FontSynthesisRequest {
     float oblique_angle { 14 };
     bool allows_weight { true };
     bool allows_style { true };
+    bool allows_small_caps { true };
 };
 
 struct FontMetricOverrides {
@@ -148,6 +173,8 @@ struct FontCacheKey {
     {
         if (bit_cast<u32>(point_size) != bit_cast<u32>(other.point_size) || axes.size() != other.axes.size() || shape_features != other.shape_features
             || synthesis.bold != other.synthesis.bold || bit_cast<u32>(synthesis.oblique_angle) != bit_cast<u32>(other.synthesis.oblique_angle)
+            || synthesis.small_caps != other.synthesis.small_caps || synthesis.case_language != other.synthesis.case_language
+            || synthesis.allows_small_caps != other.synthesis.allows_small_caps
             || metric_overrides != other.metric_overrides || palette != other_palette)
             return false;
         for (size_t index = 0; index < axes.size(); ++index) {
@@ -168,7 +195,7 @@ struct FontCacheKey {
         for (auto const& axis : axes)
             h = pair_int_hash(h, pair_int_hash(axis.tag.to_u32(), bit_cast<u32>(axis.value)));
         h = pair_int_hash(h, Traits<Gfx::ShapeFeatures>::hash(shape_features));
-        h = pair_int_hash(h, pair_int_hash(synthesis.bold, bit_cast<u32>(synthesis.oblique_angle)));
+        h = pair_int_hash(h, pair_int_hash(synthesis.bold | (to_underlying(synthesis.small_caps) << 1) | (synthesis.allows_small_caps << 3) | (to_underlying(synthesis.case_language) << 4), bit_cast<u32>(synthesis.oblique_angle)));
         h = pair_int_hash(h, metric_overrides.hash());
         return pair_int_hash(h, lookup_palette.hash());
     }
@@ -205,7 +232,7 @@ public:
 
     u32 glyph_count() const;
     u16 units_per_em() const;
-    FlyString const& family() const;
+    Utf16FlyString const& family() const;
     u16 weight() const;
     u16 width() const;
     u8 slope() const;

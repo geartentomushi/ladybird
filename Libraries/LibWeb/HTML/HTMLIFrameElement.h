@@ -9,7 +9,6 @@
 
 #include <LibWeb/HTML/LazyLoadingElement.h>
 #include <LibWeb/HTML/NavigableContainer.h>
-#include <LibWeb/TrustedTypes/TrustedHTML.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
 
 namespace Web::HTML {
@@ -40,12 +39,9 @@ public:
     Optional<URL::URL> const& pending_resource_timing_url() const { return m_pending_resource_timing_url; }
     void set_pending_resource_timing_url(Optional<URL::URL> url) { m_pending_resource_timing_url = url; }
 
-    GC::Ref<DOM::DOMTokenList> sandbox();
+    // The navigation whose response the pending resource timing is for.
 
     SandboxingFlagSet iframe_sandboxing_flag_set() const { return m_iframe_sandboxing_flag_set; }
-
-    TrustedTypes::TrustedHTMLOrString srcdoc();
-    WebIDL::ExceptionOr<void> set_srcdoc(TrustedTypes::TrustedHTMLOrString const& value);
 
     virtual void visit_edges(Cell::Visitor&) override;
 
@@ -80,8 +76,6 @@ private:
 
     // https://html.spec.whatwg.org/multipage/iframe-embed-object.html#iframe-pending-resource-timing-url
     Optional<URL::URL> m_pending_resource_timing_url {};
-
-    GC::Ptr<DOM::DOMTokenList> m_sandbox;
 
     // https://html.spec.whatwg.org/multipage/browsers.html#iframe-sandboxing-flag-set
     SandboxingFlagSet m_iframe_sandboxing_flag_set {};

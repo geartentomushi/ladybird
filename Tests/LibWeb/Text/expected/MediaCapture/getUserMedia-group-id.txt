@@ -1,0 +1,7 @@
+audio exact group matches: true
+audio ideal group matches: true
+audio invalid exact group: OverconstrainedError, groupId
+video exact group matches: true
+video ideal group matches: true
+video ideal group falls back for required frame rate: true
+video invalid exact group: OverconstrainedError, groupId

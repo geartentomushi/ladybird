@@ -14,12 +14,12 @@
 #include <LibFetch/ContentSecurityPolicy/FetchIntegration.h>
 #include <LibFetch/Export.h>
 #include <LibFetch/Fetch/Engine/FetchEngineRecord.h>
-#include <LibFetch/Fetch/Engine/Ids.h>
 #include <LibFetch/Fetch/Infrastructure/NetworkPartitionKey.h>
 #include <LibHTTP/Cookie/IncludeCredentials.h>
 #include <LibHTTP/Forward.h>
 #include <LibRequests/RequestTransferLease.h>
 #include <LibURL/Forward.h>
+#include <LibWebCommon/Fetch/Engine/Ids.h>
 
 namespace Web::Fetch::Engine {
 
@@ -69,7 +69,7 @@ using RedirectHopPreparation = Variant<NonnullRefPtr<Infrastructure::Response>, 
 [[nodiscard]] FETCH_API RedirectHopPreparation prepare_redirect_hop(Infrastructure::FetchParams const&, Infrastructure::Response&);
 FETCH_API NonnullRefPtr<PendingResponse> http_redirect_fetch(Infrastructure::FetchParams const&, Infrastructure::Response&);
 NonnullRefPtr<PendingResponse> http_network_or_cache_fetch(Infrastructure::FetchParams const&, IsAuthenticationFetch is_authentication_fetch = IsAuthenticationFetch::No, IsNewConnectionFetch is_new_connection_fetch = IsNewConnectionFetch::No);
-NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_fetch(Infrastructure::FetchParams const&, HTTP::Cookie::IncludeCredentials include_credentials = HTTP::Cookie::IncludeCredentials::No, IsNewConnectionFetch is_new_connection_fetch = IsNewConnectionFetch::No, RefPtr<HTTP::MemoryCache> = {});
+NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_fetch(Infrastructure::FetchParams const&, HTTP::Cookie::IncludeCredentials include_credentials = HTTP::Cookie::IncludeCredentials::No, IsNewConnectionFetch is_new_connection_fetch = IsNewConnectionFetch::No, Optional<Utf16String> http_cache = {});
 NonnullRefPtr<PendingResponse> cors_preflight_fetch(Infrastructure::FetchParams const&);
 // Stopping the transport ends the load, and cancels the channel if it is open or still holds unread bytes.
 FETCH_API NonnullRefPtr<Engine::WholeBodyTransport> create_whole_body_transport(Engine::FetchBodyDeliveryGate&, Engine::FetchByteChannel&, NonnullRefPtr<Engine::FetchLoad>);
@@ -86,9 +86,10 @@ FETCH_API void set_http_memory_cache_enabled(bool enabled);
 FETCH_API bool http_memory_cache_enabled();
 FETCH_API void clear_http_memory_cache_entries();
 FETCH_API void clear_http_memory_cache_entries_for_origin(Utf16String const& partition, URL::Origin const&);
+FETCH_API size_t http_memory_cache_partition_count_for_testing();
 bool http_memory_cache_can_hold_body_in_memory(size_t);
 void evict_http_memory_cache_entries_over_limits();
-FETCH_API Optional<Utf16String> http_cache_partition(Infrastructure::Request const&);
+FETCH_API Optional<Utf16String> determine_the_http_cache_partition(Infrastructure::Request const&);
 FETCH_API void set_disk_cache_enabled_for_navigations_for_testing(bool enabled);
 FETCH_API bool disk_cache_enabled_for_navigations_for_testing();
 

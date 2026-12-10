@@ -8,6 +8,12 @@ use super::*;
 
 use std::borrow::Cow;
 
+use super::line_box_fragment::is_ascii_space;
+use ak::unicode_utils::{
+    code_point_at, code_unit_length_for_code_point, is_utf16_high_surrogate, is_utf16_low_surrogate,
+    previous_code_point_at,
+};
+
 use libgfx_rust::font::{EmojiPresentation, FontHandle, FrozenFontList, emoji_presentation_for_code_point};
 
 pub(super) const VERTICAL_TAB: u16 = 0x000b;
@@ -325,7 +331,7 @@ pub(crate) fn breaks_at_soft_hyphen(text: &[u16], end: usize) -> bool {
         && text[end - 1] == SOFT_HYPHEN
         && text
             .get(end)
-            .is_none_or(|&code_unit| !(code_unit < 0x80 && code_point_is_ascii_space(u32::from(code_unit))))
+            .is_none_or(|&code_unit| !(code_unit < 0x80 && is_ascii_space(code_unit)))
 }
 
 // LibUnicode's JoiningType, in declaration order.
@@ -520,6 +526,8 @@ pub(crate) struct TextChunkInputs<'text> {
     pub word_break: u8,
     pub line_break: u8,
     pub line_break_language: LineBreakLanguage,
+    /// The language whose case mapping the small capitals of the text follow.
+    pub case_language: libgfx_rust::font::CaseLanguage,
     /// Whether a soft hyphen (U+00AD) gives a soft wrap opportunity after it, which it does unless hyphens is none.
     pub breaks_after_soft_hyphen: bool,
     pub font_variant_emoji: u8,
@@ -834,14 +842,6 @@ impl<'text> LineSegmenter<'text> {
     }
 }
 
-fn is_utf16_high_surrogate(code_unit: u16) -> bool {
-    (0xd800..=0xdbff).contains(&code_unit)
-}
-
-fn is_utf16_low_surrogate(code_unit: u16) -> bool {
-    (0xdc00..=0xdfff).contains(&code_unit)
-}
-
 /// Whether a code point is typeset upright in vertical text whose text orientation is 'mixed'.
 // https://drafts.csswg.org/css-writing-modes-4/#vertical-orientations
 // "When text-orientation is mixed, the UA must determine the orientation of each typographic character unit by its
@@ -851,39 +851,6 @@ pub(crate) fn code_point_is_upright_in_mixed_orientation(code_point: u32) -> boo
     // LibUnicode's VerticalOrientation, in declaration order: Rotated comes first.
     const ROTATED: u8 = 0;
     unicode_layout_vertical_orientation(code_point) != ROTATED
-}
-
-/// Mirrors AK::Utf16View::code_point_at, including its lone-surrogate
-/// pass-through behavior.
-pub(crate) fn code_point_at(text: &[u16], index: usize) -> u32 {
-    let code_unit = text[index];
-    let code_point = u32::from(code_unit);
-    if !is_utf16_high_surrogate(code_unit) && !is_utf16_low_surrogate(code_unit) {
-        return code_point;
-    }
-    if is_utf16_low_surrogate(code_unit) || index + 1 == text.len() {
-        return code_point;
-    }
-    let second = text[index + 1];
-    if !is_utf16_low_surrogate(second) {
-        return code_point;
-    }
-    0x10000 + ((code_point - 0xd800) << 10) + (u32::from(second) - 0xdc00)
-}
-
-/// Mirrors AK::Utf16View::previous_code_point_at: steps `index` back over one
-/// code point (surrogate-pair aware) and decodes it.
-fn previous_code_point_at(text: &[u16], index: &mut usize) -> u32 {
-    assert!(*index > 0 && *index <= text.len());
-    *index -= 1;
-    if *index > 0 && is_utf16_low_surrogate(text[*index]) && is_utf16_high_surrogate(text[*index - 1]) {
-        *index -= 1;
-    }
-    code_point_at(text, *index)
-}
-
-pub(super) fn code_unit_length_for_code_point(code_point: u32) -> usize {
-    if code_point >= 0x10000 { 2 } else { 1 }
 }
 
 fn code_point_is_ascii_space(code_point: u32) -> bool {
@@ -899,7 +866,6 @@ fn break_spaces_adds_separator_break(before: u16, after: u32) -> bool {
             line_break_class::GLUE | line_break_class::WORD_JOINER
         )
 }
-
 fn is_interword_space(code_point: u32) -> bool {
     code_point == 0x0020 || code_point == 0x00a0
 }
@@ -951,8 +917,7 @@ fn ascii_line_break_at_whitespace_or_text_edge(text: &[u16], index: usize) -> Op
     let (Ok(before), Ok(after)) = (u8::try_from(before), u8::try_from(after)) else {
         return None;
     };
-    let is_ascii_space = |code_unit: u8| matches!(code_unit, b'\t'..=b'\r' | b' ');
-    if !is_ascii_space(before) && !is_ascii_space(after) {
+    if !is_ascii_space(before.into()) && !is_ascii_space(after.into()) {
         return None;
     }
 
@@ -1111,7 +1076,7 @@ pub(crate) fn soft_wrap_opportunity_after_atomic_inline(after: &[u16]) -> bool {
         return false;
     };
     // NB: Whitespace gives its own soft wrap opportunities.
-    if first <= 0x7f && code_point_is_ascii_space(u32::from(first)) {
+    if first <= 0x7f && is_ascii_space(first) {
         return false;
     }
     // https://drafts.csswg.org/css-text-3/#line-break-details
@@ -1300,6 +1265,7 @@ struct TextChunker<'text> {
     grapheme_segmenter: GraphemeSegmenter,
     line_breaker: LineBreaker<'text>,
     font_variant_emoji: u8,
+    case_language: libgfx_rust::font::CaseLanguage,
     should_collapse_whitespace: bool,
     breaks_after_each_preserved_space: bool,
     should_wrap_lines: bool,
@@ -1343,6 +1309,7 @@ impl<'text> TextChunker<'text> {
                 inputs.breaks_after_soft_hyphen,
             ),
             font_variant_emoji: inputs.font_variant_emoji,
+            case_language: inputs.case_language,
             should_collapse_whitespace: matches!(
                 inputs.white_space_collapse,
                 white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
@@ -1491,8 +1458,11 @@ impl<'text> TextChunker<'text> {
         {
             return Cow::Borrowed(font);
         }
-        self.frozen_font_list
-            .font_for_code_point_borrowed(code_point, self.emoji_presentation_at(code_unit_offset, code_point))
+        self.frozen_font_list.font_for_code_point_in_language_borrowed(
+            code_point,
+            self.emoji_presentation_at(code_unit_offset, code_point),
+            self.case_language,
+        )
     }
 
     fn font_for_space(&self, space_code_point: u32) -> Cow<'text, FontHandle> {
@@ -1567,7 +1537,7 @@ impl<'text> TextChunker<'text> {
         }
         let is_all_whitespace = self.text[start..end]
             .iter()
-            .all(|unit| *unit <= 0x7f && code_point_is_ascii_space(u32::from(*unit)));
+            .all(|unit| *unit <= 0x7f && is_ascii_space(*unit));
         let grapheme_continuation = if start >= pending.grapheme_end_at_start {
             GraphemeContinuation::None
         } else if end <= pending.grapheme_end_at_start {
@@ -1795,6 +1765,11 @@ pub(crate) fn text_chunks(
         } else {
             LineBreakLanguage::Other
         },
+        case_language: if frozen_font_list.asks_for_small_capitals() {
+            pass.arena().text_case_language(node)
+        } else {
+            libgfx_rust::font::CaseLanguage::Default
+        },
         breaks_after_soft_hyphen: parent_style.hyphens() != hyphens::NONE,
         font_variant_emoji: parent_style.font_variant_emoji(),
         frozen_font_list: crate::css::style::pointer_key::PointerLookup::new(counted_frozen_font_list, ()),
@@ -1814,6 +1789,7 @@ pub(crate) fn text_chunks(
             word_break: key.word_break,
             line_break: key.line_break,
             line_break_language: key.line_break_language,
+            case_language: key.case_language,
             breaks_after_soft_hyphen: key.breaks_after_soft_hyphen,
             font_variant_emoji: key.font_variant_emoji,
             should_wrap_lines,

@@ -1,0 +1,56 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const directory = `/service-worker-navigation-csp-sandbox-${uniqueID()}`;
+        const target = await server.createEcho("GET", `${directory}/target.html`, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: '<script>parent.postMessage("Network response", "*");<\/script>',
+        });
+        const workerURL = await server.createEcho("GET", `${directory}/worker.js`, {
+            status: 200,
+            headers: { "Content-Type": "text/javascript" },
+            body: `self.addEventListener("fetch", event => {
+                if (event.request.url !== ${JSON.stringify(target)})
+                    return;
+                event.respondWith(new Response(${JSON.stringify(`<script>
+                    let controller = null;
+                    try { controller = navigator.serviceWorker?.controller; } catch {}
+                    parent.postMessage({ controlled: Boolean(controller), processId: internals.webContentProcessId() }, "*");
+                <\/script>`)}, {
+                    headers: { "Content-Type": "text/html", "Content-Security-Policy": "sandbox allow-scripts" },
+                }));
+            });`,
+        });
+        const registration = await navigator.serviceWorker.register(workerURL);
+        try {
+            const worker = registration.installing ?? registration.waiting ?? registration.active;
+            if (worker.state !== "activated")
+                await new Promise(resolve => worker.addEventListener("statechange", () => worker.state === "activated" && resolve()));
+
+            const frame = document.createElement("iframe");
+            const message = new Promise(resolve => {
+                window.addEventListener("message", function receive(event) {
+                    if (event.source !== frame.contentWindow)
+                        return;
+                    window.removeEventListener("message", receive);
+                    resolve(event);
+                });
+            });
+            frame.src = target;
+            document.body.appendChild(frame);
+            const event = await message;
+            println(`Worker kept iframe uncontrolled: ${event.data.controlled === false}`);
+            println(`Message origin: ${event.origin}`);
+            println(`Parent can read document: ${Boolean(frame.contentDocument)}`);
+            println(`Worker response loaded in an isolated process: ${event.data.processId !== undefined && event.data.processId !== internals.webContentProcessId()}`);
+            const requests = await fetch(server.recordedRequestCountURL(target));
+            println(`Network requests: ${await requests.json()}`);
+            frame.remove();
+        } finally {
+            await registration.unregister();
+        }
+    });
+</script>

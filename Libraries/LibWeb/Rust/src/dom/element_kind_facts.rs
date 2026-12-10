@@ -144,6 +144,10 @@ const LISTED_CLASSES: &[(NodeClassId, ClassFacts)] = &[
         ClassFacts::construction(construction::IS_HTML_INPUT_ELEMENT),
     ),
     (
+        NodeClassId::HTMLLegendElement,
+        ClassFacts::adjustment(adjustment::IS_LEGEND),
+    ),
+    (
         NodeClassId::HTMLMediaElement,
         ClassFacts::adjustment(DISALLOW_DISPLAY_CONTENTS | adjustment::REWRITE_INLINE_FLOW),
     ),
@@ -402,8 +406,7 @@ fn kind_facts(element: Element<'_>) -> Facts {
 }
 
 /// The element style adjustment facts that the box type transformation reads.
-const BOX_TYPE_ADJUSTMENT_FACTS: u32 = adjustment::IS_BR
-    | adjustment::IS_WBR
+const BOX_TYPE_ADJUSTMENT_FACTS: u32 = adjustment::SPECIAL_DISPLAY_ELEMENT_MASK
     | adjustment::DISALLOW_DISPLAY_CONTENTS
     | adjustment::REWRITE_INLINE_FLOW
     | adjustment::IS_BUTTON

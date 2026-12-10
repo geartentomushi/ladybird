@@ -28,7 +28,9 @@ struct MEDIACODECS_API VideoFrameMetadata {
     u8 bit_depth { 0 };
     Subsampling subsampling;
     ColorMetadata color_metadata;
-    bool has_alpha { false };
+    Optional<Gfx::AlphaType> alpha_type;
+    // Set for a frame whose alpha is the luma of a second picture of this depth, sent alongside the frame's pixels.
+    Optional<u8> attached_alpha_bit_depth;
 };
 
 // How a frame's planes lay out within a pool slot's bytes, aligned for cache- and
@@ -40,6 +42,7 @@ struct FramePlaneLayout {
     size_t u_size { 0 };
     size_t v_offset { 0 };
     size_t v_size { 0 };
+    // Zero for a frame without alpha.
     size_t alpha_offset { 0 };
     size_t alpha_size { 0 };
     size_t total_byte_count { 0 };

@@ -29,11 +29,13 @@ pub enum ReplacedContentInput {
     /// A `<textarea>`'s `cols` and `rows`: its natural size is that many `ch` by that many `lh`.
     TextArea { cols: u32, rows: u32 },
     /// An `<input>`'s preferred character count and whether its type makes it a text entry widget.
-    /// Number inputs with a range-derived or explicit count reserve space for their stepper too.
+    /// Number inputs with a range-derived or explicit count reserve space for their stepper too. A file input with
+    /// at most one selected file elides the text that doesn't fit in the middle of its line.
     Input {
         size: u32,
         is_text_entry: bool,
         include_number_stepper: bool,
+        applies_middle_ellipsis: bool,
     },
     /// An `<input>` in the Range state, a slider.
     RangeInput,
@@ -76,6 +78,7 @@ impl ReplacedContentInput {
                 size: values[0],
                 is_text_entry: kind == Kind::TextEntryInput as u8,
                 include_number_stepper: values[1] != 0,
+                applies_middle_ellipsis: values[2] != 0,
             },
             kind if kind == Kind::RangeInput as u8 => Self::RangeInput,
             kind if kind == Kind::Canvas as u8 => Self::Canvas {
@@ -2135,7 +2138,7 @@ impl StyleEngine {
     /// layout. This is deliberately a proof of independence rather than a list of properties which
     /// usually avoid layout: anything not explicitly known to preserve geometry remains observable.
     #[must_use]
-    pub fn pending_transaction_may_affect_layout_geometry(&self) -> bool {
+    pub fn pending_transaction_may_affect_layout_geometry(&mut self) -> bool {
         self.host.element_inputs.moves_environment()
             || self.retained.projection.has_written_links()
             || self.host.program_staging.is_dirty()

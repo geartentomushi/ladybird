@@ -10,7 +10,6 @@
 #include <AK/Optional.h>
 #include <LibWeb/Bindings/EncodedVideoChunk.h>
 #include <LibWeb/Bindings/Wrappable.h>
-#include <LibWeb/WebIDL/Buffers.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
 
 namespace Web::WebCodecs {
@@ -31,7 +30,7 @@ public:
     Optional<u64> duration() const { return m_duration; }
     WebIDL::UnsignedLong byte_length() const { return m_byte_length; }
 
-    WebIDL::ExceptionOr<void> copy_to(WebIDL::BufferSourceVariant const& destination);
+    WebIDL::ExceptionOr<void> copy_to(GC::Ref<JS::Object> destination);
 
     ReadonlyBytes data() const { return m_internal_data; }
 

@@ -25,11 +25,11 @@
 #include <LibFetch/Fetch/Engine/EngineEventSink.h>
 #include <LibFetch/Fetch/Engine/FetchBodyDeliveryGate.h>
 #include <LibFetch/Fetch/Engine/FetchByteChannel.h>
-#include <LibFetch/Fetch/Engine/Ids.h>
-#include <LibFetch/Fetch/Engine/NetworkActivity.h>
 #include <LibFetch/Fetch/Engine/NetworkActivityObservers.h>
 #include <LibFetch/Fetch/Engine/NetworkLoader.h>
 #include <LibFetch/Fetch/Engine/NetworkTransportHandle.h>
+#include <LibWebCommon/Fetch/Engine/Ids.h>
+#include <LibWebCommon/Fetch/Engine/NetworkActivity.h>
 
 namespace Web::Fetch::Infrastructure {
 
@@ -61,10 +61,10 @@ public:
     [[nodiscard]] EngineEventSink& event_sink() { return *m_event_sink; }
 
     // Reports what happened to one of the fetch's RequestServer requests to the agent that started the fetch.
-    void report_network_activity(RequestId request_id, Event::TransportActivity::Activity activity)
+    void report_network_activity(RequestId request_id, TransportId transport_id, Event::TransportActivity::Activity activity)
     {
         ASSERT(is_on_owner_thread());
-        m_event_sink->handle_event(Event::TransportActivity { .request_id = request_id, .activity = move(activity) });
+        m_event_sink->handle_event(Event::TransportActivity { .request_id = request_id, .transport_id = transport_id, .activity = move(activity) });
     }
 
     void report_network_activity(Event::FetchNetworkActivity activity)
@@ -326,11 +326,8 @@ public:
     void resolve_preload_wait(FetchId, RefPtr<Infrastructure::Response>);
     void resolve_service_worker_wait(FetchId, RefPtr<Infrastructure::Response>);
 
-    // Records a network transport, which the agent's transport controls name by the id and transport epoch of its
-    // request.
     void add_network_transport(NetworkTransportHandle&, FetchBodyDeliveryGate&);
-    // Does nothing once the transport is gone. Reports to the agent a client the engine had no transport of, or a request
-    // id above every one it had for that client.
+    // Does nothing once the transport is gone. Reports to the agent a zero id, or an id above every one registered.
     void control_network_transport(Command::TransportControl const&);
 
     void remove(Badge<FetchEngineRecord>, FetchId);
@@ -355,13 +352,8 @@ private:
         WeakPtr<NetworkTransportHandle> handle;
         NonnullRefPtr<FetchBodyDeliveryGate> delivery_gate;
     };
-    // The network transports of the requests of one RequestServer client.
-    struct ClientNetworkTransports {
-        RequestId highest_request_id { 0 };
-        HashMap<RequestId, NetworkTransport> transports;
-    };
-    HashMap<TransportEpoch, ClientNetworkTransports> m_network_transports;
-    size_t m_network_transport_count { 0 };
+    HashMap<TransportId, NetworkTransport> m_network_transports;
+    TransportId m_highest_registered_transport_id { 0 };
     size_t m_network_transport_count_to_sweep_at { smallest_network_transport_count_to_sweep_at };
 };
 

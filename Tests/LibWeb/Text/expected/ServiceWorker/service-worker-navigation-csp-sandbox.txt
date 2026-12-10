@@ -1,0 +1,5 @@
+Worker kept iframe uncontrolled: true
+Message origin: null
+Parent can read document: false
+Worker response loaded in an isolated process: true
+Network requests: 0

@@ -1,5 +1,5 @@
 // https://w3c.github.io/ServiceWorker/#serviceworkerglobalscope
-[Global=(Worker,ServiceWorker), Exposed=ServiceWorker, SecureContext]
+[Global=(Worker,ServiceWorker), Exposed=ServiceWorker, SecureContext, RustBindings]
 interface ServiceWorkerGlobalScope : WorkerGlobalScope {
     [SameObject] readonly attribute Clients clients;
     [SameObject] readonly attribute ServiceWorkerRegistration registration;

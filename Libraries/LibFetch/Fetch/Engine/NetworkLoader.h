@@ -13,7 +13,6 @@
 #include <AK/StringView.h>
 #include <LibCore/ImmutableBytes.h>
 #include <LibFetch/Export.h>
-#include <LibFetch/Fetch/Engine/Ids.h>
 #include <LibFetch/Fetch/Engine/NetworkLoadRequest.h>
 #include <LibFetch/Fetch/Engine/NetworkTransportHandle.h>
 #include <LibHTTP/HeaderList.h>
@@ -21,6 +20,7 @@
 #include <LibRequests/NetworkError.h>
 #include <LibRequests/RequestClient.h>
 #include <LibRequests/RequestTimingInfo.h>
+#include <LibWebCommon/Fetch/Engine/Ids.h>
 
 namespace Web::Fetch::Engine {
 
@@ -35,6 +35,7 @@ public:
     // What RequestServer reported at the end of the request a load started.
     struct NetworkRequestEnd {
         RequestId request_id;
+        TransportId transport_id;
         u64 total_size { 0 };
         Optional<Requests::NetworkError> network_error;
     };

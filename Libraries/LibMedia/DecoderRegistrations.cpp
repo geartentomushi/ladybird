@@ -9,6 +9,7 @@
 #include <LibMedia/FFmpeg/FFmpegAudioDecoder.h>
 #include <LibMedia/RemoteVideoDecoder.h>
 #include <LibMediaCodecs/FFmpeg/FFmpegVideoDecoder.h>
+#include <LibMediaCodecs/RawYUVVideoDecoder.h>
 #ifdef AK_OS_MACOS
 #    include <LibMedia/AudioToolbox/AudioToolboxAudioDecoder.h>
 #endif
@@ -17,41 +18,64 @@
 #endif
 #ifdef AK_OS_WINDOWS
 #    include <LibMedia/WindowsMediaFoundation/WindowsMediaFoundationAudioDecoder.h>
+#    include <LibMediaCodecs/WindowsMediaFoundation/WindowsMediaFoundationVideoDecoder.h>
 #endif
 
 namespace Media {
 
-static DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_remote_video_decoder(CodecID codec_id, ReadonlyBytes codec_initialization_data, DecoderLatency latency)
+DelegatedVideoDecoderSet remote_video_decoders()
 {
-    return NonnullOwnPtr<VideoDecoder> { TRY(RemoteVideoDecoder::try_create(codec_id, codec_initialization_data, latency)) };
-}
-
-ReadonlySpan<VideoDecoderRegistration> remote_video_decoders()
-{
-    // The decoder server's hardware decoders on Linux decode into dma-bufs, which this process cannot read back.
 #ifdef AK_OS_LINUX
-    static constexpr bool outputs_frames_that_read_back = false;
+    return { RemoteVideoDecoder::capabilities, RemoteVideoDecoder::try_create, false };
 #else
-    static constexpr bool outputs_frames_that_read_back = true;
+    return { RemoteVideoDecoder::capabilities, RemoteVideoDecoder::try_create };
 #endif
-    static Array const decoders {
-        VideoDecoderRegistration { RemoteVideoDecoder::capabilities, create_remote_video_decoder, false, outputs_frames_that_read_back },
-    };
-    return decoders;
 }
 
-static DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_ffmpeg_video_decoder(CodecID codec_id, ReadonlyBytes codec_initialization_data, DecoderLatency latency)
+static DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_ffmpeg_video_decoder(CodecID codec_id, ReadonlyBytes codec_initialization_data)
 {
-    return NonnullOwnPtr<VideoDecoder> { TRY(FFmpeg::FFmpegVideoDecoder::try_create(codec_id, codec_initialization_data, latency)) };
+    return NonnullOwnPtr<VideoDecoder> { TRY(FFmpeg::FFmpegVideoDecoder::try_create(codec_id, codec_initialization_data)) };
 }
 
 ReadonlySpan<VideoDecoderRegistration> ffmpeg_video_decoders()
 {
     static Array const decoders {
-        VideoDecoderRegistration { FFmpeg::FFmpegVideoDecoder::capabilities, create_ffmpeg_video_decoder, true },
+        VideoDecoderRegistration { FFmpeg::FFmpegVideoDecoder::capabilities, create_ffmpeg_video_decoder },
 #ifdef AK_OS_LINUX
-        VideoDecoderRegistration { FFmpeg::system_ffmpeg_video_decoder_capabilities, FFmpeg::create_system_ffmpeg_video_decoder, true },
+        VideoDecoderRegistration { FFmpeg::system_ffmpeg_video_decoder_capabilities, FFmpeg::create_system_ffmpeg_video_decoder },
 #endif
+    };
+    return decoders;
+}
+
+#ifdef AK_OS_WINDOWS
+static Optional<DecoderCapabilities> windows_media_foundation_software_capabilities(ParsedCodec const& codec)
+{
+    return WindowsMediaFoundation::WindowsMediaFoundationVideoDecoder::capabilities(codec, WindowsMediaFoundation::WindowsMediaFoundationVideoDecoder::Mode::Software);
+}
+
+static DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_windows_media_foundation_software_video_decoder(CodecID codec_id, ReadonlyBytes codec_initialization_data)
+{
+    return NonnullOwnPtr<VideoDecoder> { TRY(WindowsMediaFoundation::WindowsMediaFoundationVideoDecoder::try_create(codec_id, codec_initialization_data, WindowsMediaFoundation::WindowsMediaFoundationVideoDecoder::Mode::Software)) };
+}
+#endif
+
+ReadonlySpan<VideoDecoderRegistration> platform_software_video_decoders()
+{
+#ifdef AK_OS_WINDOWS
+    static constexpr Array decoders {
+        VideoDecoderRegistration { windows_media_foundation_software_capabilities, create_windows_media_foundation_software_video_decoder },
+    };
+    return decoders;
+#else
+    return {};
+#endif
+}
+
+ReadonlySpan<VideoDecoderRegistration> raw_video_decoders()
+{
+    static Array const decoders {
+        VideoDecoderRegistration { RawYUVVideoDecoder::capabilities, RawYUVVideoDecoder::create },
     };
     return decoders;
 }

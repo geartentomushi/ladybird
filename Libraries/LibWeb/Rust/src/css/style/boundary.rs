@@ -93,7 +93,6 @@ carried! {
         |span| unsafe { borrow(span.data, span.size) }.iter().copied().map(StyleAtomID).collect();
     Box<[StyleNodeID]>: FfiSpan<u32> as "ReadonlySpan<StyleNodeID>" =
         |span| unsafe { borrow(span.data, span.size) }.iter().copied().filter_map(StyleNodeID::from_raw).collect();
-    FfiSpan<u16>: FfiSpan<u16> as "ReadonlySpan<u16>" = |span| span;
     FfiSpan<u32>: FfiSpan<u32> as "ReadonlySpan<StyleNodeID>" = |span| span;
 }
 
@@ -139,6 +138,12 @@ impl Carried for std::sync::Arc<super::pipeline::Record> {
 
 /// The record a host's element installed, or none, which the change holds a reference to of its own.
 pub(crate) struct HeldHostRecord(Option<std::sync::Arc<super::pipeline::Record>>);
+
+impl HeldHostRecord {
+    pub(crate) fn record(&self) -> Option<&std::sync::Arc<super::pipeline::Record>> {
+        self.0.as_ref()
+    }
+}
 
 impl Carried for HeldHostRecord {
     type Ffi = *const std::ffi::c_void;
@@ -379,9 +384,10 @@ style_boundary! {
             node: StyleNodeID, kind: u8, present: u8, values: [u32; 4]
         } => engine.set_element_replaced_content_input(node, ReplacedContentInput::from_raw(kind, present, values));
         record_transition_baseline => RecordTransitionBaseline {
-            node: StyleNodeID, pseudo_kind: u8, style_record: std::sync::Arc<super::pipeline::Record>
-        };
+            node: StyleNodeID, pseudo_kind: u8, style_record: HeldHostRecord
+        } => engine.record_transition_baseline(node, pseudo_kind, style_record.0);
         release_transition_baselines => ReleaseTransitionBaselines;
+        release_starting_style => ReleaseStartingStyle { node: StyleNodeID };
         begin_style_record_view_epoch => BeginStyleRecordViewEpoch;
         end_style_record_view_epoch => EndStyleRecordViewEpoch;
         set_tree_scope_uses_document_sheets => SetTreeScopeUsesDocumentSheets { tree_scope: TreeScopeID };
@@ -517,22 +523,20 @@ style_boundary! {
             let entries = retained.live_counters.trace_entries(&retained.projection, root);
             entries.get(index as usize).copied().unwrap_or(0)
         });
-        layer_index(tree_scope: TreeScopeID, layer: CascadeLayerID) -> u32;
-        ensure_random_base_value(node: Option<StyleNodeID>, name: FfiSpan<u16>, element_shared: bool) -> u64 => {
-            // SAFETY: The host lends the name for the call.
-            let name = unsafe { borrow(name.data, name.size) };
-            engine.ensure_random_base_value(node, name, element_shared).to_bits()
-        };
     }
 }
 
 impl StyleChange {
-    /// Whether the change only keeps the engine from reclaiming records: it notes the record a pseudo-element holds, or
-    /// begins or ends an epoch of style record views. It changes nothing the paint properties are prepared from.
+    /// Whether the change only keeps the engine from reclaiming records: it notes the record a pseudo-element holds,
+    /// begins or ends an epoch of style record views, or releases an element's starting style. It changes nothing the
+    /// paint properties are prepared from.
     pub(crate) fn only_keeps_records_alive(&self) -> bool {
         matches!(
             self,
-            Self::BeginStyleRecordViewEpoch | Self::EndStyleRecordViewEpoch | Self::SetHeldPseudoStyleRecord { .. }
+            Self::BeginStyleRecordViewEpoch
+                | Self::EndStyleRecordViewEpoch
+                | Self::SetHeldPseudoStyleRecord { .. }
+                | Self::ReleaseStartingStyle { .. }
         )
     }
 

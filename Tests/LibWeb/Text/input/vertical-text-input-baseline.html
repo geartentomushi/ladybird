@@ -1,0 +1,23 @@
+<!doctype html>
+<style>
+    input, span { font: 30px/1 Ahem; }
+    #lr { writing-mode: vertical-lr; }
+    #rl { writing-mode: vertical-rl; }
+</style>
+<div id="lr"><span>foo</span> <input></div>
+<div id="rl"><span>foo</span> <input></div>
+<script src="include.js"></script>
+<script>
+    promiseTest(async () => {
+        await document.fonts.ready;
+        for (const container of [lr, rl]) {
+            const input = container.querySelector("input");
+            const text = container.querySelector("span");
+            const beforeInput = input.getBoundingClientRect().right;
+            const beforeText = text.getBoundingClientRect().right;
+            input.value = "11";
+            println(`${container.id}: input stable: ${Math.abs(input.getBoundingClientRect().right - beforeInput) <= 1}`);
+            println(`${container.id}: text stable: ${Math.abs(text.getBoundingClientRect().right - beforeText) <= 1}`);
+        }
+    });
+</script>

@@ -9,9 +9,11 @@
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/Realm.h>
 #include <LibWeb/DOM/Document.h>
+#include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
 #include <LibWeb/HTML/DedicatedWorkerGlobalScope.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/NavigatorUAData.h>
+#include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/WebIDL/Promise.h>
@@ -19,7 +21,22 @@
 
 namespace Web::HTML {
 
+extern "C" NavigatorUAData* web_html_navigator_user_agent_data(EnvironmentSettingsObject&, NavigatorUAData*);
+
 GC_DEFINE_ALLOCATOR(NavigatorUAData);
+
+NavigatorUAData* web_html_navigator_user_agent_data(EnvironmentSettingsObject& settings, NavigatorUAData* previous)
+{
+    auto loader_config = current_loader_config();
+    auto user_agent = Fetch::Fetching::environment_default_user_agent_value(loader_config->config, settings);
+    bool uses_user_agent_preset = loader_config->config.user_agent != Web::default_user_agent;
+    if (previous && previous->user_agent() == user_agent && previous->uses_user_agent_preset() == uses_user_agent_preset)
+        return previous;
+
+    auto data = NavigatorUAData::create(settings.realm(), Fetch::Infrastructure::user_agent_client_hints(user_agent.bytes_as_string_view()), uses_user_agent_preset);
+    data->set_user_agent(move(user_agent));
+    return data.ptr();
+}
 
 GC::Ref<NavigatorUAData> NavigatorUAData::create(JS::Realm& realm, Fetch::Infrastructure::UserAgentClientHints hints, bool uses_user_agent_preset)
 {
@@ -90,7 +107,7 @@ void NavigatorUAData::get_high_entropy_values(JS::Realm& realm, Vector<Utf16Stri
 
     auto const& global = m_realm->global_object();
     auto allows_high_entropy_user_agent_values = [&] {
-        if (auto const* window = window_from_global_object(global))
+        if (auto const* window = Bindings::window_from_global_object(global))
             return window->associated_document().is_allowed_to_use_feature(DOM::PolicyControlledFeature::ClientHintsUAHighEntropyValues);
         if (auto const* worker = as_if<DedicatedWorkerGlobalScope>(Bindings::worker_global_scope_from_global_object(global)))
             return worker->allows_high_entropy_user_agent_values();
@@ -137,7 +154,7 @@ void NavigatorUAData::get_high_entropy_values(JS::Realm& realm, Vector<Utf16Stri
     queue_a_task(Task::Source::Permissions, nullptr, nullptr,
         GC::create_function(realm.heap(), GC::captures(realm, promise, result), [](auto& realm, auto& promise, auto& result) {
             TemporaryExecutionContext execution_context { realm, TemporaryExecutionContext::CallbacksEnabled::Yes };
-            WebIDL::resolve_promise(realm, promise, result);
+            WebIDL::resolve_promise(promise, result);
         }));
 }
 

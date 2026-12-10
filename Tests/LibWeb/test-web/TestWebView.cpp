@@ -22,7 +22,7 @@ namespace TestWeb {
 NonnullOwnPtr<TestWebView> TestWebView::create(Core::AnonymousBuffer theme, Web::DevicePixelSize window_size)
 {
     auto view = adopt_own(*new TestWebView(move(theme), window_size));
-    view->initialize_tab(Web::HTML::VisibilityState::Visible);
+    MUST(view->initialize_tab(Web::HTML::VisibilityState::Visible));
 
     return view;
 }
@@ -96,7 +96,8 @@ NonnullRefPtr<Core::Promise<RefPtr<Gfx::Bitmap const>>> TestWebView::take_screen
     VERIFY(!m_pending_screenshot);
 
     m_pending_screenshot = Core::Promise<RefPtr<Gfx::Bitmap const>>::construct();
-    page().async_take_document_screenshot();
+    // A scrolled test's screenshot starts at the viewport, as the screenshots its references were made from did.
+    page().async_take_document_screenshot(true);
 
     return *m_pending_screenshot;
 }

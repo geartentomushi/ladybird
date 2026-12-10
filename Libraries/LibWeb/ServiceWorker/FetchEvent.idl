@@ -1,5 +1,5 @@
 // https://w3c.github.io/ServiceWorker/#fetchevent-interface
-[Exposed=ServiceWorker]
+[Exposed=ServiceWorker, RustBindings]
 interface FetchEvent : ExtendableEvent {
     constructor(DOMString type, FetchEventInit eventInitDict);
     [SameObject] readonly attribute Request request;

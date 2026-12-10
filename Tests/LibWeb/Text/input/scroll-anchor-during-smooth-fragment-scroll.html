@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<style>
+    html { scroll-behavior: smooth; }
+    #link { display: block; height: 10px; transition: height 0.2s; }
+    #link:hover { height: 100px; }
+    #target { height: 100px; }
+</style>
+<a id="link" href="#target">Go to an anchor</a>
+<div style="height: 500vh;"></div>
+<div id="target"></div>
+<div style="height: 100vh;"></div>
+<script src="include.js"></script>
+<script>
+    promiseTest(async () => {
+        const link = document.getElementById("link");
+        const target = document.getElementById("target");
+        const targetOffset = target.getBoundingClientRect().top;
+        const scrolled = new Promise(resolve => document.addEventListener("scrollend", resolve, { once: true }));
+        const rect = link.getBoundingClientRect();
+        const x = rect.x + rect.width / 2;
+        const y = rect.y + rect.height / 2;
+        internals.mouseMove(x, y);
+        internals.mouseDown(x, y);
+        internals.mouseUp(x, y);
+        await scrolled;
+        println(`Reached the fragment: ${Math.abs(scrollY - targetOffset) <= 3}`);
+    });
+</script>

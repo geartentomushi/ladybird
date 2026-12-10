@@ -1,0 +1,6 @@
+// https://w3c.github.io/mediacapture-main/#overconstrainederror
+[Exposed=(Window,DedicatedWorker)]
+interface OverconstrainedError : DOMException {
+    [ImplementedIn=Rust] constructor(DOMString constraint, optional DOMString message = "");
+    [ImplementedIn=Rust] readonly attribute DOMString constraint;
+};

@@ -82,7 +82,7 @@ impl<K: CanvasKind> RenderingContext2D<K> {
         // If the new value is syntactically incorrect (including using property-independent style sheet syntax like
         // 'inherit' or 'initial'), then it must be ignored, without assigning a new font value.
         // NB: LibWeb's C++ parses the value and resolves it against the canvas.
-        self.assign_font(cx.vm(), &font);
+        self.set_font_from_attribute(cx.vm(), &font);
         Ok(())
     }
 

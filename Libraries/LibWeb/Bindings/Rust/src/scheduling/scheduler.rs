@@ -232,7 +232,7 @@ impl ScheduledTask {
         // Invoke callback with « » and "rethrow". Resolve the promise with its result, or reject it with the exception.
         with_temporary_execution_context_and_callbacks(promise_realm(*result), || {
             if let Some(callback) = callback {
-                state.with_current(vm, || match callback.invoke(None, &[]) {
+                state.with_current(vm, || match callback.invoke(vm, None, &[]) {
                     Ok(value) => resolve_promise(vm, *result, value),
                     Err(error) => reject_promise(vm, *result, error.value()),
                 });

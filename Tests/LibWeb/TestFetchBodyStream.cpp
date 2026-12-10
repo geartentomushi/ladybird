@@ -24,6 +24,7 @@
 #include <LibWeb/Fetch/Fetching/Fetching.h>
 #include <LibWeb/Fetch/Infrastructure/FetchAlgorithms.h>
 #include <LibWeb/Fetch/Infrastructure/FetchController.h>
+#include <LibWeb/Fetch/Infrastructure/HTTP/Bodies.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/Scripting/Agent.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
@@ -58,15 +59,13 @@ class RecordingReadRequest final : public Web::Streams::ReadRequest {
     GC_DECLARE_ALLOCATOR(RecordingReadRequest);
 
 public:
-    virtual void on_chunk(JS::Value chunk) override
+    virtual void on_chunk(Optional<ByteBuffer> bytes) override
     {
-        auto& array = as<JS::Uint8Array>(chunk.as_object());
-        auto record = JS::make_typed_array_with_buffer_witness_record(array, JS::ArrayBuffer::Order::SeqCst);
-        m_chunk = MUST(array.viewed_array_buffer()->copy_to_byte_buffer(array.byte_offset(), JS::typed_array_byte_length(record)));
+        m_chunk = bytes.release_value();
         m_chunk_received = true;
     }
     virtual void on_close() override { m_closed = true; }
-    virtual void on_error(JS::Value) override { m_errored = true; }
+    virtual void on_error(Web::Streams::StreamError) override { m_errored = true; }
 
     bool settled() const { return m_chunk_received || m_closed || m_errored; }
     StringView chunk() const { return m_chunk_received ? StringView { m_chunk } : "<no chunk>"sv; }
@@ -369,6 +368,7 @@ TEST_CASE(sniffing_a_body_that_errors_fails)
     wait_for_wake(heap, waiter);
     EXPECT_EQ(waiter->wake_count, 1u);
     EXPECT(waiter->outcome == Body::SniffOutcome::Failed);
+    EXPECT_EQ(waiter->bytes.bytes(), "partial"sv.bytes());
 }
 
 TEST_CASE(sniffing_keeps_a_complete_header_through_a_later_error)
@@ -579,7 +579,7 @@ TEST_CASE(a_body_records_its_sizes_in_its_response_before_its_end_reaches_the_ag
     auto record = records.start(Web::Fetch::Engine::FetchId { 1 }, make<BodySizesRecordingEventSink>(response, recorded), Web::Fetch::Engine::NetworkActivityObservers::create());
     fetch_params->set_engine_record(*record);
 
-    auto pump = NetworkBodyPump::create(fetch_params.ptr(), FetchBodyDeliveryGate::NavigationHold::None, nullptr);
+    auto pump = NetworkBodyPump::create(fetch_params.ptr(), FetchBodyDeliveryGate::NavigationHold::None);
     pump->set_response(response);
     record->deliver_body(*pump->channel());
     VERIFY(pump->channel()->delivery_id().has_value());
@@ -591,4 +591,23 @@ TEST_CASE(a_body_records_its_sizes_in_its_response_before_its_end_reaches_the_ag
         return;
     EXPECT_EQ(recorded->sizes[0].encoded_size, 3u);
     EXPECT_EQ(recorded->sizes[0].decoded_size, 4u);
+}
+
+TEST_CASE(cancelling_an_incremental_read_from_outside_any_script_closes_the_stream)
+{
+    Core::EventLoop event_loop;
+    install_font_plugin();
+    auto& realm = create_test_document()->relevant_settings_object().realm();
+    GC::Ptr<Web::Streams::ReadableStream> stream;
+    GC::Ptr<Web::Streams::ReadableStreamDefaultReader> reader;
+    {
+        Web::HTML::TemporaryExecutionContext execution_context { realm, Web::HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+        auto channel = FetchByteChannel::create({ .low = 16, .high = 64 }, adopt_ref(*new IgnoringProducerSink));
+        auto body = Web::Fetch::Fetching::create_body_from_channel(realm, nullptr, *channel);
+        stream = body->stream();
+        reader = MUST(stream->get_a_reader());
+    }
+
+    Web::Fetch::Infrastructure::cancel_incremental_read(*reader);
+    EXPECT(stream->is_closed());
 }

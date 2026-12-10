@@ -21,12 +21,44 @@
 
             let streamedRedirectBody = "not cancelled";
             let forwardedNavigations = 0;
-            self.addEventListener("message", event => event.source.postMessage(event.data === "forwarded"
-                ? "worker forwarded " + forwardedNavigations + " navigation(s)"
-                : "streamed redirect body " + streamedRedirectBody));
+            let declinedMethod;
+            let declinedClientId;
+            let redirectedClientId;
+            let releaseDelayedNavigation;
+            let delayedNavigationStarted = false;
+            self.addEventListener("message", event => {
+                if (event.data === "forwarded")
+                    event.source.postMessage("worker forwarded " + forwardedNavigations + " navigation(s)");
+                else if (event.data === "declined")
+                    event.source.postMessage("worker declined " + declinedMethod);
+                else if (event.data === "declined client")
+                    event.waitUntil(self.clients.get(declinedClientId).then(client => {
+                        event.source.postMessage("worker found POST client: " + (client?.url.endsWith("/network-post.html") ?? false));
+                    }));
+                else if (event.data === "redirected client")
+                    event.waitUntil(self.clients.get(redirectedClientId).then(client => {
+                        event.source.postMessage("worker found redirected client: " + (client?.url.endsWith("/out-of-scope.html") ?? false));
+                    }));
+                else if (event.data === "delayed navigation started")
+                    event.source.postMessage(delayedNavigationStarted);
+                else if (event.data === "release delayed navigation")
+                    releaseDelayedNavigation();
+                else
+                    event.source.postMessage("streamed redirect body " + streamedRedirectBody);
+            });
 
             self.addEventListener("fetch", event => {
                 const url = new URL(event.request.url);
+                if (url.pathname.endsWith("/delayed.html")) {
+                    event.respondWith(new Promise(resolve => {
+                        releaseDelayedNavigation = () => resolve(page("delayed navigation", event));
+                        delayedNavigationStarted = true;
+                    }));
+                }
+                if (url.pathname.endsWith("/network-post.html")) {
+                    declinedMethod = event.request.method;
+                    declinedClientId = event.resultingClientId;
+                }
                 if (url.pathname.endsWith("/streamed-redirect.html")) {
                     const chunk = new Uint8Array(64 * 1024);
                     const body = new ReadableStream({
@@ -37,6 +69,12 @@
                 }
                 if (url.pathname.endsWith("/page.html"))
                     event.respondWith(page("intercepted navigation", event));
+                if (url.pathname.endsWith("/history.html"))
+                    event.respondWith(page("history navigation " + event.request.isHistoryNavigation, event));
+                if (url.pathname.endsWith("/cache-mode.html"))
+                    event.respondWith(page("navigation cache mode " + event.request.cache, event));
+                if (url.pathname.endsWith("/empty.html"))
+                    event.respondWith(new Response(null, { headers: { "Content-Type": "text/html" } }));
                 if (url.pathname.endsWith("/redirect.html"))
                     event.respondWith(Response.redirect(new URL("target.html", url).href, 302));
                 if (url.pathname.endsWith("/fetched.html"))
@@ -50,8 +88,10 @@
                 }
                 if (url.pathname.endsWith("/other-file.html"))
                     event.respondWith(fetch("fetched.html"));
-                if (url.pathname.endsWith("/redirect-out.html"))
+                if (url.pathname.endsWith("/redirect-out.html")) {
+                    redirectedClientId = event.resultingClientId;
                     event.respondWith(Response.redirect(new URL("../out-of-scope.html", url).href, 302));
+                }
                 if (url.pathname.endsWith("/network-redirect-out.html") || url.pathname.endsWith("/no-location.html"))
                     event.respondWith(fetch(new Request(event.request.url, { redirect: "manual" })));
                 if (url.pathname.endsWith("/request-redirect-out.html"))
@@ -67,6 +107,7 @@
             parent.postMessage("${label}: controller " + (controller ? controller.state : controller), "*");
         <\/script>`;
         const networkPageURL = await server.createEcho("GET", `${directory}/scope/network.html`, { status: 200, headers: html, body: reportingPage("network fallback") });
+        const networkPostURL = await server.createEcho("POST", `${directory}/scope/network-post.html`, { status: 200, headers: html, body: reportingPage("POST network fallback") });
         const fetchedURL = await server.createEcho("GET", `${directory}/scope/fetched.html`, { status: 200, headers: html, body: reportingPage("fetched by worker") });
         const outOfScopeURL = await server.createEcho("GET", `${directory}/out-of-scope.html`, { status: 200, headers: html, body: reportingPage("out of scope") });
         const targetURL = new URL("target.html", scope).href;
@@ -87,6 +128,7 @@
             await new Promise(resolve => worker.addEventListener("statechange", () => worker.state === "activated" && resolve()));
 
         const iframe = document.createElement("iframe");
+        iframe.name = `post-target-${runId}`;
         const navigate = url => new Promise(resolve => {
             window.addEventListener("message", event => { let a; try { a = "access " + iframe.contentWindow.location.pathname.split("/").pop(); } catch (e) { a = "access " + e.name; } resolve(event.data + " | " + a); }, { once: true });
             if (iframe.isConnected) {
@@ -114,6 +156,7 @@
         // NB: The iframe first leaves its initial about:blank document, whose window a same-origin load would reuse.
         println(await navigate(outOfScopeURL));
         println(await navigate(new URL("page.html", scope).href));
+        println(await load(new URL("empty.html", scope).href));
         println(await navigate(networkPageURL));
         println(await navigate(fetchedURL));
         println(await navigate(new URL("other-file.html", scope).href));
@@ -143,6 +186,64 @@
         println(await load(noLocationURL));
         println(await navigate(outOfScopeURL));
         println(await navigate(new URL("page.html?again", scope).href));
+        println(await navigate(new URL("history.html", scope).href));
+        println(await navigate(networkPageURL));
+        println(await new Promise(resolve => {
+            window.addEventListener("message", event => resolve(event.data), { once: true });
+            iframe.contentWindow.history.back();
+        }));
+        println(await navigate(new URL("cache-mode.html", scope).href));
+        println(await new Promise(resolve => {
+            window.addEventListener("message", event => resolve(event.data), { once: true });
+            iframe.contentWindow.location.reload();
+        }));
+
+        const form = document.createElement("form");
+        form.method = "POST";
+        form.action = networkPostURL;
+        form.target = iframe.name;
+        form.innerHTML = '<input name="message" value="unhandled">';
+        document.body.appendChild(form);
+        println(await new Promise(resolve => {
+            window.addEventListener("message", event => resolve(event.data), { once: true });
+            form.submit();
+        }));
+        println(await askWorker("declined"));
+        const body = await fetch(server.recordedRequestBodyURL(networkPostURL));
+        const count = await fetch(server.recordedRequestCountURL(networkPostURL));
+        println(`network POST body: ${await body.text()}, requests: ${await count.json()}`);
+
+        const freshIframe = document.createElement("iframe");
+        freshIframe.name = `fresh-post-target-${runId}`;
+        document.body.appendChild(freshIframe);
+        form.target = freshIframe.name;
+        println(await new Promise(resolve => {
+            window.addEventListener("message", event => resolve(event.data), { once: true });
+            form.submit();
+        }));
+        println(await askWorker("declined client"));
+        freshIframe.remove();
+
+        const redirectIframe = document.createElement("iframe");
+        println(await new Promise(resolve => {
+            window.addEventListener("message", event => resolve(event.data), { once: true });
+            redirectIframe.src = new URL("redirect-out.html", scope).href;
+            document.body.appendChild(redirectIframe);
+        }));
+        println(await askWorker("redirected client"));
+        redirectIframe.remove();
+
+        const popup = window.open("about:blank");
+        const popupDocument = popup.document;
+        const delayedNavigation = navigate(new URL("delayed.html", scope).href);
+        while (!(await askWorker("delayed navigation started")))
+            await new Promise(resolve => setTimeout(resolve, 0));
+        popup.close();
+        // Window.closed also reports a close that is only queued.
+        while (popupDocument.defaultView !== null)
+            await new Promise(resolve => setTimeout(resolve, 0));
+        registration.active.postMessage("release delayed navigation");
+        println(await delayedNavigation);
 
         iframe.remove();
         await registration.unregister();

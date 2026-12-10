@@ -8,14 +8,12 @@
 
 #include <AK/String.h>
 #include <AK/Utf16String.h>
-#include <LibJS/Forward.h>
 #include <LibWeb/Bindings/ShadowRoot.h>
 #include <LibWeb/CSS/StyleScope.h>
 #include <LibWeb/DOM/AnchorNameMap.h>
 #include <LibWeb/DOM/DocumentFragment.h>
 #include <LibWeb/Export.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
-#include <LibWeb/WebIDL/ObservableArray.h>
 
 namespace Web::DOM {
 
@@ -42,9 +40,6 @@ public:
     [[nodiscard]] bool clonable() const { return has_shadow_root_flag(RustFFI::SHADOW_ROOT_CLONABLE); }
 
     [[nodiscard]] bool serializable() const { return has_shadow_root_flag(RustFFI::SHADOW_ROOT_SERIALIZABLE); }
-
-    void set_onslotchange(WebIDL::CallbackType*);
-    WebIDL::CallbackType* onslotchange();
 
     bool available_to_element_internals() const { return has_shadow_root_flag(RustFFI::SHADOW_ROOT_AVAILABLE_TO_ELEMENT_INTERNALS); }
     void set_available_to_element_internals(bool available_to_element_internals) { set_shadow_root_flag(RustFFI::SHADOW_ROOT_AVAILABLE_TO_ELEMENT_INTERNALS, available_to_element_internals); }
@@ -93,8 +88,6 @@ public:
     bool keep_custom_element_registry_null() const { return m_keep_custom_element_registry_null; }
     void set_keep_custom_element_registry_null(bool value) { m_keep_custom_element_registry_null = value; }
 
-    HTML::RadioButtonGroupRegistry& ensure_radio_button_group_registry();
-
     // NB: The buffers of the core are freed when the cell is swept, not when it is finalized, as the C++ members that
     //     held them were, so that the finalizer of another dead cell can still read them.
     GC_ALLOW_CELL_DESTRUCTOR virtual ~ShadowRoot() override;
@@ -123,7 +116,7 @@ protected:
 private:
     friend struct AdoptedStyleSheetsAccess;
 
-    GC::Ref<WebIDL::ObservableArray> adopted_style_sheets() const;
+    GC::Ref<GC::ForeignCell> adopted_style_sheets() const;
 
     explicit ShadowRoot(RustMadePrefix);
 
@@ -155,7 +148,7 @@ private:
     AnchorNameMap m_anchor_name_map;
 
     GC::Member<CSS::StyleSheetList> m_style_sheets;
-    mutable GC::Member<WebIDL::ObservableArray> m_adopted_style_sheets;
+    mutable GC::Member<GC::ForeignCell> m_adopted_style_sheets;
 
     IntrusiveListNode<ShadowRoot> m_list_node;
     IntrusiveListNode<ShadowRoot> m_slot_assignment_list_node;
@@ -171,8 +164,6 @@ private:
 
     // https://dom.spec.whatwg.org/#shadowroot-keep-custom-element-registry-null
     bool m_keep_custom_element_registry_null { false };
-
-    GC::Member<HTML::RadioButtonGroupRegistry> m_radio_button_group_registry;
 
 public:
     using DocumentShadowRootList = IntrusiveList<&ShadowRoot::m_list_node>;

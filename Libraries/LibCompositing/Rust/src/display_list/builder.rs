@@ -497,19 +497,19 @@ impl DisplayListBuilder {
         transform: Option<AffineTransform>,
     ) {
         group.suspended_inline_clips.push(clip);
-        self.finish_group_with_transform(group, command, context, transform);
+        self.finish_group_with_inline_transform(group, command, context, transform);
     }
 
     pub fn finish_group<C: DisplayListCommand>(&mut self, group: OpenGroup, command: &C, context: ContextRef) {
-        self.finish_group_with_transform(group, command, context, None);
+        self.finish_group_with_inline_transform(group, command, context, None);
     }
 
-    fn finish_group_with_transform<C: DisplayListCommand>(
+    pub fn finish_group_with_inline_transform<C: DisplayListCommand>(
         &mut self,
         group: OpenGroup,
         command: &C,
         context: ContextRef,
-        transform: Option<AffineTransform>,
+        inline_transform: Option<AffineTransform>,
     ) {
         debug_assert!(self.open_group_depth > 0);
         debug_assert_eq!(self.bytes.len() % COMMAND_ALIGNMENT, 0);
@@ -524,19 +524,19 @@ impl DisplayListBuilder {
         let inline_clips = group.suspended_inline_clips;
         let (path_spans, unpadded_payload_size) =
             Self::place_inline_clip_paths(&inline_clips, payload_end - payload_start);
-        let entries_size = Self::tail_entries_size(&inline_clips, transform);
+        let entries_size = Self::tail_entries_size(&inline_clips, inline_transform);
         let padded_record_size =
             (HEADER_SIZE + unpadded_payload_size + entries_size).next_multiple_of(COMMAND_ALIGNMENT);
         let payload_size = padded_record_size - HEADER_SIZE;
         let entries_offset = payload_size - entries_size;
-        let header = Self::header_for::<C>(&inline_clips, transform, payload_size);
-        let bounds = record_bounds(command, &inline_clips, transform);
+        let header = Self::header_for::<C>(&inline_clips, inline_transform, payload_size);
+        let bounds = record_bounds(command, &inline_clips, inline_transform);
         self.bytes.resize(group.record_start + padded_record_size, 0);
         header.write_ffi_bytes(&mut self.bytes[group.record_start..group.record_start + HEADER_SIZE]);
         command.write_ffi_bytes(&mut self.bytes[payload_start..payload_start + std::mem::size_of::<C>()]);
         self.write_tail_entries(
             &inline_clips,
-            transform,
+            inline_transform,
             &path_spans,
             payload_start,
             entries_offset,
@@ -660,6 +660,27 @@ pub fn append_record<C: DisplayListCommand>(bytes: &mut Vec<u8>, command: &C, in
     command.write_ffi_bytes(&mut bytes[payload_start..payload_start + std::mem::size_of::<C>()]);
     let inline_start = payload_start + std::mem::size_of::<C>();
     bytes[inline_start..inline_start + inline_data.len()].copy_from_slice(inline_data);
+}
+
+/// Appends a record as `append_record()` does, with its inline data written in place rather than copied. `write` gets
+/// the bytes, with room for the command after the header, and where the payload starts. It appends the inline data
+/// and returns the command, whose spans are offsets from the start of the payload.
+pub fn append_record_with_inline_data<C: DisplayListCommand>(
+    bytes: &mut Vec<u8>,
+    write: impl FnOnce(&mut Vec<u8>, usize) -> C,
+) {
+    debug_assert_eq!(bytes.len() % COMMAND_ALIGNMENT, 0);
+    let start = bytes.len();
+    let payload_start = start + HEADER_SIZE;
+    let inline_start = payload_start + std::mem::size_of::<C>();
+    bytes.resize(inline_start, 0);
+    let command = write(bytes, payload_start);
+    debug_assert!(bytes.len() >= inline_start);
+    let padded_record_size = (bytes.len() - start).next_multiple_of(COMMAND_ALIGNMENT);
+    bytes.resize(start + padded_record_size, 0);
+    let header = DisplayListBuilder::header_for::<C>(&[], None, padded_record_size - HEADER_SIZE);
+    header.write_ffi_bytes(&mut bytes[start..payload_start]);
+    command.write_ffi_bytes(&mut bytes[payload_start..inline_start]);
 }
 
 pub(crate) fn note_command(

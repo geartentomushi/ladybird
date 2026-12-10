@@ -16,7 +16,7 @@
 namespace Web::ContentSecurityPolicy {
 
 // https://w3c.github.io/webappsec-csp/#abstract-opdef-parse-a-responses-content-security-policies
-PolicyList parse_a_responses_content_security_policies(Fetch::Infrastructure::Response const& response)
+PolicyList parse_a_responses_content_security_policies(Fetch::Infrastructure::Response const& response, HTTP::HeaderList const* exposed_headers)
 {
     // To parse a response’s Content Security Policies given a response response, execute the following steps.
     // This algorithm returns a list of Content Security Policy objects. If the policies cannot be parsed,
@@ -33,6 +33,8 @@ PolicyList parse_a_responses_content_security_policies(Fetch::Infrastructure::Re
         for (auto const& enforce_policy_token : *enforce_policy_tokens) {
             // 1. Let policy be the result of parsing token, with a source of "header", and a disposition of "enforce".
             auto policy = Policy::parse_a_serialized_csp(enforce_policy_token, Policy::Source::Header, Policy::Disposition::Enforce);
+            if (exposed_headers && !exposed_headers->contains("Content-Security-Policy"sv))
+                policy->redact_reporting_details();
 
             // 2. If policy’s directive set is not empty, append policy to policies.
             if (!policy->directives().is_empty())
@@ -48,6 +50,8 @@ PolicyList parse_a_responses_content_security_policies(Fetch::Infrastructure::Re
         for (auto const& report_policy_token : *report_policy_tokens) {
             // 1. Let policy be the result of parsing token, with a source of "header", and a disposition of "report".
             auto policy = Policy::parse_a_serialized_csp(report_policy_token, Policy::Source::Header, Policy::Disposition::Report);
+            if (exposed_headers && !exposed_headers->contains("Content-Security-Policy-Report-Only"sv))
+                policy->redact_reporting_details();
 
             // 2. If policy’s directive set is not empty, append policy to policies.
             if (!policy->directives().is_empty())

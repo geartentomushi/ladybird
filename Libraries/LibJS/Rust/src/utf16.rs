@@ -9,6 +9,10 @@
 
 use core::sync::atomic::Ordering;
 
+use ak::character_types::is_unicode_surrogate;
+use ak::unicode_utils::{
+    FIRST_SUPPLEMENTARY_PLANE_CODE_POINT, encode_utf16_surrogate_pair, is_utf16_high_surrogate, is_utf16_low_surrogate,
+};
 use ak::{Utf16FlyString, Utf16String, Utf16StringUnits};
 
 /// The longest string AK stores inline in its one-word representation, as ASCII.
@@ -168,6 +172,13 @@ impl<'a> Utf16View<'a> {
         }
     }
 
+    pub fn to_utf8_if_well_formed(self) -> Option<String> {
+        match self {
+            Self::Utf16(units) => String::from_utf16(units).ok(),
+            _ => Some(self.to_utf8()),
+        }
+    }
+
     /// Appends the string to `output` as UTF-8 with each unpaired surrogate encoded as a three-byte sequence of its
     /// own (WTF-8), the bytes AK::StringBuilder produces when it appends a Utf16View.
     pub fn append_as_wtf8_to(self, output: &mut Vec<u8>) {
@@ -312,8 +323,7 @@ impl<'a> Utf16View<'a> {
         self.substring_view(substring_start, substring_end - substring_start)
     }
 
-    /// Mirrors AK::Utf16String::to_lowercase() without a locale, which LibUnicode implements with ICU's full case
-    /// mapping in the default locale.
+    /// The text in lowercase, with ICU's full case mapping in the root locale, which no language tailors.
     #[cfg(not(test))]
     pub fn to_lowercase(self) -> Utf16String {
         if let Self::Ascii(units) = self {
@@ -326,8 +336,7 @@ impl<'a> Utf16View<'a> {
         crate::unicode::apply_case_mapping(self, crate::unicode::CaseMapping::Lowercase, None, false)
     }
 
-    /// Mirrors AK::Utf16String::to_uppercase() without a locale, which LibUnicode implements with ICU's full case
-    /// mapping in the default locale.
+    /// The text in uppercase, with ICU's full case mapping in the root locale, which no language tailors.
     #[cfg(not(test))]
     pub fn to_uppercase(self) -> Utf16String {
         if let Self::Ascii(units) = self {
@@ -361,12 +370,6 @@ pub enum TrimMode {
     Both,
 }
 
-pub const HIGH_SURROGATE_MIN: u16 = 0xd800;
-pub const HIGH_SURROGATE_MAX: u16 = 0xdbff;
-pub const LOW_SURROGATE_MIN: u16 = 0xdc00;
-pub const LOW_SURROGATE_MAX: u16 = 0xdfff;
-pub const FIRST_SUPPLEMENTARY_PLANE_CODE_POINT: u32 = 0x10000;
-
 /// Whether a code unit is one that a JSON string cannot hold as it is: a quotation mark, a reverse solidus or a
 /// control character.
 pub fn is_json_special_code_unit(code_unit: u32) -> bool {
@@ -399,24 +402,6 @@ fn ascii_json_special_code_unit_position(bytes: &[u8]) -> Option<usize> {
         .iter()
         .position(|byte| is_json_special_code_unit(u32::from(*byte)))
         .map(|position| chunks.len() * 8 + position)
-}
-
-pub fn is_unicode_surrogate(code_unit: u16) -> bool {
-    (HIGH_SURROGATE_MIN..=LOW_SURROGATE_MAX).contains(&code_unit)
-}
-
-pub fn is_utf16_high_surrogate(code_unit: u16) -> bool {
-    (HIGH_SURROGATE_MIN..=HIGH_SURROGATE_MAX).contains(&code_unit)
-}
-
-pub fn is_utf16_low_surrogate(code_unit: u16) -> bool {
-    (LOW_SURROGATE_MIN..=LOW_SURROGATE_MAX).contains(&code_unit)
-}
-
-pub fn decode_utf16_surrogate_pair(high_surrogate: u16, low_surrogate: u16) -> u32 {
-    (u32::from(high_surrogate - HIGH_SURROGATE_MIN) << 10)
-        + u32::from(low_surrogate - LOW_SURROGATE_MIN)
-        + FIRST_SUPPLEMENTARY_PLANE_CODE_POINT
 }
 
 /// Mirrors AK::Utf16StringBuilder: collects code units as Latin-1 bytes until one of them is above U+00FF, and builds a
@@ -559,7 +544,7 @@ impl Utf16StringBuilder {
                 index += 2;
                 continue;
             }
-            if is_json_special_code_unit(u32::from(code_unit)) || is_unicode_surrogate(code_unit) {
+            if is_json_special_code_unit(u32::from(code_unit)) || is_unicode_surrogate(u32::from(code_unit)) {
                 self.append_json_escape(code_unit);
             } else {
                 self.append_code_unit(code_unit);
@@ -622,10 +607,10 @@ impl Utf16StringBuilder {
             self.append_code_unit(code_point as u16);
             return;
         }
-        let code_point = code_point - FIRST_SUPPLEMENTARY_PLANE_CODE_POINT;
+        let (high_surrogate, low_surrogate) = encode_utf16_surrogate_pair(code_point);
         let code_units = self.utf16_code_units(2);
-        code_units.push(HIGH_SURROGATE_MIN | (code_point >> 10) as u16);
-        code_units.push(LOW_SURROGATE_MIN | (code_point & 0x3ff) as u16);
+        code_units.push(high_surrogate);
+        code_units.push(low_surrogate);
     }
 
     pub fn append_repeated(&mut self, view: Utf16View<'_>, count: usize) {
@@ -879,11 +864,23 @@ pub fn to_utf16_fly_string(string: &Utf16String) -> Utf16FlyString {
 
 /// Concatenates views into a new string, with one byte per code unit when every view has it.
 pub fn concatenate(views: &[Utf16View<'_>]) -> Utf16String {
-    let length = views.iter().map(|view| view.length_in_code_units()).sum();
-    if views.iter().all(|view| !matches!(view, Utf16View::Utf16(_))) {
+    // OPTIMIZATION: The length of the result and whether it is ASCII or Latin-1 are found in one pass over the views
+    //               rather than three, which adds up for ropes of many pieces.
+    let mut length = 0;
+    let mut is_one_byte = true;
+    let mut is_ascii = true;
+    for view in views {
+        length += view.length_in_code_units();
+        match view {
+            Utf16View::Ascii(_) => {}
+            Utf16View::Latin1(units) => is_ascii = is_ascii && units.is_ascii(),
+            Utf16View::Utf16(_) => is_one_byte = false,
+        }
+    }
+    if is_one_byte {
         return Utf16String::from_latin1_concatenation(
             length,
-            views.iter().all(|view| view.is_ascii()),
+            is_ascii,
             views.iter().map(|view| match view {
                 Utf16View::Ascii(units) | Utf16View::Latin1(units) => *units,
                 Utf16View::Utf16(_) => unreachable!("every view has one byte per code unit"),

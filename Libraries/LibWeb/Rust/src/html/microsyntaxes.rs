@@ -8,11 +8,16 @@
 //! and HTML/Parser/HTMLParser.cpp parse them.
 //! https://html.spec.whatwg.org/multipage/common-microsyntaxes.html
 
+use core::ffi::c_void;
+
 use ak::Utf16StringUnits;
 use smallvec::SmallVec;
 
 use crate::css::css_tokenizer::TokenizerInput;
 use crate::css::named_colors::named_color_from_name;
+use crate::dom::character_data::units_of_view;
+use libwebcommon_rust::infra::character_types::is_ascii_whitespace;
+use libwebcommon_rust::infra::strings::strip_leading_and_trailing_ascii_whitespace;
 
 /// The code units of an attribute value, which the parsers here read one at a time.
 pub(crate) type CodeUnits = SmallVec<[u16; 32]>;
@@ -25,11 +30,6 @@ pub(crate) fn code_units(string: Utf16StringUnits<'_>) -> CodeUnits {
         }
         Utf16StringUnits::Utf16(units) => units.into(),
     }
-}
-
-/// https://infra.spec.whatwg.org/#ascii-whitespace
-pub(crate) fn is_ascii_whitespace(unit: u16) -> bool {
-    matches!(unit, 0x09 | 0x0A | 0x0C | 0x0D | 0x20)
 }
 
 /// https://infra.spec.whatwg.org/#ascii-digit
@@ -45,14 +45,14 @@ fn is_ascii_hex_digit(unit: u16) -> bool {
 }
 
 /// Steps 1 to 8 of the rules for parsing integers: the ASCII digits, with the sign before them if there is one.
-fn parse_integer_digits(input: &[u16]) -> Option<&[u16]> {
+pub(crate) fn parse_integer_digits<T: Copy + Into<u16>>(input: &[T]) -> Option<&[T]> {
     // 1. Let input be the string being parsed.
     // 2. Let position be a pointer into input, initially pointing at the start of the string.
     // 3. Let sign have the value "positive".
     // NB: The sign is collected with the digits, see step 6.
 
     // 4. Skip ASCII whitespace within input given position.
-    let mut position = input.iter().position(|&unit| !is_ascii_whitespace(unit))?;
+    let mut position = input.iter().position(|&unit| !is_ascii_whitespace(unit.into()))?;
 
     // 5. If position is past the end of input, return an error.
     // NB: The position() above failed for that.
@@ -61,18 +61,18 @@ fn parse_integer_digits(input: &[u16]) -> Option<&[u16]> {
     // NB: The sign, a U+002D HYPHEN-MINUS or a U+002B PLUS SIGN character, is collected with the digits of step 8, and
     //     converting them handles it.
     let start = position;
-    if input[position] == u16::from(b'-') || input[position] == u16::from(b'+') {
+    if matches!(Into::<u16>::into(input[position]), 0x2D | 0x2B) {
         position += 1;
     }
 
     // 7. If the character indicated by position is not an ASCII digit, then return an error.
-    if !input.get(position).is_some_and(|&unit| is_ascii_digit(unit)) {
+    if !input.get(position).is_some_and(|&unit| is_ascii_digit(unit.into())) {
         return None;
     }
 
     // 8. Collect a sequence of code points that are ASCII digits from input given position, and interpret the
     //    resulting sequence as a base-ten integer. Let value be that integer.
-    while input.get(position).is_some_and(|&unit| is_ascii_digit(unit)) {
+    while input.get(position).is_some_and(|&unit| is_ascii_digit(unit.into())) {
         position += 1;
     }
     Some(&input[start..position])
@@ -80,15 +80,15 @@ fn parse_integer_digits(input: &[u16]) -> Option<&[u16]> {
 
 /// The value of the digits of an integer, with the sign before them if there is one, or None where it does not fit
 /// into an i64, as AK's to_number<i64>() converts them.
-pub(crate) fn integer_digits_value(digits: &[u16]) -> Option<i64> {
+pub(crate) fn integer_digits_value<T: Copy + Into<u16>>(digits: &[T]) -> Option<i64> {
     let (is_negative, digits) = match digits.first() {
-        Some(&unit) if unit == u16::from(b'-') => (true, &digits[1..]),
-        Some(&unit) if unit == u16::from(b'+') => (false, &digits[1..]),
+        Some(&unit) if Into::<u16>::into(unit) == u16::from(b'-') => (true, &digits[1..]),
+        Some(&unit) if Into::<u16>::into(unit) == u16::from(b'+') => (false, &digits[1..]),
         _ => (false, digits),
     };
     let mut value: i64 = 0;
     for &unit in digits {
-        let digit = i64::from(unit - u16::from(b'0'));
+        let digit = i64::from(Into::<u16>::into(unit) - u16::from(b'0'));
         value = value.checked_mul(10)?;
         value = if is_negative {
             value.checked_sub(digit)?
@@ -101,14 +101,20 @@ pub(crate) fn integer_digits_value(digits: &[u16]) -> Option<i64> {
 
 /// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-integers
 /// NB: As in HTML/Numbers.cpp, a value that does not fit into an i32 is an error.
-pub(crate) fn parse_integer(input: &[u16]) -> Option<i32> {
+pub(crate) fn parse_integer<T: Copy + Into<u16>>(input: &[T]) -> Option<i32> {
     // 9. If sign is "positive", return value, otherwise return the result of subtracting value from zero.
     i32::try_from(integer_digits_value(parse_integer_digits(input)?)?).ok()
 }
 
+/// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-integers
+/// NB: As parse_integer(), reading the code units of `string` in place rather than copying them first.
+pub(crate) fn parse_integer_units(string: Utf16StringUnits<'_>) -> Option<i32> {
+    i32::try_from(integer_value_of_units(string)?).ok()
+}
+
 /// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-non-negative-integers
 /// NB: As in HTML/Numbers.cpp, which checks step 4 on the digits, and where a value above u32::MAX is an error.
-pub(crate) fn parse_non_negative_integer(input: &[u16]) -> Option<u32> {
+pub(crate) fn parse_non_negative_integer<T: Copy + Into<u16>>(input: &[T]) -> Option<u32> {
     // 1. Let input be the string being parsed.
     // 2. Let value be the result of parsing input using the rules for parsing integers.
     let digits = parse_integer_digits(input)?;
@@ -116,8 +122,8 @@ pub(crate) fn parse_non_negative_integer(input: &[u16]) -> Option<u32> {
     // 3. If value is an error, return an error.
     // 4. If value is less than zero, return an error.
     if let Some((&sign, rest)) = digits.split_first()
-        && sign == u16::from(b'-')
-        && rest.iter().any(|&digit| digit != u16::from(b'0'))
+        && Into::<u16>::into(sign) == u16::from(b'-')
+        && rest.iter().any(|&digit| Into::<u16>::into(digit) != u16::from(b'0'))
     {
         return None;
     }
@@ -125,6 +131,50 @@ pub(crate) fn parse_non_negative_integer(input: &[u16]) -> Option<u32> {
     // 5. Return value.
     let value = integer_digits_value(digits)?;
     u32::try_from(value).ok()
+}
+
+/// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-non-negative-integers
+/// NB: As parse_non_negative_integer(), reading the code units of `string` in place rather than copying them first. A
+///     value of zero with a sign is not less than zero there either.
+pub(crate) fn parse_non_negative_integer_units(string: Utf16StringUnits<'_>) -> Option<u32> {
+    u32::try_from(integer_value_of_units(string)?).ok()
+}
+
+/// The value of the integer that `string` starts with, as the rules for parsing integers have it, but for its range.
+fn integer_value_of_units(string: Utf16StringUnits<'_>) -> Option<i64> {
+    match string {
+        Utf16StringUnits::Ascii(units) | Utf16StringUnits::Latin1(units) => {
+            integer_value_from(units.iter().map(|&unit| u16::from(unit)))
+        }
+        Utf16StringUnits::Utf16(units) => integer_value_from(units.iter().copied()),
+    }
+}
+
+fn integer_value_from(mut units: impl Iterator<Item = u16>) -> Option<i64> {
+    // NB: The steps are those of parse_integer_digits() and integer_digits_value(), on one code unit at a time.
+    let mut unit = units.find(|&unit| !is_ascii_whitespace(unit))?;
+    let is_negative = unit == u16::from(b'-');
+    if is_negative || unit == u16::from(b'+') {
+        unit = units.next()?;
+    }
+    if !is_ascii_digit(unit) {
+        return None;
+    }
+    let mut value: i64 = 0;
+    loop {
+        let digit = i64::from(unit - u16::from(b'0'));
+        value = value.checked_mul(10)?;
+        value = if is_negative {
+            value.checked_sub(digit)?
+        } else {
+            value.checked_add(digit)?
+        };
+        match units.next() {
+            Some(next) if is_ascii_digit(next) => unit = next,
+            _ => break,
+        }
+    }
+    Some(value)
 }
 
 /// A dimension value, which the rules for parsing dimension values return.
@@ -139,34 +189,42 @@ const MAX_DIMENSION_VALUE: f64 = 17895700.0;
 
 /// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-dimension-values
 pub(crate) fn parse_dimension_value(input: &[u16]) -> Option<Dimension> {
+    parse_dimension_value_and_unclamped_value(input).map(|(dimension, _)| dimension)
+}
+
+/// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-dimension-values
+/// NB: As parse_dimension_value(), also returning the value before a length is clamped.
+pub(crate) fn parse_dimension_value_and_unclamped_value<T: Copy + Into<u16>>(input: &[T]) -> Option<(Dimension, f64)> {
+    let unit_at = |position: usize| input.get(position).map(|&unit| Into::<u16>::into(unit));
     // 1. Let input be the string being parsed.
     // 2. Let position be a position variable for input, initially pointing at the start of input.
     let mut position = 0;
 
     // 3. Skip ASCII whitespace within input given position.
-    while input.get(position).is_some_and(|&unit| is_ascii_whitespace(unit)) {
+    while unit_at(position).is_some_and(is_ascii_whitespace) {
         position += 1;
     }
 
     // 4. If position is past the end of input or the code point at position within input is not an ASCII digit,
     //    then return failure.
-    if !input.get(position).is_some_and(|&unit| is_ascii_digit(unit)) {
+    if !unit_at(position).is_some_and(is_ascii_digit) {
         return None;
     }
 
     // 5. Collect a sequence of code points that are ASCII digits from input given position,
     //    and interpret the resulting sequence as a base-ten integer. Let value be that number.
     let mut integer_value = 0.0;
-    while let Some(&unit) = input.get(position).filter(|&&unit| is_ascii_digit(unit)) {
+    while let Some(unit) = unit_at(position).filter(|&unit| is_ascii_digit(unit)) {
         integer_value = integer_value * 10.0 + f64::from(unit - u16::from(b'0'));
         position += 1;
     }
-    // NB: A length is clamped to the largest one layout can hold, as in HTML/Parser/HTMLParser.cpp.
+    // NB: A length is clamped to the largest one layout can hold.
+    let mut unclamped_value = integer_value;
     let mut value = integer_value.min(MAX_DIMENSION_VALUE);
 
     // 6. If position is past the end of input, then return value as a length.
-    let Some(&unit) = input.get(position) else {
-        return Some(Dimension::Length(value));
+    let Some(unit) = unit_at(position) else {
+        return Some((Dimension::Length(value), unclamped_value));
     };
 
     // 7. If the code point at position within input is U+002E (.), then:
@@ -176,8 +234,8 @@ pub(crate) fn parse_dimension_value(input: &[u16]) -> Option<Dimension> {
 
         // 2. If position is past the end of input or the code point at position within input is not an ASCII digit,
         //    then return the current dimension value with value, input, and position.
-        if !input.get(position).is_some_and(|&unit| is_ascii_digit(unit)) {
-            return Some(current_dimension_value(value, input, position));
+        if !unit_at(position).is_some_and(is_ascii_digit) {
+            return Some((current_dimension_value(value, unit_at(position)), unclamped_value));
         }
 
         // 3. Let divisor have the value 1.
@@ -190,14 +248,17 @@ pub(crate) fn parse_dimension_value(input: &[u16]) -> Option<Dimension> {
 
             // 2. Add the value of the code point at position within input,
             //    interpreted as a base-ten digit (0..9) and divided by divisor, to value.
-            value += f64::from(input[position] - u16::from(b'0')) / divisor;
+            let fraction =
+                f64::from(unit_at(position).expect("the position holds a digit") - u16::from(b'0')) / divisor;
+            value += fraction;
+            unclamped_value += fraction;
 
             // 3. Advance position by 1.
             position += 1;
 
             // 4. If position is past the end of input, then return value as a length.
-            let Some(&unit) = input.get(position) else {
-                return Some(Dimension::Length(value));
+            let Some(unit) = unit_at(position) else {
+                return Some((Dimension::Length(value), unclamped_value));
             };
 
             // 5. If the code point at position within input is not an ASCII digit, then break.
@@ -208,15 +269,16 @@ pub(crate) fn parse_dimension_value(input: &[u16]) -> Option<Dimension> {
     }
 
     // 8. Return the current dimension value with value, input, and position.
-    Some(current_dimension_value(value, input, position))
+    Some((current_dimension_value(value, unit_at(position)), unclamped_value))
 }
 
 /// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#current-dimension-value
-fn current_dimension_value(value: f64, input: &[u16], position: usize) -> Dimension {
+/// NB: This takes the code unit at position, if position is not past the end of input.
+fn current_dimension_value(value: f64, unit_at_position: Option<u16>) -> Dimension {
     // 1. If position is past the end of input, then return value as a length.
     // 2. If the code point at position within input is U+0025 (%), then return value as a percentage.
     // 3. Return value as a length.
-    if input.get(position) == Some(&u16::from(b'%')) {
+    if unit_at_position == Some(u16::from(b'%')) {
         Dimension::Percentage(value)
     } else {
         Dimension::Length(value)
@@ -232,15 +294,7 @@ pub(crate) fn parse_legacy_color_value(input: &[u16]) -> Option<[u8; 4]> {
     }
 
     // 2. Strip leading and trailing ASCII whitespace from input.
-    let start = input
-        .iter()
-        .position(|&unit| !is_ascii_whitespace(unit))
-        .unwrap_or(input.len());
-    let end = input
-        .iter()
-        .rposition(|&unit| !is_ascii_whitespace(unit))
-        .map_or(start, |end| end + 1);
-    let input = &input[start..end];
+    let input = strip_leading_and_trailing_ascii_whitespace(input);
 
     // 3. If input is an ASCII case-insensitive match for "transparent", then return failure.
     let is_ascii_case_insensitive_match = |string: &str| {
@@ -381,18 +435,75 @@ pub(crate) fn parse_legacy_color_value(input: &[u16]) -> Option<[u8; 4]> {
 
 /// The value of `digits`, a non-empty sequence of ASCII digits, as a base-ten number, as AK's to_number<double>()
 /// converts it.
-fn digits_value(digits: &[u16]) -> f64 {
-    let digits: SmallVec<[u8; 32]> = digits.iter().map(|&unit| unit as u8).collect();
+fn digits_value<T: Copy + Into<u16>>(digits: &[T]) -> f64 {
+    let digits: SmallVec<[u8; 32]> = digits.iter().map(|&unit| Into::<u16>::into(unit) as u8).collect();
     // SAFETY: Every byte is an ASCII digit.
     unsafe { core::str::from_utf8_unchecked(&digits) }
         .parse()
         .expect("a sequence of ASCII digits is a number")
 }
 
+/// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#valid-floating-point-number
+pub(crate) fn is_valid_floating_point_number<T: Copy + Into<u16>>(string: &[T]) -> bool {
+    let at = |position: usize| string.get(position).map(|&unit| -> u16 { unit.into() });
+    let skip_digits = |mut position: usize| {
+        while at(position).is_some_and(is_ascii_digit) {
+            position += 1;
+        }
+        position
+    };
+    let mut position = 0;
+
+    // 1. Optionally, a U+002D HYPHEN-MINUS character (-).
+    if at(position) == Some(u16::from(b'-')) {
+        position += 1;
+    }
+
+    // 2. One or both of the following, in the given order:
+    // 2.1. A series of one or more ASCII digits.
+    let leading_digits_start = position;
+    position = skip_digits(position);
+    let has_leading_digits = position != leading_digits_start;
+
+    // 2.2. Both of the following, in the given order:
+    // 2.2.1. A single U+002E FULL STOP character (.).
+    if at(position) == Some(u16::from(b'.')) {
+        position += 1;
+        // 2.2.2. A series of one or more ASCII digits.
+        let fraction_digits_start = position;
+        position = skip_digits(position);
+        if position == fraction_digits_start {
+            return false;
+        }
+    } else if !has_leading_digits {
+        // NB: Doesn't begin with digits, doesn't begin with a full stop followed by digits.
+        return false;
+    }
+
+    // 3. Optionally:
+    // 3.1. Either a U+0065 LATIN SMALL LETTER E character (e) or a U+0045 LATIN CAPITAL LETTER E character (E).
+    if matches!(at(position), Some(unit) if unit == u16::from(b'e') || unit == u16::from(b'E')) {
+        position += 1;
+        // 3.2. Optionally, a U+002D HYPHEN-MINUS character (-) or U+002B PLUS SIGN character (+).
+        if matches!(at(position), Some(unit) if unit == u16::from(b'-') || unit == u16::from(b'+')) {
+            position += 1;
+        }
+
+        // 3.3. A series of one or more ASCII digits.
+        let exponent_digits_start = position;
+        position = skip_digits(position);
+        if position == exponent_digits_start {
+            return false;
+        }
+    }
+    position == string.len()
+}
+
 /// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-floating-point-number-values
-pub(crate) fn parse_floating_point_number(input: &[u16]) -> Option<f64> {
+pub(crate) fn parse_floating_point_number<T: Copy + Into<u16>>(input: &[T]) -> Option<f64> {
     let is_e = |unit: u16| unit == u16::from(b'e') || unit == u16::from(b'E');
-    let at = |position: usize| input.get(position).copied();
+    let at = |position: usize| input.get(position).map(|&unit| -> u16 { unit.into() });
+    let unit_at = |position: usize| -> u16 { input[position].into() };
 
     // 1. Let input be the string being parsed.
     // 2. Let position be a pointer into input, initially pointing at the start of the string.
@@ -465,7 +576,7 @@ pub(crate) fn parse_floating_point_number(input: &[u16]) -> Option<f64> {
         }
 
         // 13. Fraction: If the character indicated by position is a U+002E FULL STOP (.), run these substeps:
-        if input[position] == u16::from(b'.') {
+        if unit_at(position) == u16::from(b'.') {
             // 1. Advance position to the next character.
             position += 1;
 
@@ -485,7 +596,7 @@ pub(crate) fn parse_floating_point_number(input: &[u16]) -> Option<f64> {
 
                     // 5. Add the value of the character indicated by position, interpreted as a base-ten digit (0..9)
                     //    and divided by divisor, to value.
-                    value += f64::from(input[position] - u16::from(b'0')) / divisor;
+                    value += f64::from(unit_at(position) - u16::from(b'0')) / divisor;
 
                     // 6. Advance position to the next character.
                     position += 1;
@@ -503,7 +614,7 @@ pub(crate) fn parse_floating_point_number(input: &[u16]) -> Option<f64> {
         }
 
         // 14. If the character indicated by position is U+0065 (e) or a U+0045 (E), then:
-        if is_e(input[position]) {
+        if is_e(unit_at(position)) {
             // 1. Advance position to the next character.
             position += 1;
 
@@ -591,7 +702,8 @@ pub(crate) fn parse_floating_point_number(input: &[u16]) -> Option<f64> {
 }
 
 /// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-a-list-of-floating-point-numbers
-pub(crate) fn parse_list_of_floating_point_numbers(input: &[u16]) -> SmallVec<[f64; 8]> {
+pub(crate) fn parse_list_of_floating_point_numbers<T: Copy + Into<u16>>(input: &[T]) -> SmallVec<[f64; 8]> {
+    let unit_at = |position: usize| -> u16 { input[position].into() };
     let is_delimiter = |unit: u16| is_ascii_whitespace(unit) || unit == u16::from(b',') || unit == u16::from(b';');
 
     // 1. Let input be the string being parsed.
@@ -604,7 +716,7 @@ pub(crate) fn parse_list_of_floating_point_numbers(input: &[u16]) -> SmallVec<[f
 
     // 4. Collect a sequence of code points that are ASCII whitespace, U+002C COMMA, or U+003B SEMICOLON characters
     //    from input given position. This skips past any leading delimiters.
-    while position < input.len() && is_delimiter(input[position]) {
+    while position < input.len() && is_delimiter(unit_at(position)) {
         position += 1;
     }
 
@@ -614,7 +726,7 @@ pub(crate) fn parse_list_of_floating_point_numbers(input: &[u16]) -> SmallVec<[f
         //    digits, U+002E FULL STOP, or U+002D HYPHEN-MINUS characters from input given position. This skips past
         //    leading garbage.
         while position < input.len() {
-            let unit = input[position];
+            let unit = unit_at(position);
             if is_delimiter(unit) || is_ascii_digit(unit) || unit == u16::from(b'.') || unit == u16::from(b'-') {
                 break;
             }
@@ -624,7 +736,7 @@ pub(crate) fn parse_list_of_floating_point_numbers(input: &[u16]) -> SmallVec<[f
         // 2. Collect a sequence of code points that are not ASCII whitespace, U+002C COMMA, or U+003B SEMICOLON
         //    characters from input given position, and let unparsed number be the result.
         let start = position;
-        while position < input.len() && !is_delimiter(input[position]) {
+        while position < input.len() && !is_delimiter(unit_at(position)) {
             position += 1;
         }
         let unparsed_number = &input[start..position];
@@ -637,13 +749,308 @@ pub(crate) fn parse_list_of_floating_point_numbers(input: &[u16]) -> SmallVec<[f
 
         // 6. Collect a sequence of code points that are ASCII whitespace, U+002C COMMA, or U+003B SEMICOLON characters
         //    from input given position. This skips past the delimiter.
-        while position < input.len() && is_delimiter(input[position]) {
+        while position < input.len() && is_delimiter(unit_at(position)) {
             position += 1;
         }
     }
 
     // 6. Return numbers.
     numbers
+}
+
+/// Runs `latin1` on the code units of the view C++ passes for `latin1`, `utf16` and `length` where it keeps them as
+/// Latin-1, and `utf16` where it keeps them as UTF-16, see units_of_view().
+///
+/// # Safety
+///
+/// The code units must be live for the call.
+#[inline(always)]
+unsafe fn with_view<R>(
+    latin1: *const u8,
+    utf16: *const u16,
+    length: usize,
+    on_latin1: impl FnOnce(&[u8]) -> R,
+    on_utf16: impl FnOnce(&[u16]) -> R,
+) -> R {
+    // SAFETY: Guaranteed by the caller.
+    match unsafe { units_of_view(latin1, utf16, length) } {
+        Utf16StringUnits::Ascii(units) | Utf16StringUnits::Latin1(units) => on_latin1(units),
+        Utf16StringUnits::Utf16(units) => on_utf16(units),
+    }
+}
+
+/// Writes `result` to `value` where it is a value, and answers whether it is.
+#[inline(always)]
+fn write_result<T>(result: Option<T>, value: &mut T) -> bool {
+    match result {
+        Some(result) => {
+            *value = result;
+            true
+        }
+        None => false,
+    }
+}
+
+/// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-integers
+/// Parses the view C++ passes, see with_view(), into `value`, and answers false where it is an error.
+///
+/// # Safety
+///
+/// The code units must be live for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_parse_integer(
+    latin1: *const u8,
+    utf16: *const u16,
+    length: usize,
+    value: &mut i32,
+) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    let result = unsafe { with_view(latin1, utf16, length, parse_integer, parse_integer) };
+    write_result(result, value)
+}
+
+/// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-non-negative-integers
+/// Parses the view C++ passes, see with_view(), into `value`, and answers false where it is an error.
+///
+/// # Safety
+///
+/// The code units must be live for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_parse_non_negative_integer(
+    latin1: *const u8,
+    utf16: *const u16,
+    length: usize,
+    value: &mut u32,
+) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    let result = unsafe {
+        with_view(
+            latin1,
+            utf16,
+            length,
+            parse_non_negative_integer,
+            parse_non_negative_integer,
+        )
+    };
+    write_result(result, value)
+}
+
+/// The digits that the rules for parsing integers, or with `non_negative`, the rules for parsing non-negative integers,
+/// interpret as the integer, with the sign before them if there is one.
+fn integer_digits_range<T: Copy + Into<u16>>(input: &[T], non_negative: bool) -> Option<(usize, usize)> {
+    let digits = parse_integer_digits(input)?;
+    // NB: As in parse_non_negative_integer(), a value of zero with a sign is not less than zero.
+    if non_negative
+        && let Some((&sign, rest)) = digits.split_first()
+        && Into::<u16>::into(sign) == u16::from(b'-')
+        && rest.iter().any(|&digit| Into::<u16>::into(digit) != u16::from(b'0'))
+    {
+        return None;
+    }
+    // SAFETY: The digits are a subslice of the input.
+    let start = unsafe { digits.as_ptr().offset_from(input.as_ptr()) } as usize;
+    Some((start, digits.len()))
+}
+
+/// The start and the length of the digits in the view C++ passes, see with_view(), that the rules for parsing integers,
+/// or with `non_negative`, the rules for parsing non-negative integers, interpret as the integer, with the sign before
+/// them if there is one. Answers false where the rules return an error before they interpret the digits.
+/// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-integers
+///
+/// # Safety
+///
+/// The code units must be live for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_integer_digits(
+    latin1: *const u8,
+    utf16: *const u16,
+    length: usize,
+    non_negative: bool,
+    start: &mut usize,
+    digits_length: &mut usize,
+) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    let result = unsafe {
+        with_view(
+            latin1,
+            utf16,
+            length,
+            |units| integer_digits_range(units, non_negative),
+            |units| integer_digits_range(units, non_negative),
+        )
+    };
+    let Some((digits_start, length)) = result else {
+        return false;
+    };
+    *start = digits_start;
+    *digits_length = length;
+    true
+}
+
+/// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-floating-point-number-values
+/// Parses the view C++ passes, see with_view(), into `value`, and answers false where it is an error.
+///
+/// # Safety
+///
+/// The code units must be live for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_parse_floating_point_number(
+    latin1: *const u8,
+    utf16: *const u16,
+    length: usize,
+    value: &mut f64,
+) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    let result = unsafe {
+        with_view(
+            latin1,
+            utf16,
+            length,
+            parse_floating_point_number,
+            parse_floating_point_number,
+        )
+    };
+    write_result(result, value)
+}
+
+/// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#valid-floating-point-number
+/// Whether the view C++ passes, see with_view(), is a valid floating-point number.
+///
+/// # Safety
+///
+/// The code units must be live for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_is_valid_floating_point_number(
+    latin1: *const u8,
+    utf16: *const u16,
+    length: usize,
+) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        with_view(
+            latin1,
+            utf16,
+            length,
+            is_valid_floating_point_number,
+            is_valid_floating_point_number,
+        )
+    }
+}
+
+/// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-a-list-of-floating-point-numbers
+/// Parses the view C++ passes, see with_view(), and runs `append` with `list` and each of the numbers, in order.
+///
+/// # Safety
+///
+/// The code units must be live for the call, and `append` must be safe to call with `list`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_parse_list_of_floating_point_numbers(
+    latin1: *const u8,
+    utf16: *const u16,
+    length: usize,
+    list: *mut c_void,
+    append: unsafe extern "C" fn(list: *mut c_void, number: f64),
+) {
+    // SAFETY: Guaranteed by the caller.
+    let numbers = unsafe {
+        with_view(
+            latin1,
+            utf16,
+            length,
+            parse_list_of_floating_point_numbers,
+            parse_list_of_floating_point_numbers,
+        )
+    };
+    for number in numbers {
+        // SAFETY: Guaranteed by the caller.
+        unsafe { append(list, number) };
+    }
+}
+
+/// The value of the digits that the rules for parsing non-negative integers interpret in `input`, as AK's
+/// to_number<i64>() converts them, or an error where the rules return one. The inner none is a value that does not fit
+/// into an i64.
+fn non_negative_integer_digits_value<T: Copy + Into<u16>>(input: &[T]) -> Option<Option<i64>> {
+    let (start, length) = integer_digits_range(input, true)?;
+    Some(integer_digits_value(&input[start..start + length]))
+}
+
+/// Step 8 of the algorithm for processing rows: the colspan of a cell whose colspan attribute has the value C++ passes
+/// as a view, see with_view(), where `present`, and that has none otherwise.
+/// https://html.spec.whatwg.org/multipage/tables.html#algorithm-for-processing-rows
+///
+/// # Safety
+///
+/// The code units must be live for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_table_cell_column_span(
+    present: bool,
+    latin1: *const u8,
+    utf16: *const u16,
+    length: usize,
+) -> u32 {
+    // If the current cell has a colspan attribute, then parse that attribute's value, and let colspan be the result.
+    // If parsing that value failed, or returned zero, or if the attribute is absent, then let colspan be 1, instead.
+    if !present {
+        return 1;
+    }
+    // SAFETY: Guaranteed by the caller.
+    let value = unsafe {
+        with_view(
+            latin1,
+            utf16,
+            length,
+            non_negative_integer_digits_value,
+            non_negative_integer_digits_value,
+        )
+    };
+    match value {
+        None | Some(Some(0)) => 1,
+        // NB: If there is no value at this point the value must be larger than i64::MAX, so return the maximum value of
+        //     1000.
+        Some(None) => 1000,
+        // If colspan is greater than 1000, let it be 1000 instead.
+        Some(Some(value)) => value.min(1000) as u32,
+    }
+}
+
+/// Step 9 of the algorithm for processing rows: the rowspan of a cell whose rowspan attribute has the value C++ passes
+/// as a view, see with_view(), where `present`, and that has none otherwise.
+/// https://html.spec.whatwg.org/multipage/tables.html#algorithm-for-processing-rows
+///
+/// # Safety
+///
+/// The code units must be live for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_table_cell_row_span(
+    present: bool,
+    latin1: *const u8,
+    utf16: *const u16,
+    length: usize,
+) -> u32 {
+    // If the current cell has a rowspan attribute, then parse that attribute's value, and let rowspan be the result.
+    // If parsing that value failed or if the attribute is absent, then let rowspan be 1, instead.
+    if !present {
+        return 1;
+    }
+    // SAFETY: Guaranteed by the caller.
+    let value = unsafe {
+        with_view(
+            latin1,
+            utf16,
+            length,
+            non_negative_integer_digits_value,
+            non_negative_integer_digits_value,
+        )
+    };
+    match value {
+        None => 1,
+        // If rowspan is greater than 65534, let it be 65534 instead.
+        // NB: If there is no value at this point the value must be larger than i64::MAX, so return the maximum value of
+        //     65534.
+        Some(None) => 65534,
+        Some(Some(value)) => value.min(65534) as u32,
+    }
 }
 
 #[cfg(test)]
@@ -662,6 +1069,30 @@ mod tests {
         assert_eq!(parse_integer(&units("2147483648")), None);
         assert_eq!(parse_integer(&units("-")), None);
         assert_eq!(parse_integer(&units("")), None);
+        for input in [
+            "  42",
+            "+7x",
+            "-2147483648",
+            "2147483648",
+            "-",
+            "",
+            "-1",
+            "\t3",
+            "x1",
+            "99999999999999999999",
+        ] {
+            let utf16 = units(input);
+            assert_eq!(
+                parse_integer_units(Utf16StringUnits::Utf16(&utf16)),
+                parse_integer(&utf16),
+                "{input}"
+            );
+            assert_eq!(
+                parse_integer_units(Utf16StringUnits::Ascii(input.as_bytes())),
+                parse_integer(&utf16),
+                "{input}"
+            );
+        }
         assert_eq!(parse_non_negative_integer(&units("-0")), Some(0));
         assert_eq!(parse_non_negative_integer(&units("-00")), Some(0));
         assert_eq!(parse_non_negative_integer(&units("-01")), None);
@@ -669,6 +1100,30 @@ mod tests {
         assert_eq!(parse_non_negative_integer(&units("-1")), None);
         assert_eq!(parse_non_negative_integer(&units("4294967295")), Some(u32::MAX));
         assert_eq!(parse_non_negative_integer(&units("4294967296")), None);
+        for input in [
+            "  42",
+            "+7x",
+            "-0",
+            "-00",
+            "-01",
+            "-1",
+            "4294967295",
+            "4294967296",
+            "x1",
+            "",
+        ] {
+            let utf16 = units(input);
+            assert_eq!(
+                parse_non_negative_integer_units(Utf16StringUnits::Utf16(&utf16)),
+                parse_non_negative_integer(&utf16),
+                "{input}"
+            );
+            assert_eq!(
+                parse_non_negative_integer_units(Utf16StringUnits::Ascii(input.as_bytes())),
+                parse_non_negative_integer(&utf16),
+                "{input}"
+            );
+        }
     }
 
     #[test]
@@ -701,4 +1156,238 @@ mod tests {
         assert_eq!(parse_legacy_color_value(&units("  ")), Some([0, 0, 0, 0xff]));
         assert_eq!(parse_legacy_color_value(&units("\u{1D11E}1")), Some([0, 0, 1, 0xff]));
     }
+}
+
+/// The parts of the input of the shared declarative refresh steps that its steps read before they act on them.
+pub(crate) struct DeclarativeRefresh {
+    pub(crate) time: u32,
+    /// The start and length of urlString within the input, if the input names a URL.
+    pub(crate) url: Option<(usize, usize)>,
+}
+
+/// https://html.spec.whatwg.org/multipage/semantics.html#shared-declarative-refresh-steps
+/// NB: Steps 2 to 11.1, up to the parsing of urlString. None means that the steps return.
+pub(crate) fn parse_declarative_refresh<T: Copy + Into<u16>>(input: &[T]) -> Option<DeclarativeRefresh> {
+    let unit_at = |position: usize| input.get(position).map(|&unit| Into::<u16>::into(unit));
+    let is = |position: usize, ascii: u8| unit_at(position) == Some(u16::from(ascii));
+    let skip_while = |position: &mut usize, predicate: &dyn Fn(u16) -> bool| {
+        while unit_at(*position).is_some_and(predicate) {
+            *position += 1;
+        }
+    };
+
+    // 2. Let position point at the first code point of input.
+    let mut position = 0;
+
+    // 3. Skip ASCII whitespace within input given position.
+    skip_while(&mut position, &is_ascii_whitespace);
+
+    // 4. Let time be 0.
+    let mut time = 0;
+
+    // 5. Collect a sequence of code points that are ASCII digits from input given position, and let timeString be the result.
+    let time_string_start = position;
+    skip_while(&mut position, &is_ascii_digit);
+    let time_string = &input[time_string_start..position];
+
+    // 6. If timeString is the empty string, then:
+    if time_string.is_empty() {
+        // 1. If the code point in input pointed to by position is not U+002E (.), then return.
+        if !is(position, b'.') {
+            return None;
+        }
+    }
+
+    // 7. Otherwise, set time to the result of parsing timeString using the rules for parsing non-negative integers.
+    // FIXME: Since we only collected ASCII digits, this can only fail because of overflow. What do we do when that happens? For now, default to 0.
+    if let Some(parsed_time) = parse_non_negative_integer(time_string)
+        && parsed_time < i32::MAX as u32
+        && (parsed_time as i32).checked_mul(1000).is_some()
+    {
+        time = parsed_time;
+    }
+
+    // 8. Collect a sequence of code points that are ASCII digits and U+002E FULL STOP characters (.) from input given
+    //    position. Ignore any collected characters.
+    skip_while(&mut position, &|unit| is_ascii_digit(unit) || unit == u16::from(b'.'));
+
+    // 9. Let urlRecord be document's URL.
+    // NB: The caller does this.
+
+    // 10. If position is not past the end of input, then:
+    if position < input.len() {
+        // 1. If the code point in input pointed to by position is not U+003B (;), U+002C (,), or ASCII whitespace, then return.
+        if !is(position, b';') && !is(position, b',') && !unit_at(position).is_some_and(is_ascii_whitespace) {
+            return None;
+        }
+
+        // 2. Skip ASCII whitespace within input given position.
+        skip_while(&mut position, &is_ascii_whitespace);
+
+        // 3. If the code point in input pointed to by position is U+003B (;) or U+002C (,), then advance position to the next code point.
+        if is(position, b';') || is(position, b',') {
+            position += 1;
+        }
+
+        // 4. Skip ASCII whitespace within input given position.
+        skip_while(&mut position, &is_ascii_whitespace);
+    }
+
+    // 11. If position is not past the end of input, then:
+    if position >= input.len() {
+        return Some(DeclarativeRefresh { time, url: None });
+    }
+
+    // 1. Let urlString be the substring of input from the code point at position to the end of the string.
+    let mut url_string = (position, input.len() - position);
+
+    // NB: Steps 2 to 7 either jump to the step labeled skip quotes, or to the step labeled parse.
+    let mut skip_quotes = true;
+
+    // 2. If the code point in input pointed to by position is U+0055 (U) or U+0075 (u), then advance position to the next code point. Otherwise, jump to the step labeled skip quotes.
+    if is(position, b'U') || is(position, b'u') {
+        position += 1;
+
+        // 3. If the code point in input pointed to by position is U+0052 (R) or U+0072 (r), then advance position to the next code point. Otherwise, jump to the step labeled parse.
+        // 4. If the code point in input pointed to by position is U+004C (L) or U+006C (l), then advance position to the next code point. Otherwise, jump to the step labeled parse.
+        // 5. Skip ASCII whitespace within input given position.
+        // 6. If the code point in input pointed to by position is U+003D (=), then advance position to the next code point. Otherwise, jump to the step labeled parse.
+        // 7. Skip ASCII whitespace within input given position.
+        if is(position, b'R') || is(position, b'r') {
+            position += 1;
+            if is(position, b'L') || is(position, b'l') {
+                position += 1;
+                skip_while(&mut position, &is_ascii_whitespace);
+                if is(position, b'=') {
+                    position += 1;
+                    skip_while(&mut position, &is_ascii_whitespace);
+                } else {
+                    skip_quotes = false;
+                }
+            } else {
+                skip_quotes = false;
+            }
+        } else {
+            skip_quotes = false;
+        }
+    }
+
+    if skip_quotes {
+        // 8. Skip quotes: If the code point in input pointed to by position is U+0027 (') or U+0022 ("), then let
+        //    quote be that code point, and advance position to the next code point. Otherwise, let quote be the empty
+        //    string.
+        let mut quote = None;
+        if is(position, b'\'') || is(position, b'"') {
+            quote = unit_at(position);
+            position += 1;
+        }
+
+        // 9. Set urlString to the substring of input from the code point at position to the end of the string.
+        // 10. If quote is not the empty string, and there is a code point in urlString equal to quote, then truncate
+        //     urlString at that code point, so that it and all subsequent code points are removed.
+        let start = position;
+        skip_while(&mut position, &|unit| quote != Some(unit));
+        url_string = (start, position - start);
+    }
+
+    // 11. Parse: Set urlRecord to the result of encoding-parsing a URL given urlString, relative to document.
+    // NB: The caller does this and the remaining steps.
+    Some(DeclarativeRefresh {
+        time,
+        url: Some(url_string),
+    })
+}
+
+/// # Safety
+/// `latin1` or `utf16` must point at `length` code units of a string that stays alive for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_parse_declarative_refresh(
+    latin1: *const u8,
+    utf16: *const u16,
+    length: usize,
+    time: &mut u32,
+    has_url: &mut bool,
+    url_start: &mut usize,
+    url_length: &mut usize,
+) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    let result = unsafe {
+        with_view(
+            latin1,
+            utf16,
+            length,
+            parse_declarative_refresh,
+            parse_declarative_refresh,
+        )
+    };
+    let Some(result) = result else {
+        return false;
+    };
+    *time = result.time;
+    *has_url = result.url.is_some();
+    if let Some((start, length)) = result.url {
+        *url_start = start;
+        *url_length = length;
+    }
+    true
+}
+
+/// # Safety
+/// `latin1` or `utf16` must point at `length` code units of a string that stays alive for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_parse_dimension_value(
+    latin1: *const u8,
+    utf16: *const u16,
+    length: usize,
+    is_percentage: &mut bool,
+    value: &mut f64,
+    unclamped_value: &mut f64,
+) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    let result = unsafe {
+        with_view(
+            latin1,
+            utf16,
+            length,
+            parse_dimension_value_and_unclamped_value,
+            parse_dimension_value_and_unclamped_value,
+        )
+    };
+    let Some((dimension, unclamped)) = result else {
+        return false;
+    };
+    (*is_percentage, *value) = match dimension {
+        Dimension::Length(length) => (false, length),
+        Dimension::Percentage(percentage) => (true, percentage),
+    };
+    *unclamped_value = unclamped;
+    true
+}
+
+/// Writes the color as 0xAARRGGBB.
+///
+/// # Safety
+/// `latin1` or `utf16` must point at `length` code units of a string that stays alive for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_parse_legacy_color_value(
+    latin1: *const u8,
+    utf16: *const u16,
+    length: usize,
+    argb: &mut u32,
+) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    let result = unsafe {
+        with_view(
+            latin1,
+            utf16,
+            length,
+            |units| parse_legacy_color_value(&units.iter().map(|&unit| u16::from(unit)).collect::<CodeUnits>()),
+            parse_legacy_color_value,
+        )
+    };
+    let Some([red, green, blue, alpha]) = result else {
+        return false;
+    };
+    *argb = u32::from_be_bytes([alpha, red, green, blue]);
+    true
 }
