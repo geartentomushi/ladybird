@@ -1592,7 +1592,7 @@ pub(crate) fn baselines_of_block_level_box_on_line(
     content_baselines: DerivedBaselines,
     content_block_offset: CssPixels,
 ) -> LineBaselines {
-    let offset_from_margin_edge = content_block_offset - cells.margin_box_top(cells.uses_collapsing_borders_model);
+    let offset_from_margin_edge = content_block_offset - cells.margin_box_top(cells.uses_collapsing_borders_model());
     let baseline = |baseline_set, purpose, baselines| {
         offset_from_margin_edge + box_baseline_for_purpose(pass, box_, cells, baseline_set, baselines, purpose, false)
     };
@@ -3470,9 +3470,7 @@ fn sizes_and_box_sides(cells: used_values::RootInputCells) -> used_values::RootI
     used_values::RootInputCells {
         has_definite_inline_size: false,
         has_definite_block_size: false,
-        has_definite_block_size_only_for_button_content_alignment: false,
-        uses_collapsing_borders_model: false,
-        is_collapsed_borders_table_box: false,
+        flags: Default::default(),
         ..cells
     }
 }

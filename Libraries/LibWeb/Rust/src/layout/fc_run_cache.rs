@@ -1847,7 +1847,7 @@ mod tests {
         let mut button_aligned = item_key(60, true);
         button_aligned
             .root_cells
-            .has_definite_block_size_only_for_button_content_alignment = true;
+            .set_block_size_definite_only_for_button_content_alignment(true);
         assert!(!item_key(40, false).matches(&button_aligned, unobserved));
     }
 

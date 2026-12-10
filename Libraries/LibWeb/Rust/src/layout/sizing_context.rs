@@ -4150,8 +4150,9 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         sized_cells.cells.update_cells(|cells| {
             cells.set_content_block_size(used_block_size);
             cells.has_definite_block_size = true;
-            cells.has_definite_block_size_only_for_button_content_alignment =
-                block_size_is_automatic && facts.uses_button_layout();
+            cells.set_block_size_definite_only_for_button_content_alignment(
+                block_size_is_automatic && facts.uses_button_layout(),
+            );
         });
     }
 
@@ -4755,7 +4756,13 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
                 metrics.padding_right(),
             );
         }
-        let gutters = style.scrollbar_gutters();
+        let gutters = if let Some(metrics) = sized.metrics_if_held() {
+            style.with_used_scrollbar_gutters(&metrics.cells()).scrollbar_gutters()
+        } else {
+            style
+                .resolve_scrollbar_gutters(&self.pass, node, constraints, None)
+                .scrollbar_gutters()
+        };
         let gutter = gutters.left + gutters.right;
         if gutter != CssPixels::default() {
             return (value - gutter).max(CssPixels::default());
@@ -4885,7 +4892,13 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
                 metrics.padding_bottom(),
             );
         }
-        let gutters = style.scrollbar_gutters();
+        let gutters = if let Some(metrics) = sized.metrics_if_held() {
+            style.with_used_scrollbar_gutters(&metrics.cells()).scrollbar_gutters()
+        } else {
+            style
+                .resolve_scrollbar_gutters(&self.pass, node, constraints, None)
+                .scrollbar_gutters()
+        };
         let gutter = gutters.top + gutters.bottom;
         if gutter != CssPixels::default() {
             return (value - gutter).max(CssPixels::default());

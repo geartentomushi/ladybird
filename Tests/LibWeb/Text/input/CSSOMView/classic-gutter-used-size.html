@@ -1,0 +1,43 @@
+<!doctype html>
+<meta name="variant" content="?classic">
+<meta name="variant" content="?overlay">
+<style>
+    #parent { width: 100px; }
+    #percentage { width: 6%; height: 90px; overflow: scroll; }
+    #flex-parent { display: flex; }
+    #flex {
+        box-sizing: border-box;
+        width: 8px;
+        flex: none;
+        flex-basis: 60px;
+        height: 90px;
+        border: 2px solid;
+        padding: 2px;
+        overflow-y: scroll;
+    }
+    #flex > div { height: 120px; }
+    #shrink-parent { display: flex; width: 6px; height: 90px; }
+    #shrink-parent > div { flex: 0 1 60px; min-width: 0; overflow: hidden scroll; }
+    #shrink-parent > div > div { width: 1px; height: 120px; }
+</style>
+<script src="../include.js"></script>
+<div id="parent"><div id="percentage"></div></div>
+<div id="flex-parent"><div id="flex"><div></div></div></div>
+<div id="shrink-parent"><div id="shrink"><div></div></div></div>
+<script>
+    test(() => {
+        const parent = document.getElementById("parent");
+        const percentage = document.getElementById("percentage");
+        const flex = document.getElementById("flex");
+        const printPercentage = () =>
+            println(`percentage: ${percentage.offsetWidth} ${percentage.clientWidth} ${percentage.clientHeight}`);
+        printPercentage();
+        parent.style.width = "400px";
+        printPercentage();
+        parent.style.width = "100px";
+        printPercentage();
+        println(`flex-basis: ${flex.offsetWidth} ${flex.clientWidth} ${flex.firstElementChild.offsetWidth}`);
+        const shrink = document.getElementById("shrink");
+        println(`flex-shrink: ${shrink.offsetWidth} ${shrink.clientWidth} ${shrink.clientHeight}`);
+    });
+</script>

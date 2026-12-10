@@ -1372,7 +1372,9 @@ impl<'pass> AbsposEngine<'pass> {
             ContainingBlockGeometry::from_box_metrics(&containing_block_cells, content_origin_in_entry_space);
         let (row, style) = self.pass.row_and_style(containing_block);
         if let Some(style) = style {
-            let mut gutters = StyleValues::for_layout_box(&self.pass, containing_block, row, style).scrollbar_gutters();
+            let mut gutters = StyleValues::for_layout_box(&self.pass, containing_block, row, style)
+                .with_used_scrollbar_gutters(&containing_block_cells)
+                .scrollbar_gutters();
             if gutters != geometry::Sides::default() && row.kind.get() == NodeKind::Viewport {
                 let arena = self.pass.arena();
                 let child = entry.child_box;
@@ -1496,7 +1498,9 @@ impl<'pass> AbsposEngine<'pass> {
     where
         'pass: 'sized,
     {
-        StyleValues::for_node(&self.pass, sized.node).with_anchor_resolved_values(sized.anchor_resolved_values)
+        StyleValues::for_node(&self.pass, sized.node)
+            .with_anchor_resolved_values(sized.anchor_resolved_values)
+            .with_used_scrollbar_gutters(&sized.cells.cells())
     }
 
     #[inline]
@@ -3996,8 +4000,16 @@ impl<'pass> AbsposEngine<'pass> {
                     || self.style_of(sized).inset_left().contains_anchor_function()),
             "an out-of-flow root with anchor() insets must arrive with their resolutions"
         );
-        let style = self.style_of(sized).with_resolved_insets(resolved);
+        let initial_style = self.style_of(sized).with_resolved_insets(resolved);
+        let style = initial_style.resolve_scrollbar_gutters(&self.pass, node, constraints, None);
         sized.cells.update_cells(|cells| {
+            let gutters = style.physical_scrollbar_gutters();
+            if gutters != geometry::Sides::default()
+                || initial_style.physical_scrollbar_gutters() != geometry::Sides::default()
+                || cells.scrollbar_gutters.get().is_some()
+            {
+                cells.set_scrollbar_gutters(gutters);
+            }
             cells.border_left = style.border_left_width();
             cells.border_right = style.border_right_width();
             cells.border_top = style.border_top_width();

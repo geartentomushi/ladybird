@@ -134,6 +134,50 @@ pub(crate) struct CommittedSvgFacts {
     pub(crate) author_path_length: Option<f32>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RootInputCellFlags(u8);
+
+impl RootInputCellFlags {
+    const BUTTON_ALIGNMENT: u8 = 1;
+    const COLLAPSED_BORDERS: u8 = 2;
+    const COLLAPSED_TABLE_BOX: u8 = 4;
+}
+
+/// Each physical axis has one thickness and a two-bit mask of its occupied sides.
+/// With six fractional bits this fits even at the minimum page zoom (15px / 0.3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UsedScrollbarGutters(u32);
+
+impl UsedScrollbarGutters {
+    fn new(sides: geometry::Sides) -> Self {
+        fn axis(start: CssPixels, end: CssPixels) -> u32 {
+            let zero = CssPixels::default();
+            debug_assert!(start == zero || end == zero || start == end);
+            let thickness = start.max(end).raw_value() as u32;
+            assert!(thickness < (1 << 14));
+            (thickness << 2) | u32::from(start != zero) | (u32::from(end != zero) << 1)
+        }
+        let packed = axis(sides.left, sides.right) | (axis(sides.top, sides.bottom) << 16);
+        // An explicitly zero cap is different from a box whose gutters have not been resolved.
+        Self(packed.max(1))
+    }
+
+    pub(crate) fn get(self) -> Option<geometry::Sides> {
+        if self.0 == 0 {
+            return None;
+        }
+        let horizontal = self.0 & 0xffff;
+        let vertical = self.0 >> 16;
+        let side = |axis: u32, mask: u32| CssPixels::from_raw(if axis & mask != 0 { (axis >> 2) as i32 } else { 0 });
+        Some(geometry::Sides {
+            left: side(horizontal, 1),
+            right: side(horizontal, 2),
+            top: side(vertical, 1),
+            bottom: side(vertical, 2),
+        })
+    }
+}
+
 /// The sizes, size constraints and box sides of a box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RootInputCells {
@@ -157,24 +201,92 @@ pub(crate) struct RootInputCells {
 
     pub(crate) has_definite_inline_size: bool,
     pub(crate) has_definite_block_size: bool,
-    /// A button, or the anonymous wrapper of its content, whose automatic block size was made definite only so the
-    /// content can be centered within a larger min-height. Percentages inside the button still treat it as indefinite.
-    pub(crate) has_definite_block_size_only_for_button_content_alignment: bool,
-    pub(crate) uses_collapsing_borders_model: bool,
-    /// In the collapsing borders model, whether this is the table box rather than a cell. Both store the full widths
-    /// of the collapsed borders at their edges, of which only a part lies inside the box (see border_left_collapsed()
-    /// and friends): the table's border area lies outside the grid, so it owns the part of an outer border on the far
-    /// side of the first or last grid line, while a cell owns the part on the inner side of its grid lines.
-    pub(crate) is_collapsed_borders_table_box: bool,
+    pub(crate) flags: RootInputCellFlags,
+    pub(crate) scrollbar_gutters: UsedScrollbarGutters,
     /// Which sizes of the box the sizing steps that set them last took from the style of the box and the layout input
     /// its formatting context gave it alone, with no size of its contents asked for. The formatting context that
     /// places the box decides what the placed box holds of this: see [`fragment_tree::SizeHeld`].
     pub(crate) sizes_found_to_follow_layout_input: fragment_tree::SizeHeld,
 }
 
+const _: () = assert!(std::mem::size_of::<RootInputCells>() == 64);
+
 impl RootInputCells {
+    /// A button's content alignment can use a definite block size that percentages cannot see.
+    pub(crate) fn has_definite_block_size_only_for_button_content_alignment(&self) -> bool {
+        self.flags.0 & RootInputCellFlags::BUTTON_ALIGNMENT != 0
+    }
+
+    pub(crate) fn set_block_size_definite_only_for_button_content_alignment(&mut self, definite: bool) {
+        self.flags.0 &= !RootInputCellFlags::BUTTON_ALIGNMENT;
+        if definite {
+            self.flags.0 |= RootInputCellFlags::BUTTON_ALIGNMENT;
+        }
+    }
+
+    pub(crate) fn uses_collapsing_borders_model(&self) -> bool {
+        self.flags.0 & RootInputCellFlags::COLLAPSED_BORDERS != 0
+    }
+
+    /// A table box owns the outer half of a collapsed edge, a table cell the inner half.
+    pub(crate) fn is_collapsed_borders_table_box(&self) -> bool {
+        self.flags.0 & RootInputCellFlags::COLLAPSED_TABLE_BOX != 0
+    }
+
+    pub(crate) fn use_collapsing_borders_model(&mut self, is_table_box: bool) {
+        self.flags.0 |= RootInputCellFlags::COLLAPSED_BORDERS;
+        if is_table_box {
+            self.flags.0 |= RootInputCellFlags::COLLAPSED_TABLE_BOX;
+        }
+    }
+
+    pub(crate) fn set_scrollbar_gutters(&mut self, gutters: geometry::Sides) {
+        self.scrollbar_gutters = UsedScrollbarGutters::new(gutters);
+    }
+
+    /// Updates both sides of one axis, returning the change in padding at its start and end.
+    pub(super) fn update_scrollbar_gutters_in_axis(
+        &mut self,
+        frame: geometry::Frame,
+        inline: bool,
+        start: CssPixels,
+        end: CssPixels,
+    ) -> (CssPixels, CssPixels) {
+        let mut gutters = self
+            .scrollbar_gutters
+            .get()
+            .unwrap_or_default()
+            .in_frame(geometry::Frame::PHYSICAL, frame);
+        let (old_start, old_end, padding_start, padding_end) = if inline {
+            (
+                &mut gutters.left,
+                &mut gutters.right,
+                &mut self.padding_left,
+                &mut self.padding_right,
+            )
+        } else {
+            (
+                &mut gutters.top,
+                &mut gutters.bottom,
+                &mut self.padding_top,
+                &mut self.padding_bottom,
+            )
+        };
+        let delta_start = start - *old_start;
+        let delta_end = end - *old_end;
+        if delta_start != CssPixels::default() || delta_end != CssPixels::default() {
+            *old_start = start;
+            *old_end = end;
+            *padding_start += delta_start;
+            *padding_end += delta_end;
+            self.set_scrollbar_gutters(gutters.in_frame(frame, geometry::Frame::PHYSICAL));
+        }
+        (delta_start, delta_end)
+    }
+
     /// Resolves the left and right margins, borders and padding of `style`, with percentages against `basis`.
     pub(crate) fn resolve_horizontal_box_model(&mut self, style: &StyleValues<'_>, basis: CssPixels) {
+        let style = style.with_used_scrollbar_gutters(self);
         self.margin_left = style.margin_left().to_px(basis);
         self.margin_right = style.margin_right().to_px(basis);
         self.border_left = style.border_left_width();
@@ -185,6 +297,7 @@ impl RootInputCells {
 
     /// Resolves the top and bottom margins, borders and padding of `style`, with percentages against `basis`.
     pub(crate) fn resolve_vertical_box_model(&mut self, style: &StyleValues<'_>, basis: CssPixels) {
+        let style = style.with_used_scrollbar_gutters(self);
         self.margin_top = style.margin_top().to_px(basis);
         self.margin_bottom = style.margin_bottom().to_px(basis);
         self.border_top = style.border_top_width();
@@ -253,10 +366,10 @@ impl RootInputCells {
                 left: self.padding_left,
             },
             collapsing: fragment_tree::CollapsingBorders::of(
-                self.uses_collapsing_borders_model,
-                self.is_collapsed_borders_table_box,
+                self.uses_collapsing_borders_model(),
+                self.is_collapsed_borders_table_box(),
             ),
-            collapse_frame: if self.uses_collapsing_borders_model {
+            collapse_frame: if self.uses_collapsing_borders_model() {
                 frame
             } else {
                 geometry::Frame::PHYSICAL
@@ -307,6 +420,10 @@ impl RootInputCells {
         self.padding_right = sides.padding.right;
         self.padding_top = sides.padding.top;
         self.padding_bottom = sides.padding.bottom;
+        let gutters = link.fragment.scrollbar_gutters();
+        if gutters != geometry::Sides::default() || self.scrollbar_gutters.get().is_some() {
+            self.set_scrollbar_gutters(gutters);
+        }
     }
 
     /// The cells, with the sizes, size constraints and box sides they hold in frame `from` read in frame `to` instead.
@@ -381,9 +498,18 @@ pub(crate) trait BoxMetricCells {
         padding_bottom: CssPixels,
         has_definite_inline_size: bool,
         has_definite_block_size: bool,
-        has_definite_block_size_only_for_button_content_alignment: bool,
-        uses_collapsing_borders_model: bool,
-        is_collapsed_borders_table_box: bool,
+    }
+
+    fn has_definite_block_size_only_for_button_content_alignment(&self) -> bool {
+        self.cells().has_definite_block_size_only_for_button_content_alignment()
+    }
+
+    fn uses_collapsing_borders_model(&self) -> bool {
+        self.cells().uses_collapsing_borders_model()
+    }
+
+    fn is_collapsed_borders_table_box(&self) -> bool {
+        self.cells().is_collapsed_borders_table_box()
     }
 
     fn border_left_collapsed(&self, collapsed: bool) -> CssPixels {
@@ -575,7 +701,8 @@ pub(crate) fn cells_before_sizing(
     assert!(!node.is_invalid());
     let facts = NodeFacts::new(pass, node);
 
-    let style = StyleValues::for_node(pass, node);
+    let declared_style = StyleValues::for_node(pass, node);
+    let style = declared_style.resolve_scrollbar_gutters(pass, node, constraints, None);
     let percentage_basis_inline_size = constraints.percentage_basis_inline_size;
     let percentage_basis_block_size = constraints.percentage_basis_block_size;
 
@@ -590,6 +717,12 @@ pub(crate) fn cells_before_sizing(
     // they are assigned through set_content_inline_size() or
     // set_content_block_size().
     let mut cells = RootInputCells::default();
+    let gutters = style.physical_scrollbar_gutters();
+    if gutters != geometry::Sides::default()
+        || declared_style.physical_scrollbar_gutters() != geometry::Sides::default()
+    {
+        cells.set_scrollbar_gutters(gutters);
+    }
 
     #[derive(Clone, Copy)]
     enum Axis {

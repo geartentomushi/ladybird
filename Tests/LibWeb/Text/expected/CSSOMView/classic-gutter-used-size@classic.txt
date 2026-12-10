@@ -1,0 +1,5 @@
+percentage: 6 0 75
+percentage: 24 9 75
+percentage: 6 0 75
+flex-basis: 60 41 37
+flex-shrink: 6 0 90

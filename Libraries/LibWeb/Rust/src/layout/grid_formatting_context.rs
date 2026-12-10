@@ -3980,9 +3980,7 @@ impl<'pass> GridFormattingContext<'pass> {
 
     fn subgrid_measurement_cells(&self, subgrid: GridItem) -> used_values::RootInputCells {
         used_values::RootInputCells {
-            has_definite_block_size_only_for_button_content_alignment: false,
-            uses_collapsing_borders_model: false,
-            is_collapsed_borders_table_box: false,
+            flags: Default::default(),
             ..self.cells_of(subgrid)
         }
     }
@@ -4920,6 +4918,19 @@ impl<'pass> GridFormattingContext<'pass> {
         if !axis.is_column() {
             constraints.quirks_mode_percentage_basis_block_size =
                 self.quirks_mode_percentage_basis_for_items(constraints.percentage_basis_block_size);
+        }
+        if self.run.pass.arena().classic_scrollbar_thickness != CssPixels::default() {
+            let gutters = style
+                .resolve_scrollbar_gutters(&self.run.pass, item.box_, constraints, None)
+                .scrollbar_gutters();
+            let (start, end) = if axis.is_column() {
+                (gutters.left, gutters.right)
+            } else {
+                (gutters.top, gutters.bottom)
+            };
+            self.update_cells_of(item, |cells| {
+                cells.update_scrollbar_gutters_in_axis(self.run.pass.frame, axis.is_column(), start, end);
+            });
         }
         let preferred = self.item_preferred_size(item, axis);
         let alignment = self.item_alignment(item, axis);
@@ -5872,7 +5883,7 @@ impl<'pass> GridFormattingContext<'pass> {
         content_inline_size: CssPixels,
         baseline: Option<CssPixels>,
     ) -> CssPixels {
-        let collapsed = metrics.uses_collapsing_borders_model;
+        let collapsed = metrics.uses_collapsing_borders_model();
         let margin_box_left = metrics.margin_left + metrics.border_box_left(collapsed);
         let border_box_right = margin_box_left + content_inline_size + metrics.border_box_right(collapsed);
         match baseline {
@@ -5934,7 +5945,7 @@ impl<'pass> GridFormattingContext<'pass> {
     /// area: at its start, or at its end for an item aligned by its last baseline.
     fn item_row_baseline(&self, item: GridItem) -> CssPixels {
         let metrics = self.cells_of(item);
-        let collapsed = metrics.uses_collapsing_borders_model;
+        let collapsed = metrics.uses_collapsing_borders_model();
         let content_baselines = self.laid_out_item(item).content_baselines;
         let distance_from_margin_box_top = if !self.item_establishes_orthogonal_flow(item)
             && content_baselines.first.is_some()
@@ -6190,7 +6201,7 @@ impl<'pass> GridFormattingContext<'pass> {
     /// the start of its area once the columns are sized.
     fn item_row_baseline_for_track_sizing(&self, item: GridItem) -> CssPixels {
         let mut metrics = self.cells_of(item);
-        let collapsed = metrics.uses_collapsing_borders_model;
+        let collapsed = metrics.uses_collapsing_borders_model();
         let constraints = self.intrinsic_contribution_constraints(item, Axis::Row);
         let display = self.item_facts(item).display();
         let is_orthogonal = self.item_establishes_orthogonal_flow(item);

@@ -22,6 +22,22 @@ pub(super) fn classic_scrollbar_gutters(
     style: ComputedValuesView<'_>,
     data: &NodeData,
 ) -> geometry::Sides {
+    let gutters = uncapped_classic_scrollbar_gutters(arena, node, style, data);
+    if data.kind.get() == NodeKind::Viewport || gutters == geometry::Sides::default() {
+        return gutters;
+    }
+    StyleValues::new(style)
+        .with_scrollbar_gutters(gutters)
+        .cap_scrollbar_gutters(ContainingBlockConstraints::default(), None)
+        .scrollbar_gutters
+}
+
+fn uncapped_classic_scrollbar_gutters(
+    arena: &LayoutNodeArena,
+    node: Node,
+    style: ComputedValuesView<'_>,
+    data: &NodeData,
+) -> geometry::Sides {
     let auto = arena.classic_auto_scrollbars.get(&node).copied().unwrap_or_default();
     classic_scrollbar_gutters_with_stability(arena, style, data, style.misc_interaction().scrollbar_gutter, auto)
 }
@@ -97,62 +113,19 @@ fn classic_scrollbar_gutters_with_stability(
     if overflow_inline == overflow::SCROLL || (overflow_inline == overflow::AUTO && auto_inline) {
         sides.bottom = thickness;
     }
-    let mut sides = sides.in_frame(frame, geometry::Frame::PHYSICAL);
-    let values = StyleValues::new(style);
-    let cap = |start: &mut CssPixels,
-               end: &mut CssPixels,
-               size: &ComputedSize,
-               min: &ComputedSize,
-               border: CssPixels,
-               padding_start: PaddingValue<'_>,
-               padding_end: PaddingValue<'_>| {
-        let zero = CssPixels::default();
-        if (*start == zero && *end == zero)
-            || !size.is_length_percentage()
-            || size.contains_percentage()
-            || !(min.is_auto() || (min.is_length_percentage() && !min.contains_percentage()))
-        {
-            return;
-        }
-        let min = if min.is_auto() { zero } else { min.to_px(zero) };
-        let mut available = size.to_px(zero).max(min);
-        if values.box_sizing() == box_sizing::BORDER_BOX {
-            available -= border;
-            if !padding_start.contains_percentage() {
-                available -= padding_start.to_px(zero);
-            }
-            if !padding_end.contains_percentage() {
-                available -= padding_end.to_px(zero);
-            }
-        }
-        let available = available.max(zero);
-        if *start != zero && *end != zero {
-            *start = (*start).min(available / 2);
-            *end = (*end).min(available / 2);
-        } else {
-            *start = (*start).min(available);
-            *end = (*end).min(available);
-        }
+    sides.in_frame(frame, geometry::Frame::PHYSICAL)
+}
+
+pub(super) fn cap_scrollbar_gutter_axis(start: &mut CssPixels, end: &mut CssPixels, available: CssPixels) {
+    let zero = CssPixels::default();
+    let available = available.max(zero);
+    let per_edge = if *start != zero && *end != zero {
+        available / 2
+    } else {
+        available
     };
-    cap(
-        &mut sides.left,
-        &mut sides.right,
-        values.width(),
-        values.min_width(),
-        values.border_left_width() + values.border_right_width(),
-        values.padding_left(),
-        values.padding_right(),
-    );
-    cap(
-        &mut sides.top,
-        &mut sides.bottom,
-        values.height(),
-        values.min_height(),
-        values.border_top_width() + values.border_bottom_width(),
-        values.padding_top(),
-        values.padding_bottom(),
-    );
-    sides
+    *start = (*start).min(per_edge);
+    *end = (*end).min(per_edge);
 }
 
 pub(super) fn textarea_classic_scrollbar_inline_adjustment(
@@ -467,6 +440,110 @@ impl<'a> StyleValues<'a> {
         let mut values = StyleValues::new(style).for_kind(data.kind.get()).in_frame(pass.frame);
         values.scrollbar_gutters = classic_scrollbar_gutters(pass.arena(), node, style, data);
         values
+    }
+
+    pub(super) fn resolve_scrollbar_gutters(
+        self,
+        pass: &LayoutPass<'_>,
+        node: Node,
+        constraints: ContainingBlockConstraints,
+        flex_main_size: Option<(bool, Option<CssPixels>)>,
+    ) -> Self {
+        if pass.arena().classic_scrollbar_thickness == CssPixels::default() {
+            return self;
+        }
+        let row = pass.arena().data(node);
+        let gutters = uncapped_classic_scrollbar_gutters(pass.arena(), node, self.style, row);
+        let values = self.with_scrollbar_gutters(gutters);
+        if row.kind.get() == NodeKind::Viewport || gutters == geometry::Sides::default() {
+            return values;
+        }
+        values.cap_scrollbar_gutters(constraints, flex_main_size)
+    }
+
+    /// Caps the reservations in the sizing frame. A flex main size replaces the preferred size in that axis.
+    fn cap_scrollbar_gutters(
+        self,
+        constraints: ContainingBlockConstraints,
+        flex_main_size: Option<(bool, Option<CssPixels>)>,
+    ) -> Self {
+        let mut gutters = self.scrollbar_gutters();
+        let without_gutters = self.with_scrollbar_gutters(geometry::Sides::default());
+        let zero = CssPixels::default();
+        let resolve = |size: &ComputedSize, basis: Option<CssPixels>| {
+            (size.is_length_percentage() && (!size.contains_percentage() || basis.is_some()))
+                .then(|| size.to_px(basis.unwrap_or_default()))
+        };
+        let cap = |start: &mut CssPixels, end: &mut CssPixels, inline: bool| {
+            if *start == zero && *end == zero {
+                return;
+            }
+            let (size, min, max, basis, border, padding_start, padding_end) = if inline {
+                (
+                    self.width(),
+                    self.min_width(),
+                    self.max_width(),
+                    constraints.percentage_basis_inline_size,
+                    self.border_left_width() + self.border_right_width(),
+                    without_gutters.padding_left(),
+                    without_gutters.padding_right(),
+                )
+            } else {
+                (
+                    self.height(),
+                    self.min_height(),
+                    self.max_height(),
+                    constraints.percentage_basis_block_size,
+                    self.border_top_width() + self.border_bottom_width(),
+                    without_gutters.padding_top(),
+                    without_gutters.padding_bottom(),
+                )
+            };
+            let preferred_size = match flex_main_size {
+                Some((main_is_inline, main_size)) if main_is_inline == inline => main_size,
+                _ => resolve(size, basis),
+            };
+            let Some(mut available) = preferred_size else {
+                return;
+            };
+            if let Some(maximum) = resolve(max, basis) {
+                available = available.min(maximum);
+            }
+            if !min.is_auto() {
+                let Some(minimum) = resolve(min, basis) else {
+                    return;
+                };
+                available = available.max(minimum);
+            }
+            if self.box_sizing() == box_sizing::BORDER_BOX {
+                available -= border;
+                for padding in [padding_start, padding_end] {
+                    if !padding.contains_percentage() || constraints.percentage_basis_inline_size.is_some() {
+                        available -= padding.to_px(constraints.inline_basis());
+                    }
+                }
+            }
+            cap_scrollbar_gutter_axis(start, end, available);
+        };
+        cap(&mut gutters.left, &mut gutters.right, true);
+        cap(&mut gutters.top, &mut gutters.bottom, false);
+        self.with_scrollbar_gutters(gutters.in_frame(self.frame, geometry::Frame::PHYSICAL))
+    }
+
+    pub(super) fn with_scrollbar_gutters(mut self, physical_gutters: geometry::Sides) -> Self {
+        self.scrollbar_gutters = physical_gutters;
+        self
+    }
+
+    pub(super) fn with_used_scrollbar_gutters(self, cells: &used_values::RootInputCells) -> Self {
+        match cells.scrollbar_gutters.get() {
+            Some(gutters) => self.with_scrollbar_gutters(gutters),
+            None => self,
+        }
+    }
+
+    pub(super) fn physical_scrollbar_gutters(self) -> geometry::Sides {
+        self.scrollbar_gutters
     }
 
     pub(crate) fn scrollbar_gutters(self) -> geometry::Sides {

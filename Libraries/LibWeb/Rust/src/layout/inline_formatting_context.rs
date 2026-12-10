@@ -1484,7 +1484,7 @@ pub(crate) fn compute(
                     .block_level_box
                     .expect("a line interrupted for a block-level box keeps the box")
                     .cells;
-                let collapsed = block.uses_collapsing_borders_model;
+                let collapsed = block.uses_collapsing_borders_model();
                 let extent_block_start = block_start - block.border_box_top(collapsed);
                 // NB: A block-level box inside an inline box adds nothing to the inline extent of that inline box, so
                 //     on the block's line, the inline box takes no more room than an empty piece at the line's start.

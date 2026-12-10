@@ -1609,11 +1609,14 @@ impl FragmentGeometry {
     /// Whether `fragment` shows the box as these cells, which `frame` holds, and lines do.
     pub(crate) fn shows_box_of_fragment(&self, fragment: &Fragment, pass: &LayoutPass<'_>) -> bool {
         fragment.sides == self.cells.physical_box_sides(pass.frame)
-            && fragment.scrollbar_gutters() == Self::scrollbar_gutters(pass, fragment.node)
+            && fragment.scrollbar_gutters() == self.scrollbar_gutters(pass, fragment.node)
             && same_allocation(self.line_data.as_ref(), fragment.line_data.as_ref())
     }
 
-    fn scrollbar_gutters(pass: &LayoutPass<'_>, node: NodeSlotId) -> geometry::Sides {
+    fn scrollbar_gutters(&self, pass: &LayoutPass<'_>, node: NodeSlotId) -> geometry::Sides {
+        if let Some(gutters) = self.cells.scrollbar_gutters.get() {
+            return gutters;
+        }
         if pass.arena().classic_scrollbar_thickness != CssPixels::default() {
             let (row, style) = pass.row_and_style(node);
             if let Some(style) = style {
@@ -1742,10 +1745,10 @@ fn snapshot_fragment(
     awaits_containing_block_size: bool,
 ) -> std::sync::Arc<Fragment> {
     let sides = geometry.cells.physical_box_sides(pass.frame);
+    let gutters = geometry.scrollbar_gutters(pass, node);
     let FragmentGeometry { line_data, .. } = geometry;
     let PendingPayload { payload, line_clamp } = payload;
     let mut payload = payload.filter(|payload| !payload.holds_nothing());
-    let gutters = FragmentGeometry::scrollbar_gutters(pass, node);
     if gutters != geometry::Sides::default() {
         payload = Some(std::sync::Arc::new(FcPayload::WithScrollbars(Box::new(
             ScrollbarPayload {

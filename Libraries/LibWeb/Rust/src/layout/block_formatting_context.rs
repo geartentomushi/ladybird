@@ -124,12 +124,12 @@ impl BlockLevelBoxOutcome {
     }
 
     fn border_box_bottom(&self) -> CssPixels {
-        self.cells.border_box_bottom(self.cells.uses_collapsing_borders_model)
+        self.cells.border_box_bottom(self.cells.uses_collapsing_borders_model())
     }
 
     fn border_box_block_size(&self) -> CssPixels {
         self.cells
-            .border_box_block_size(self.cells.uses_collapsing_borders_model)
+            .border_box_block_size(self.cells.uses_collapsing_borders_model())
     }
 
     fn margin_bottom(&self) -> CssPixels {
@@ -2634,7 +2634,9 @@ impl<'pass> BlockFormattingContext<'pass> {
         constraints: ContainingBlockConstraints,
     ) {
         let node = sized_child.node;
-        let style = self.style(node);
+        let style = self
+            .style(node)
+            .with_used_scrollbar_gutters(&self.metrics_of(sized_child));
         let padding_basis = self.padding_percentage_basis(node, &style, containing_block_inline_size, constraints);
         self.update_cells_of(sized_child, |cells| {
             cells.resolve_vertical_box_model(&style, containing_block_inline_size);
@@ -2962,7 +2964,9 @@ impl<'pass> BlockFormattingContext<'pass> {
     ) -> Option<CssPixels> {
         let node = sized_child.node;
         let facts = self.facts(node);
-        let style = self.style(node);
+        let style = self
+            .style(node)
+            .with_used_scrollbar_gutters(&self.metrics_of(sized_child));
         let mut remaining_available_space = available_space;
         if let Some(remaining_inline_size) = float_avoidance_inline_size {
             remaining_available_space.inline_size = AvailableSize::definite(remaining_inline_size);
@@ -3305,7 +3309,9 @@ impl<'pass> BlockFormattingContext<'pass> {
     ) -> CssPixels {
         let node = sized_child.node;
         // 10.3.5 Floating, non-replaced elements
-        let style = self.style(node);
+        let style = self
+            .style(node)
+            .with_used_scrollbar_gutters(&self.metrics_of(sized_child));
         let containing_block_inline_size = available_space.inline_size.to_px_or_zero();
 
         // If 'margin-left', or 'margin-right' are computed as 'auto', their used value is '0'.
@@ -5685,7 +5691,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         //         before the rows are sized and after.
         let mut basis_of_replaced_boxes = cell_style.height().to_px(CssPixels::default());
         if cell_style.box_sizing() == box_sizing::BORDER_BOX {
-            let collapsed = metrics.uses_collapsing_borders_model;
+            let collapsed = metrics.uses_collapsing_borders_model();
             basis_of_replaced_boxes -= metrics.border_box_top(collapsed) + metrics.border_box_bottom(collapsed);
         }
         Some(TableCellBasis {
@@ -5873,9 +5879,9 @@ impl<'pass> BlockFormattingContext<'pass> {
         if facts.is_anonymous_button_content_wrapper() {
             let only_for_button_content_alignment = block_container
                 .cells
-                .has_definite_block_size_only_for_button_content_alignment;
+                .has_definite_block_size_only_for_button_content_alignment();
             self.update_cells_of(sized_child, |cells| {
-                cells.has_definite_block_size_only_for_button_content_alignment = only_for_button_content_alignment;
+                cells.set_block_size_definite_only_for_button_content_alignment(only_for_button_content_alignment);
             });
         }
 
