@@ -1098,7 +1098,35 @@ impl<'pass> FlexFormattingContext<'pass> {
     }
 
     fn populate_specified_margins(&mut self, index: usize) {
-        let style = self.flex_item_details[index].inputs.style;
+        let mut style = self.flex_item_details[index].inputs.style;
+        let main_axis_is_horizontal = self.main_axis_is_horizontal();
+        if self.run.pass.arena().classic_scrollbar_thickness != CssPixels::default() {
+            let constraints = self.item_containing_block_constraints();
+            let basis = self.select_main(
+                constraints.percentage_basis_inline_size,
+                constraints.percentage_basis_block_size,
+            );
+            let main_size = match self.used_flex_basis_for_item(index) {
+                UsedFlexBasis::Size { value }
+                    if value.is_length_percentage() && (!value.contains_percentage() || basis.is_some()) =>
+                {
+                    Some(value.to_px(basis.unwrap_or_default()))
+                }
+                _ => None,
+            };
+            let resolved = style.resolve_scrollbar_gutters(
+                &self.run.pass,
+                self.flex_items[index].box_,
+                constraints,
+                Some((main_axis_is_horizontal, main_size)),
+            );
+            let gutters = resolved.physical_scrollbar_gutters();
+            let cells = &mut self.flex_item_details[index].cells;
+            if gutters != geometry::Sides::default() || cells.scrollbar_gutters.get().is_some() {
+                cells.set_scrollbar_gutters(gutters);
+            }
+            style = resolved;
+        }
         // Percentages on flex item box-model metrics resolve against the flex container's inline size.
         let basis = self.item_percentage_bases.inline_basis();
         let padding_left = style.padding_left().to_px(basis);
@@ -1113,7 +1141,6 @@ impl<'pass> FlexFormattingContext<'pass> {
             cells.padding_bottom = padding_bottom;
         }
 
-        let main_axis_is_horizontal = self.main_axis_is_horizontal();
         let item = &mut self.flex_items[index];
         if main_axis_is_horizontal {
             item.borders_and_padding = DirectionAgnosticSides {
@@ -2268,6 +2295,51 @@ impl<'pass> FlexFormattingContext<'pass> {
     fn resolve_flexible_lengths(&mut self) {
         for line_index in 0..self.flex_lines.len() {
             self.resolve_flexible_lengths_for_line(line_index);
+        }
+    }
+
+    /// The final flex size can differ from the base size. Change the reservation without changing the outer size.
+    fn cap_scrollbar_gutters_after_flexing(&mut self) {
+        if self.run.pass.arena().classic_scrollbar_thickness == CssPixels::default() {
+            return;
+        }
+        let main_is_inline = self.main_axis_is_horizontal();
+        let frame = self.run.pass.frame;
+        let constraints = self.item_containing_block_constraints();
+        for (item, details) in self.flex_items.iter_mut().zip(&mut self.flex_item_details) {
+            let nominal = details
+                .inputs
+                .style
+                .resolve_scrollbar_gutters(&self.run.pass, item.box_, constraints, Some((main_is_inline, None)))
+                .scrollbar_gutters();
+            let cells = &mut details.cells;
+            let gutters = cells
+                .scrollbar_gutters
+                .get()
+                .unwrap_or_default()
+                .in_frame(geometry::Frame::PHYSICAL, frame);
+            let (old_start, old_end, mut start, mut end) = if main_is_inline {
+                (gutters.left, gutters.right, nominal.left, nominal.right)
+            } else {
+                (gutters.top, gutters.bottom, nominal.top, nominal.bottom)
+            };
+            if start == CssPixels::default() && end == CssPixels::default() {
+                continue;
+            }
+            let available = item.main_size.unwrap() + old_start + old_end;
+            style_values::cap_scrollbar_gutter_axis(&mut start, &mut end, available);
+            let (delta_start, delta_end) = cells.update_scrollbar_gutters_in_axis(frame, main_is_inline, start, end);
+            if delta_start == CssPixels::default() && delta_end == CssPixels::default() {
+                continue;
+            }
+            item.borders_and_padding.main_before += delta_start;
+            item.borders_and_padding.main_after += delta_end;
+            let target = available - start - end;
+            item.main_size = Some(target);
+            item.target_main_size = target;
+            let had_definite_block_size = cells.has_definite_block_size;
+            Self::set_size_of_item_cells(cells, main_is_inline, target);
+            cells.has_definite_block_size = had_definite_block_size;
         }
     }
 
@@ -3662,7 +3734,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             && !cells.has_definite_block_size
         {
             cells.has_definite_block_size = true;
-            cells.has_definite_block_size_only_for_button_content_alignment = true;
+            cells.set_block_size_definite_only_for_button_content_alignment(true);
         }
         let input = self.item_layout_input(index, &cells, self.available_space_for_items.unwrap().space);
         (cells, input)
@@ -4565,6 +4637,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         self.grow_block_size_transferred_through_aspect_ratio_to_content();
         // 6. Resolve the flexible lengths
         self.resolve_flexible_lengths();
+        self.cap_scrollbar_gutters_after_flexing();
         // Cross Size Determination
         self.offer_runs_of_items_measured_at_their_main_size();
         // 7. Determine the hypothetical cross size of each item
@@ -5487,7 +5560,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         {
             self.flex_item_details[index]
                 .cells
-                .has_definite_block_size_only_for_button_content_alignment = true;
+                .set_block_size_definite_only_for_button_content_alignment(true);
         }
     }
 

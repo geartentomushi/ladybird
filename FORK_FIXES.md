@@ -202,6 +202,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### [PR #296](https://github.com/geartentomushi/ladybird/pull/296) — Cap classic scrollbar gutters to the used scroller size *(Active)*
+- **Issue**: A narrow percentage-sized scroller could grow to the scrollbar's width, and a flex item could leave too little space for a scrollbar.
+- **Why it existed**: Layout used the declared width to cap the gutter, without the percentage basis or the size assigned by flex layout.
+- **Fix**: Size the gutter with the scroller and carry that same gutter through cached layout and painting. Overlay scrollbars still take no space.
+
 ### Reset canvas caps on font assignment
 - **Issue**: After upstream added small-caps synthesis, a previous `fontVariantCaps` setting visibly survived assignment of a new canvas font.
 - **Fix**: Reset the caps setting on successful `font` assignment, not when re-resolving a font or ignoring an invalid assignment.

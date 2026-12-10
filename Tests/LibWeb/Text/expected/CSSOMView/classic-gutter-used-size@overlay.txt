@@ -1,0 +1,4 @@
+percentage: 6 6 90
+percentage: 24 24 90
+percentage: 6 6 90
+flex-basis: 60 56 52

@@ -1692,8 +1692,7 @@ impl<'pass> TableFormattingContext<'pass> {
             cells.padding_right = CssPixels::default();
             cells.padding_bottom = CssPixels::default();
             cells.padding_left = CssPixels::default();
-            cells.uses_collapsing_borders_model = true;
-            cells.is_collapsed_borders_table_box = true;
+            cells.use_collapsing_borders_model(true);
         });
         self.table_box_content_block_offset_in_wrapper += table_used.border_box_top(true) - old_border_box_top;
         let freed_inline = old_inline_borders - (table_used.border_box_left(true) + table_used.border_box_right(true));
@@ -1703,7 +1702,9 @@ impl<'pass> TableFormattingContext<'pass> {
 
         for cell_index in 0..self.cells.len() {
             let cell = self.cells[cell_index];
-            self.cell_layouts[cell_index].box_cells.uses_collapsing_borders_model = true;
+            self.cell_layouts[cell_index]
+                .box_cells
+                .use_collapsing_borders_model(false);
             // A missing cell (https://www.w3.org/TR/css-tables-3/#missing-cells-fixup) is an anonymous box without an
             // element, so no border belongs to it: the borders at its edges are those of its neighbours, and it takes
             // no share of them. That keeps a row made of missing cells at its specified block size, with the borders
@@ -3104,7 +3105,7 @@ impl<'pass> TableFormattingContext<'pass> {
     fn cell_baseline(&self, cell_index: usize) -> CssPixels {
         let layout = &self.cell_layouts[cell_index];
         let cell_box = &layout.box_cells;
-        let collapsed = cell_box.uses_collapsing_borders_model;
+        let collapsed = cell_box.uses_collapsing_borders_model();
         cell_box.border_box_top(collapsed) + layout.content_baselines.first.unwrap_or(cell_box.content_block_size)
     }
 
@@ -3113,7 +3114,7 @@ impl<'pass> TableFormattingContext<'pass> {
     fn note_cell_in_row_baseline(&mut self, cell_index: usize, style: &StyleValues<'_>) {
         let cell = self.cells[cell_index];
         let cell_box = self.cell_layouts[cell_index].box_cells;
-        let collapsed = cell_box.uses_collapsing_borders_model;
+        let collapsed = cell_box.uses_collapsing_borders_model();
         let block_end_offset = cell_box.border_box_bottom(collapsed);
         let block_size = cell_box.border_box_block_size(collapsed);
         let row = &mut self.rows[cell.row_index];
