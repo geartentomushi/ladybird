@@ -1055,6 +1055,35 @@ impl<'pass> FlexFormattingContext<'pass> {
         )
     }
 
+    fn main_min_size_with_uncapped_gutter(&self, index: usize, min_size: CssPixels) -> CssPixels {
+        let details = &self.flex_item_details[index];
+        let Some(gutters) = details.cells.scrollbar_gutters.get() else {
+            return min_size;
+        };
+        let gutters = gutters.in_frame(geometry::Frame::PHYSICAL, self.run.pass.frame);
+        let gutter = self.select_main(gutters.left + gutters.right, gutters.top + gutters.bottom);
+        if gutter == CssPixels::default() || min_size != CssPixels::default() {
+            return min_size;
+        }
+
+        // During flexing, a negative target means that part of the gutter must shrink, not that the content is negative.
+        let minimum = self.computed_main_min_size(index);
+        if minimum.is_length_percentage() {
+            let constraints = self.item_containing_block_constraints();
+            let basis = self.select_main(constraints.inline_basis(), constraints.block_basis());
+            let mut size = minimum.to_px(basis);
+            if details.inputs.style.box_sizing() == box_sizing::BORDER_BOX {
+                let item = &self.flex_items[index];
+                size -= item.borders_and_padding.main_before + item.borders_and_padding.main_after - gutter;
+            }
+            return (size.max(CssPixels::default()) - gutter).min(CssPixels::default());
+        }
+        if minimum.is_auto() && minimum.calc_size().is_none() && details.inputs.is_scroll_container {
+            return -gutter;
+        }
+        min_size
+    }
+
     fn specified_cross_min_size(&self, index: usize) -> CssPixels {
         self.resolve_size_for_axis(
             index,
@@ -2212,7 +2241,8 @@ impl<'pass> FlexFormattingContext<'pass> {
                 } else {
                     self.automatic_minimum_size_for_clamping(index, original.min(max_size))
                 };
-                let target = css_clamp(original, min_size, max_size).max(CssPixels::default());
+                let min_size = self.main_min_size_with_uncapped_gutter(index, min_size.max(CssPixels::default()));
+                let target = css_clamp(original, min_size, max_size);
                 self.flex_items[index].target_main_size = target;
                 if target < original {
                     // If the item’s target main size was made smaller by this, it’s a max violation.
@@ -2260,7 +2290,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         // 6. Set each item’s used main size to its target main size.
         for item_position in 0..item_count {
             let index = self.flex_lines[line_index].items.at(item_position);
-            let target = self.flex_items[index].target_main_size;
+            let target = self.flex_items[index].target_main_size.max(CssPixels::default());
             self.flex_items[index].main_size = Some(target);
             self.flex_items[index].automatic_minimum_size_before_flexing = None;
             self.set_main_size(index, target);
@@ -2326,7 +2356,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             if start == CssPixels::default() && end == CssPixels::default() {
                 continue;
             }
-            let available = item.main_size.unwrap() + old_start + old_end;
+            let available = item.target_main_size + old_start + old_end;
             style_values::cap_scrollbar_gutter_axis(&mut start, &mut end, available);
             let (delta_start, delta_end) = cells.update_scrollbar_gutters_in_axis(frame, main_is_inline, start, end);
             if delta_start == CssPixels::default() && delta_end == CssPixels::default() {

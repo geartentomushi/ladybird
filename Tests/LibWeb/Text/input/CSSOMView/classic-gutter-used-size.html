@@ -16,10 +16,14 @@
         overflow-y: scroll;
     }
     #flex > div { height: 120px; }
+    #shrink-parent { display: flex; width: 6px; height: 90px; }
+    #shrink-parent > div { flex: 0 1 60px; min-width: 0; overflow: hidden scroll; }
+    #shrink-parent > div > div { width: 1px; height: 120px; }
 </style>
 <script src="../include.js"></script>
 <div id="parent"><div id="percentage"></div></div>
 <div id="flex-parent"><div id="flex"><div></div></div></div>
+<div id="shrink-parent"><div id="shrink"><div></div></div></div>
 <script>
     test(() => {
         const parent = document.getElementById("parent");
@@ -33,5 +37,7 @@
         parent.style.width = "100px";
         printPercentage();
         println(`flex-basis: ${flex.offsetWidth} ${flex.clientWidth} ${flex.firstElementChild.offsetWidth}`);
+        const shrink = document.getElementById("shrink");
+        println(`flex-shrink: ${shrink.offsetWidth} ${shrink.clientWidth} ${shrink.clientHeight}`);
     });
 </script>
