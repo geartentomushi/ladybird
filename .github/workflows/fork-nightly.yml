@@ -22,7 +22,7 @@ jobs:
     if: github.repository == 'geartentomushi/ladybird' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     container: &ci_container
-      image: ghcr.io/ladybirdbrowser/ladybird-ci:2026.11.21
+      image: ghcr.io/ladybirdbrowser/ladybird-ci:2026.12.01
       options: --ulimit core=1
     outputs:
       wpt-revision: ${{ steps.inputs.outputs.wpt-revision }}
