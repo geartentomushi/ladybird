@@ -84,25 +84,13 @@ Engine::FetchNetworkPhases FetchTimingInfo::final_network_phases(Requests::Reque
     // the post-redirect start time.
     auto final_request_start_time = m_post_redirect_start_time;
 
-    auto domain_lookup_start_time_milliseconds = final_request_start_time + (static_cast<HighResolutionTime::DOMHighResTimeStamp>(final_timings.domain_lookup_start_microseconds) / 1000.0);
-    auto coarsened_domain_lookup_start_time = HighResolutionTime::coarsen_time(domain_lookup_start_time_milliseconds, cross_origin_isolated_capability);
-
-    auto domain_lookup_end_time_milliseconds = final_request_start_time + (static_cast<HighResolutionTime::DOMHighResTimeStamp>(final_timings.domain_lookup_end_microseconds) / 1000.0);
-    auto coarsened_domain_lookup_end_time = HighResolutionTime::coarsen_time(domain_lookup_end_time_milliseconds, cross_origin_isolated_capability);
-
-    auto connect_start_time_milliseconds = final_request_start_time + (static_cast<HighResolutionTime::DOMHighResTimeStamp>(final_timings.connect_start_microseconds) / 1000.0);
-    auto coarsened_connection_start_time = HighResolutionTime::coarsen_time(connect_start_time_milliseconds, cross_origin_isolated_capability);
-
-    auto connect_end_time_milliseconds = final_request_start_time + (static_cast<HighResolutionTime::DOMHighResTimeStamp>(final_timings.connect_end_microseconds) / 1000.0);
-    auto coarsened_connection_end_time = HighResolutionTime::coarsen_time(connect_end_time_milliseconds, cross_origin_isolated_capability);
-
-    // A secure connection start of 0 means no TLS handshake took place, which stays 0 rather than becoming the
-    // request start.
-    HighResolutionTime::DOMHighResTimeStamp coarsened_secure_connection_start_time = 0;
-    if (final_timings.secure_connect_start_microseconds != 0) {
-        auto secure_connect_start_time_milliseconds = final_request_start_time + (static_cast<HighResolutionTime::DOMHighResTimeStamp>(final_timings.secure_connect_start_microseconds) / 1000.0);
-        coarsened_secure_connection_start_time = HighResolutionTime::coarsen_time(secure_connect_start_time_milliseconds, cross_origin_isolated_capability);
-    }
+    // https://fetch.spec.whatwg.org/#clamp-and-coarsen-connection-timing-info
+    auto connection_phase_time = [&](i64 offset_microseconds) {
+        if (final_timings.reused_secure_connection)
+            return final_request_start_time;
+        auto timestamp = final_request_start_time + (static_cast<HighResolutionTime::DOMHighResTimeStamp>(offset_microseconds) / 1000.0);
+        return HighResolutionTime::coarsen_time(timestamp, cross_origin_isolated_capability);
+    };
 
     auto request_start_time_milliseconds = final_request_start_time + (static_cast<HighResolutionTime::DOMHighResTimeStamp>(final_timings.request_start_microseconds) / 1000.0);
     auto coarsened_request_start_time = HighResolutionTime::coarsen_time(request_start_time_milliseconds, cross_origin_isolated_capability);
@@ -112,11 +100,13 @@ Engine::FetchNetworkPhases FetchTimingInfo::final_network_phases(Requests::Reque
 
     return {
         .final_connection_timing_info = {
-            .domain_lookup_start_time = coarsened_domain_lookup_start_time,
-            .domain_lookup_end_time = coarsened_domain_lookup_end_time,
-            .connection_start_time = coarsened_connection_start_time,
-            .connection_end_time = coarsened_connection_end_time,
-            .secure_connection_start_time = coarsened_secure_connection_start_time,
+            .domain_lookup_start_time = connection_phase_time(final_timings.domain_lookup_start_microseconds),
+            .domain_lookup_end_time = connection_phase_time(final_timings.domain_lookup_end_microseconds),
+            .connection_start_time = connection_phase_time(final_timings.connect_start_microseconds),
+            .connection_end_time = connection_phase_time(final_timings.connect_end_microseconds),
+            .secure_connection_start_time = final_timings.reused_secure_connection || final_timings.secure_connect_start_microseconds != 0
+                ? connection_phase_time(final_timings.secure_connect_start_microseconds)
+                : 0,
             .alpn_negotiated_protocol = alpn_http_version_to_byte_string(final_timings.http_version_alpn_identifier),
         },
         .final_network_request_start_time = coarsened_request_start_time,

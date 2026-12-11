@@ -1680,28 +1680,28 @@ impl Request {
         // https://www.rfc-editor.org/rfc/rfc7838#section-2.4
         // Furthermore, if the connection to the alternative service fails or is unresponsive, the client MAY fall back
         // to using the origin or another alternative service.
-        if self.should_retry_without_alternative_service(result_code) {
-            if let (Some(alternative_service), Some(host)) =
-                (self.alternative_service.take(), self.url.serialized_host())
-            {
+        if self.alternative_service_failed(result_code) {
+            if let (Some(alternative_service), Some(host)) = (&self.alternative_service, self.url.serialized_host()) {
                 self.server.alternative_services.borrow_mut().mark_broken(
                     self.client.is_private,
                     host,
                     port_or_default(&self.url),
-                    &alternative_service,
+                    alternative_service,
                     HttpTime::now(),
                 );
             }
-            self.alternative_services_disabled = true;
-            self.resolved_addresses = None;
-            // The origin may present another certificate than the alternative service did.
-            if let Some(aia_collector) = &self.aia_collector {
-                aia_collector.clear_rejection();
+            if self.can_retry_without_alternative_service() {
+                self.alternative_services_disabled = true;
+                self.resolved_addresses = None;
+                // The origin may present another certificate than the alternative service did.
+                if let Some(aia_collector) = &self.aia_collector {
+                    aia_collector.clear_rejection();
+                }
+                self.free_curl_structs();
+                self.reset_for_retry();
+                self.transition_to_state(State::DnsLookup);
+                return;
             }
-            self.free_curl_structs();
-            self.reset_for_retry();
-            self.transition_to_state(State::DnsLookup);
-            return;
         }
 
         // Fetch requires unsupported content codings to be treated as identity:
@@ -1868,29 +1868,16 @@ impl Request {
         );
     }
 
-    fn should_retry_without_alternative_service(&self, curl_result_code: c_int) -> bool {
-        if self.alternative_service.is_none() || curl_result_code == CURLE_OK {
-            return false;
-        }
-        if self.sent_response_headers_to_client
-            || self.bytes_transferred_to_client > 0
-            || !self.response_headers.is_empty()
-        {
-            return false;
-        }
+    fn alternative_service_failed(&self, curl_result_code: c_int) -> bool {
+        self.alternative_service.is_some()
+            && curl_result_code != CURLE_OK
+            && !self.sent_response_headers_to_client
+            && self.bytes_transferred_to_client == 0
+            && self.response_headers.is_empty()
+    }
 
-        // Retrying before the handshake completes cannot repeat server-side effects.
-        if !is_safe_method(&self.method) {
-            let handshake_time = self
-                .easy
-                .as_ref()
-                .and_then(|easy| easy.offset_info(CURLINFO_APPCONNECT_TIME_T));
-            if handshake_time != Some(0) {
-                return false;
-            }
-        }
-
-        true
+    fn can_retry_without_alternative_service(&self) -> bool {
+        is_safe_method(&self.method) || self.easy.as_ref().and_then(|easy| easy.connection_established()) == Some(false)
     }
 
     fn should_retry_after_fetching_aia_intermediate(&self, curl_result_code: c_int) -> bool {
@@ -2764,6 +2751,12 @@ impl Request {
             // NB: Advertised HTTP/3 is often unreachable (e.g. UDP blocked along the path). Give up on the alternative
             //     quickly so the request falls back to the origin instead of waiting out the full connect timeout.
             self.set_long_option(CURLOPT_CONNECTTIMEOUT, ALTERNATIVE_SERVICE_CONNECT_TIMEOUT_IN_SECONDS);
+
+            if !is_safe_method(&self.method)
+                && let Some(easy) = &self.easy
+            {
+                easy.track_connection_establishment();
+            }
         } else {
             // NB: By default, libcurl lets a request reuse any multiplexing connection to its host, including an
             //     HTTP/3 connection to an alternative service. A request that is retrying because such a connection
@@ -3461,6 +3454,9 @@ impl Request {
 
         // APPCONNECT is 0 without a TLS handshake, in which case the connection is established once TCP connects.
         let used_tls = secure_connect_end_time != 0;
+        let reused_secure_connection = self.url.scheme() == "https"
+            && http_version_alpn_identifier != Requests_ALPNHttpVersion::None
+            && easy.long_info(CURLINFO_NUM_CONNECTS) == Some(0);
 
         Requests_RequestTimingInfo {
             domain_lookup_start_microseconds: queue_end_time,
@@ -3472,6 +3468,7 @@ impl Request {
                 connect_end_time
             },
             secure_connect_start_microseconds: if used_tls { connect_end_time } else { 0 },
+            reused_secure_connection,
             request_start_microseconds: request_start_time,
             response_start_microseconds: response_start_time,
             response_end_microseconds: response_end_time,

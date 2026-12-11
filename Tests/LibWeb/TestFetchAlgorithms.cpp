@@ -3228,6 +3228,33 @@ static void expect_network_phases_of(Web::Fetch::Infrastructure::FetchTimingInfo
     EXPECT_EQ(timing_info.final_network_response_start_time(), expected.final_network_response_start_time);
 }
 
+TEST_CASE(reused_https_connection_uses_the_final_hop_fetch_start_for_tls_timing)
+{
+    auto timing_info = Web::Fetch::Infrastructure::FetchTimingInfo::create();
+    timing_info->set_start_time(10);
+    timing_info->set_post_redirect_start_time(20);
+    Requests::RequestTimingInfo reused_timings {
+        .domain_lookup_start_microseconds = 1000,
+        .domain_lookup_end_microseconds = 2000,
+        .connect_start_microseconds = 2000,
+        .connect_end_microseconds = 3000,
+        .reused_secure_connection = true,
+        .request_start_microseconds = 4000,
+        .response_start_microseconds = 5000,
+    };
+    auto phases = timing_info->final_network_phases(reused_timings, Web::HTML::CanUseCrossOriginIsolatedAPIs::No);
+    EXPECT_EQ(phases.final_connection_timing_info.domain_lookup_start_time, 20);
+    EXPECT_EQ(phases.final_connection_timing_info.domain_lookup_end_time, 20);
+    EXPECT_EQ(phases.final_connection_timing_info.connection_start_time, 20);
+    EXPECT_EQ(phases.final_connection_timing_info.connection_end_time, 20);
+    EXPECT_EQ(phases.final_connection_timing_info.secure_connection_start_time, 20);
+    EXPECT_EQ(phases.final_network_request_start_time, 24);
+    EXPECT_EQ(phases.final_network_response_start_time, 25);
+
+    phases = timing_info->final_network_phases({}, Web::HTML::CanUseCrossOriginIsolatedAPIs::No);
+    EXPECT_EQ(phases.final_connection_timing_info.secure_connection_start_time, 0);
+}
+
 static Web::Fetch::Engine::FetchNetworkPhases network_phases(double request_start_time)
 {
     Web::Fetch::Infrastructure::ConnectionTimingInfo connection_timing_info;

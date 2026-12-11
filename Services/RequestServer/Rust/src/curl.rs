@@ -7,7 +7,7 @@
 //! libcurl's easy handle, and its multi handle driven by the thread's runtime, which watches the sockets and runs the
 //! timer that libcurl asks for.
 
-use core::ffi::{c_int, c_long, c_void};
+use core::ffi::{c_char, c_int, c_long, c_void};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -78,6 +78,18 @@ unsafe extern "C" fn on_timeout(_: *mut CURLM, timeout_in_milliseconds: c_long, 
     0
 }
 
+unsafe extern "C" fn on_connection_established(
+    user_data: *mut c_void,
+    _: *mut c_char,
+    _: *mut c_char,
+    _: c_int,
+    _: c_int,
+) -> c_int {
+    // SAFETY: The easy handle keeps this Cell alive.
+    unsafe { &*user_data.cast::<Cell<bool>>() }.set(true);
+    CURL_PREREQFUNC_OK
+}
+
 pub fn error_string(result: c_int) -> String {
     // SAFETY: libcurl returns a string that lives as long as the process for any result.
     unsafe { std::ffi::CStr::from_ptr(curl_easy_strerror(result)) }
@@ -125,6 +137,7 @@ pub struct Easy {
     lists: RefCell<Vec<StringList>>,
     /// What libcurl hands the handle's SSL context callback, see `set_ssl_context_callback`.
     ssl_context_data: RefCell<Option<Rc<dyn Any>>>,
+    connection_established: RefCell<Option<Rc<Cell<bool>>>>,
     /// The request bodies that the handle was given to send, which libcurl reads where they are. A transfer that has
     /// started keeps reading the body that it started with, so none is let go of before the handle.
     request_bodies: RefCell<Vec<Rc<Vec<u8>>>>,
@@ -139,6 +152,7 @@ impl Easy {
             handle,
             lists: RefCell::default(),
             ssl_context_data: RefCell::default(),
+            connection_established: RefCell::default(),
             request_bodies: RefCell::default(),
         })
     }
@@ -212,6 +226,32 @@ impl Easy {
             curl_easy_setopt(self.as_ptr(), CURLOPT_XFERINFOFUNCTION, callback);
             curl_easy_setopt(self.as_ptr(), CURLOPT_XFERINFODATA, data);
         }
+    }
+
+    /// Tracks whether a new or reused connection was ready to send a request.
+    pub fn track_connection_establishment(&self) {
+        let mut state = self.connection_established.borrow_mut();
+        if state.is_some() {
+            return;
+        }
+        let established = Rc::new(Cell::new(false));
+        let data = Rc::as_ptr(&established).cast::<c_void>();
+        let callback: curl_prereq_callback = on_connection_established;
+        // SAFETY: The options take a callback and a pointer to a Cell that the easy handle keeps alive.
+        unsafe {
+            if curl_easy_setopt(self.as_ptr(), CURLOPT_PREREQDATA, data) == CURLE_OK
+                && curl_easy_setopt(self.as_ptr(), CURLOPT_PREREQFUNCTION, callback) == CURLE_OK
+            {
+                *state = Some(established);
+            }
+        }
+    }
+
+    pub fn connection_established(&self) -> Option<bool> {
+        self.connection_established
+            .borrow()
+            .as_ref()
+            .map(|established| established.get())
     }
 
     /// Has libcurl call `callback` with each SSL context that it makes for the handle, and with a pointer to `data`,

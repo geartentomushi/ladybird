@@ -11,6 +11,7 @@
 #include <LibWebView/CanonicalDocument.h>
 #include <LibWebView/CanonicalEnvironmentSettingsObject.h>
 #include <LibWebView/CanonicalWindow.h>
+#include <LibWebView/PartitionedRequestServerClient.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
 #include <LibWebView/WebUI.h>
@@ -51,6 +52,17 @@ CanonicalDocument::CanonicalDocument(Web::HTML::CrossProcessId id, URL::URL crea
 }
 
 CanonicalDocument::~CanonicalDocument() = default;
+
+ErrorOr<NonnullRefPtr<PartitionedRequestServerClient>> CanonicalDocument::subframe_navigation_client(BrowsingSession& session, Optional<NavigationRequestSites> const& sites, Optional<u64> performance_owner)
+{
+    VERIFY(is_top_level());
+    if (!sites.has_value() || is_local_file_content())
+        return PartitionedRequestServerClient::connect(session, sites, performance_owner);
+
+    if (!m_subframe_navigation_client || m_subframe_navigation_client->sites() != sites || !m_subframe_navigation_client->client().is_open())
+        m_subframe_navigation_client = TRY(PartitionedRequestServerClient::connect(session, sites, performance_owner));
+    return *m_subframe_navigation_client;
+}
 
 Web::HTML::EnvironmentId const& CanonicalDocument::environment_id() const
 {

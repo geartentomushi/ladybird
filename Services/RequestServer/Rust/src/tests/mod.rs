@@ -13,6 +13,7 @@ mod harness;
 mod scripted_http_server;
 mod tls_server;
 
+mod alternative_service_retry;
 mod certificate_exceptions;
 mod content_coding_retry;
 mod cookie_responses;
@@ -23,4 +24,5 @@ mod http2_connection_specific_fields;
 mod network_usage;
 mod proxy_host_resolution;
 mod request_timing_info;
+mod shared_connections;
 mod site_binding;

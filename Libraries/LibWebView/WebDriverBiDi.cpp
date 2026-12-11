@@ -869,7 +869,9 @@ void WebDriverBiDi::navigation_response_finished(
                         set_timing("dnsEnd"sv, timing_info->domain_lookup_end_microseconds);
                         set_timing("connectStart"sv, timing_info->connect_start_microseconds);
                         set_timing("connectEnd"sv, timing_info->connect_end_microseconds);
-                        if (timing_info->secure_connect_start_microseconds)
+                        if (timing_info->reused_secure_connection)
+                            set_time("tlsStart"sv, *absolute_start);
+                        else if (timing_info->secure_connect_start_microseconds)
                             set_timing("tlsStart"sv,
                                 timing_info->secure_connect_start_microseconds);
                         set_timing("requestStart"sv, timing_info->request_start_microseconds);
