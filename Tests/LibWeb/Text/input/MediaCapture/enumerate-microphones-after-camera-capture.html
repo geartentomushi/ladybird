@@ -7,6 +7,16 @@
         try {
             await internals.setPermission("camera", "granted");
             await internals.setPermission("microphone", "granted");
+            const frame = document.createElement("iframe");
+            frame.srcdoc = "";
+            await new Promise(resolve => {
+                frame.onload = resolve;
+                document.body.appendChild(frame);
+            });
+            const frameNavigator = frame.contentWindow.navigator;
+            const frameDevices = await frameNavigator.mediaDevices.enumerateDevices();
+            println(`the same-origin frame sees only anonymous inputs before capture: ${frameDevices.some(d => d.kind === "videoinput") && frameDevices.every(d => !d.label && !d.deviceId && !d.groupId)}`);
+            frame.remove();
             const initial = await devices.enumerateDevices();
             for (const kind of ["audioinput", "videoinput"])
                 println(`first enumeration includes a granted ${kind}: ${initial.some(d => d.kind === kind && d.label && d.deviceId)}`);

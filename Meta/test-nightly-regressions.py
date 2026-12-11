@@ -191,6 +191,23 @@ class NightlyRegressionsTest(unittest.TestCase):
         self.assertEqual(suites["test262"]["regressions"][0]["test"], "test.js")
         self.assertEqual(suites["sites"]["regressions"][0]["test"], "https://example.com/")
 
+    def test_known_wpt_subtest_failure_only_excludes_that_failure(self):
+        path = "/mediacapture-streams/MediaDevices-enumerateDevices.https.html"
+        name = "mediaDevices.enumerateDevices() is working - after video capture"
+        known = json.dumps(["", path, name])
+        sibling = json.dumps(["", path, "another subtest"])
+        other_subsuite = json.dumps(["other", path, name])
+        file_result = json.dumps(["", path])
+        previous = {known: "PASS", sibling: "PASS", other_subsuite: "PASS", file_result: "OK"}
+        current = {known: "FAIL", sibling: "FAIL", other_subsuite: "FAIL", file_result: "CRASH"}
+        for status in ("FAIL", "TIMEOUT"):
+            with self.subTest(status=status):
+                candidates, _ = wpt_candidates(previous, {**current, known: status}, "", {})
+                expected = {sibling, other_subsuite, file_result}
+                if status != "FAIL":
+                    expected.add(known)
+                self.assertEqual({entry["test"] for entry in candidates}, expected)
+
     def test_known_flaky_wpt_timeout_only_excludes_the_matching_file_result(self):
         for path in (
             "/navigation-timing/prefetch-transfer-size-executor.html",

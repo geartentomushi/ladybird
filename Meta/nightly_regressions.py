@@ -30,6 +30,16 @@ WPT_KNOWN_FLAKY_FILE_TIMEOUTS = {
     "/web-based-payment-handler/untrusted-event.https.html",
     "/webrtc/RTCPeerConnection-explicit-rollback-iceGatheringState.html",
 }
+WPT_KNOWN_SUBTEST_FAILURES = {
+    # The spec exposes microphone info after video capture if microphone permission is granted: https://w3c.github.io/mediacapture-main/#set-device-information-exposure
+    json.dumps(
+        [
+            "",
+            "/mediacapture-streams/MediaDevices-enumerateDevices.https.html",
+            "mediaDevices.enumerateDevices() is working - after video capture",
+        ]
+    ),
+}
 WptRerun = Callable[[str, str, float], dict[str, str]]
 SITE_BASELINE_STATUSES = {
     "success": "PASS",
@@ -349,7 +359,11 @@ def wpt_candidates(
             else:
                 unchecked.append(entry)
     attempted.sort(key=lambda entry: entry.get("last_attempted_run_number", 0))
-    candidates = [*regressions("wpt", previous, current), *unchecked, *attempted]
+    candidates = [
+        entry
+        for entry in [*regressions("wpt", previous, current), *unchecked, *attempted]
+        if not (entry["test"] in WPT_KNOWN_SUBTEST_FAILURES and entry["after"] == "FAIL")
+    ]
     if not seed:
         return candidates, True
     key = json.dumps(["", seed])

@@ -1,3 +1,4 @@
+the same-origin frame sees only anonymous inputs before capture: true
 first enumeration includes a granted audioinput: true
 first enumeration includes a granted videoinput: true
 granted microphone has a name and id after camera capture: true
