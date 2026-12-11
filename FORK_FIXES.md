@@ -1259,7 +1259,7 @@ Status tags:
 
 ## Loading, Compatibility & Web APIs
 
-### Keep capture device details hidden in fresh iframes *(Active; PR pending)*
+### [PR #299](https://github.com/geartentomushi/ladybird/pull/299) — Keep capture device details hidden in fresh iframes *(Active)*
 - **Issue**: A same-origin iframe could see camera and microphone details before it had captured anything.
 - **Why it existed**: The existing-grant shortcut for sites such as Meet also applied to same-origin frames.
 - **Fix**: Limit that shortcut to the top-level page. After video capture, keep exposing microphone details when microphone permission was also granted, as the spec requires; mark only the conflicting WPT assertion as a known nightly failure.
