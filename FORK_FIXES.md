@@ -6,7 +6,7 @@ Status tags:
 - **Active** — additive to upstream and kept in the fork.
 - **Fixed upstream / Superseded** — upstream later landed its own fix or full implementation; our fork-only code was dropped during sync (regression tests kept where useful).
 
-### [PR #TBD](https://github.com/geartentomushi/ladybird/pull/TBD) — Give form submissions priority over javascript: URL results *(Active)*
+### [PR #300](https://github.com/geartentomushi/ladybird/pull/300) — Give form submissions priority over javascript: URL results *(Active)*
 - **Issue**: When a `javascript:` URL submitted a form and returned HTML, the frame could load that HTML before the form response.
 - **Why it existed**: Scheduling the form submission canceled queued `javascript:` URLs but missed the one already running.
 - **Fix**: Discard the running URL's result when it schedules a form submission targeting the same frame.
