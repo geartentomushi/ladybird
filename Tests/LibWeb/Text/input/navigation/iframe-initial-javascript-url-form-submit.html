@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const action = await httpTestServer().createEcho("GET", "/iframe-initial-javascript-url-form-submit", { status: 204 });
+        const form = document.createElement("form");
+        form.action = action;
+        form.target = "child";
+        document.body.append(form);
+
+        let submitted = false;
+        window.submitForm = () => {
+            form.submit();
+            submitted = true;
+        };
+
+        const iframe = document.createElement("iframe");
+        iframe.name = "child";
+        iframe.src = "javascript:parent.submitForm()";
+        const loaded = new Promise(resolve => iframe.addEventListener("load", resolve, { once: true }));
+        document.body.append(iframe);
+        await loaded;
+        println(`Iframe loaded at ${iframe.contentWindow.location.href} after submitting form: ${submitted}`);
+    });
+</script>

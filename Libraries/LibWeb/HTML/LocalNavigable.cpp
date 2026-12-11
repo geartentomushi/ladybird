@@ -2653,10 +2653,6 @@ void LocalNavigable::navigate_to_a_javascript_url(NonnullRefPtr<Fetch::Infrastru
     // 6. Let newDocument be the result of evaluating a javascript: URL given targetNavigable, request's URL, initiatorOrigin, userInvolvement, and navigationId.
     auto form_submission_generation = m_javascript_url_form_submission_generation;
     auto new_document = evaluate_javascript_url(request->url(), initiator_origin, navigation_id, form_submission_generation);
-    if (form_submission_generation != m_javascript_url_form_submission_generation) {
-        finish_loading_without_navigation();
-        return;
-    }
 
     // 7. If newDocument is null:
     if (!new_document) {
