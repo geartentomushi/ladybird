@@ -6,6 +6,11 @@ Status tags:
 - **Active** — additive to upstream and kept in the fork.
 - **Fixed upstream / Superseded** — upstream later landed its own fix or full implementation; our fork-only code was dropped during sync (regression tests kept where useful).
 
+### [PR #300](https://github.com/geartentomushi/ladybird/pull/300) — Give form submissions priority over javascript: URL results *(Active)*
+- **Issue**: When a `javascript:` URL submitted a form and returned HTML, the frame could load that HTML before the form response.
+- **Why it existed**: Scheduling the form submission canceled queued `javascript:` URLs but missed the one already running.
+- **Fix**: Discard the running URL's result when it schedules a form submission targeting the same frame.
+
 ### Fork sync follow-up — Give rendering threads more stack for deep layout *(Active)*
 - **Issue**: Deep trees can exhaust the 64 MiB rendering-stage stack after the upstream layout merge.
 - **Why it existed**: Block layout recurses once per nesting level; the Render thread reaches its stack guard during the existing 8,000-level tests.

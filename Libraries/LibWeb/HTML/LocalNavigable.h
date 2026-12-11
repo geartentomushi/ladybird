@@ -114,7 +114,7 @@ public:
     bool is_script_closable();
 
     void stop_loading();
-    void cancel_queued_javascript_url_navigations() { m_queued_javascript_url_navigations.clear(); }
+    void cancel_javascript_url_navigations_for_form_submission();
 
     void set_delaying_load_events(bool value);
     void stop_delaying_load_events_for_navigation(Utf16String const& navigation_id);
@@ -217,8 +217,6 @@ public:
     // The document whose window a population reuses must still be active, with the same environment.
     bool can_reuse_window_for_population(NavigationPopulation const&) const;
     ErrorOr<GC::Ptr<PendingDocument>> prepare_navigation_population(NavigationPopulation);
-
-    GC::Ptr<PendingDocument> evaluate_javascript_url(URL::URL const&, URL::Origin const& new_document_origin, Utf16String navigation_id);
 
     void reload(Optional<StorageSerializationRecord> navigation_api_state = {}, UserNavigationInvolvement = UserNavigationInvolvement::None, GC::Ptr<NavigationAPIMethodTracker> api_method_tracker = {});
 
@@ -486,6 +484,7 @@ private:
     void clear_parked_navigations();
     Optional<NavigationParkedForPopulation> take_navigation_parked_for_population(Utf16String const& navigation_id);
     void navigate_to_a_javascript_url(NonnullRefPtr<Fetch::Infrastructure::Request>, HistoryHandlingBehavior, URL::Origin const& initiator_origin, UserNavigationInvolvement, ContentSecurityPolicy::Directives::Directive::NavigationType csp_navigation_type, InitialInsertion, Utf16String navigation_id);
+    GC::Ptr<PendingDocument> evaluate_javascript_url(URL::URL const&, URL::Origin const& new_document_origin, Utf16String navigation_id, u64 form_submission_generation);
 
     void reset_cursor_blink_cycle();
 
@@ -660,6 +659,7 @@ private:
 
     // The navigation IDs of javascript: URL navigations whose navigate to a javascript: URL task is queued.
     Vector<Utf16String> m_queued_javascript_url_navigations;
+    u64 m_javascript_url_form_submission_generation { 0 };
 
     bool m_ongoing_history_traversal_is_reload { false };
     bool m_ongoing_history_traversal_superseded_a_navigation { false };
