@@ -1274,7 +1274,7 @@ Status tags:
 - **Why it existed**: The existing-grant shortcut for sites such as Meet also applied to same-origin frames.
 - **Fix**: Limit that shortcut to the top-level page. After video capture, keep exposing microphone details when microphone permission was also granted, as the spec requires; mark only the conflicting WPT assertion as a known nightly failure.
 
-### Report the correct TLS start on reused HTTPS connections *(Active; PR pending)*
+### [PR #301](https://github.com/geartentomushi/ladybird/pull/301) — Report the correct TLS start on reused HTTPS connections *(Active)*
 - **Issue**: Same-site HTTPS iframe navigations opened a new connection and reported a fresh TLS start instead of the fetch start.
 - **Why it existed**: The Dec 7 sync moved navigation fetches to the Hub. Each navigation got a fresh RequestServer client with its own connection pool.
 - **Fix**: Let iframe navigations reuse the most recent RequestServer client for the same network partition in their top-level document. Keep top-level navigations and local-file documents on separate clients. Report fetch start when TLS is reused and zero when no TLS is used.
