@@ -1879,18 +1879,8 @@ impl Request {
             return false;
         }
 
-        // Retrying before the handshake completes cannot repeat server-side effects.
-        if !is_safe_method(&self.method) {
-            let handshake_time = self
-                .easy
-                .as_ref()
-                .and_then(|easy| easy.offset_info(CURLINFO_APPCONNECT_TIME_T));
-            if handshake_time != Some(0) {
-                return false;
-            }
-        }
-
-        true
+        // A reused connection has no handshake time even if it carried the request.
+        is_safe_method(&self.method)
     }
 
     fn should_retry_after_fetching_aia_intermediate(&self, curl_result_code: c_int) -> bool {
