@@ -704,7 +704,7 @@ fn ready_state_change_steps(
     }
 }
 
-fn upon_has_ended_playback_possibly_changed(main_thread: &mut MainThread<'_>, element: NodeRef) {
+pub(super) fn upon_has_ended_playback_possibly_changed(main_thread: &mut MainThread<'_>, element: NodeRef) {
     // The ended attribute must return true if, the last time the event loop reached step 1, the media element had
     // ended playback and the direction of playback was forwards, and false otherwise.
     step(main_thread, element, MediaStep::UponHasEndedPlaybackPossiblyChanged);

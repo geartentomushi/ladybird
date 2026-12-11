@@ -728,6 +728,7 @@ pub unsafe extern "C" fn rust_html_media_preload_or_autoplay_attribute_changed(e
     }
     step(&mut main_thread, element, MediaStep::UpdateDownloadSuspension);
     step(&mut main_thread, element, MediaStep::UpdatePendingActivity);
+    super::media::upon_has_ended_playback_possibly_changed(&mut main_thread, element);
 }
 
 /// Runs the media data processing steps list for `element` where its fetch reached `fetching_status`.

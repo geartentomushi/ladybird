@@ -2354,8 +2354,9 @@ void HTMLMediaElement::on_media_stream_active_change(bool active)
 
     if (!active) {
         // The MediaStream state is inactive after having been active.
+        auto was_already_ended = has_media_flag(DOM::RustFFI::MEDIA_STREAM_BECAME_INACTIVE_SINCE_PLAY);
         set_media_flag(DOM::RustFFI::MEDIA_STREAM_BECAME_INACTIVE_SINCE_PLAY, true);
-        if (ready_state() >= ReadyState::HaveMetadata) {
+        if (!was_already_ended && ready_state() >= ReadyState::HaveMetadata) {
             upon_current_playback_position_possibly_changed();
             reached_end_of_media_playback();
         }
@@ -2803,7 +2804,11 @@ void HTMLMediaElement::on_playback_manager_state_change()
 
     // NB: A MediaStream element ends playback from the stream's active/audible state in
     //     on_media_stream_active_change(), rather than waiting for the playback manager's live buffer to drain.
-    if (state == Media::PlaybackState::Ended && !m_error && !m_media_stream_playback) {
+    //     Only handle PlaybackState::Ended here for a MediaStream if play() was called again while still inactive.
+    if (state == Media::PlaybackState::Ended && !m_error
+        && (!m_media_stream_playback || (!m_media_stream_playback->stream_is_active() && !has_media_flag(DOM::RustFFI::MEDIA_STREAM_BECAME_INACTIVE_SINCE_PLAY)))) {
+        if (m_media_stream_playback)
+            set_media_flag(DOM::RustFFI::MEDIA_STREAM_BECAME_INACTIVE_SINCE_PLAY, true);
         upon_current_playback_position_possibly_changed();
         reached_end_of_media_playback();
     }

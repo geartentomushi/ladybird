@@ -13,3 +13,4 @@ audio element, its audio track stopped: ended true, stream active true
 shared stream audio removed first: audio ended true, video ended false, ended counts 1/1
 autoplaying, only track stopped: ended true, paused true
 autoplaying, another track added: ended false, paused false, advances true
+ended edge cases: autoplay on/off false/true, ended count after unplayed stop 1, advances after inactive play true

@@ -200,6 +200,40 @@ asyncTest(async done => {
             await playing;
             println(`autoplaying, another track added: ended ${video.ended}, paused ${video.paused}, advances ${await advances(video)}`);
         }
+        {
+            // A replacement track added and stopped while autoplay is false does not fire a second ended event,
+            // toggling autoplay refreshes ended, and calling play() while inactive does not wedge later playback.
+            const video = newVideo();
+            const track1 = canvasTrack();
+            const stream = new MediaStream([track1]);
+            video.srcObject = stream;
+            await within(video.play(), "play() didn't resolve");
+            let endedCount = 0;
+            video.addEventListener("ended", () => { ++endedCount; });
+            const ended1 = nextEvent(video, "ended");
+            track1.stop();
+            await ended1;
+
+            const track2 = canvasTrack();
+            stream.addTrack(track2);
+            await sleep(50);
+            video.autoplay = true;
+            await sleep(0);
+            const endedAfterAutoplayOn = video.ended;
+            video.autoplay = false;
+            await sleep(0);
+            const endedAfterAutoplayOff = video.ended;
+
+            track2.stop();
+            await sleep(250);
+            const endedCountAfterSecondStop = endedCount;
+
+            await within(video.play(), "play() while inactive didn't resolve");
+            await sleep(250);
+            stream.addTrack(canvasTrack());
+            await within(video.play(), "play() after replacement track didn't resolve");
+            println(`ended edge cases: autoplay on/off ${endedAfterAutoplayOn}/${endedAfterAutoplayOff}, ended count after unplayed stop ${endedCountAfterSecondStop}, advances after inactive play ${await advances(video)}`);
+        }
     } catch (error) {
         println(`FAIL: ${error.message}`);
     } finally {
