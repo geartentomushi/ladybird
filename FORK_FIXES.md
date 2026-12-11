@@ -42,6 +42,11 @@ Status tags:
 
 ## WebCodecs & Video Playback
 
+### [PR #298](https://github.com/geartentomushi/ladybird/pull/298) — End MediaStream playback immediately when the stream becomes inactive *(Active)*
+- **Issue**: Removing the last audio track from an audio+video `MediaStream` did not immediately mark `<audio>` elements as `ended` or fire the `ended` event, regressing WPT `/mediacapture-streams/MediaStream-removetrack.https.html`.
+- **Why it existed**: Upstream commit `b10626380f8` tied `HTMLMediaElement` MediaStream ended state to `PlaybackManager::state() == Ended`, which waits for `LiveDemuxer::PLAYBACK_DELAY` (~150 ms) before transitioning to `Ended`.
+- **Fix**: Restored spec-defined `MediaStream` active/audible ended tracking in `HTMLMediaElement` and `libweb_rust` so `ended` flips and queues immediately when the stream becomes inactive or inaudible, while guarding against a duplicate `ended` event when `PlaybackManager` later finishes draining.
+
 ### [PR #25](https://github.com/geartentomushi/ladybird/pull/25) — Add WebCodecs `EncodedVideoChunk` *(Active)*
 - **Issue**: Sites using WebCodecs failed immediately because `EncodedVideoChunk` did not exist.
 - **Why it existed**: Ladybird had no WebCodecs API implementation yet.

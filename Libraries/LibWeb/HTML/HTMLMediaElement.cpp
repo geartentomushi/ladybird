@@ -595,6 +595,8 @@ bool HTMLMediaElement::rust_media_step(DOM::Node* node, DOM::RustFFI::MediaStep 
     case Step::PlaybackManagerHasEnded:
         VERIFY(self.m_playback_manager != nullptr);
         return self.m_playback_manager->state() == Media::PlaybackState::Ended;
+    case Step::MediaStreamIsActive:
+        return self.m_media_stream_playback->stream_is_active();
     case Step::IsAllowedToPlay:
         return self.is_allowed_to_play();
     case Step::NodeDocumentAllowsAutoplay:
@@ -1824,6 +1826,7 @@ void HTMLMediaElement::load_local_resource(MediaProvider const& media_provider, 
             m_playback_manager->start();
 
             set_media_flag(DOM::RustFFI::MEDIA_STREAM_HAS_BEEN_ACTIVE, false);
+            set_media_flag(DOM::RustFFI::MEDIA_STREAM_BECAME_INACTIVE_SINCE_PLAY, false);
             // NB: A stream that has no track yet may never get one, so it doesn't hold up the document's load event, nor
             //     count as a load in progress.
             set_network_state(NetworkState::Idle);
@@ -2349,9 +2352,15 @@ void HTMLMediaElement::on_media_stream_active_change(bool active)
         return;
     }
 
-    // NB: A stream that has stopped being active ends playback once the media it gave has played out, at which point
-    //     the playback manager has ended. See has_ended_playback().
-    if (active && m_playback_manager->state() == Media::PlaybackState::Ended && has_attribute(HTML::AttributeNames::autoplay)) {
+    if (!active) {
+        // The MediaStream state is inactive after having been active.
+        auto was_already_ended = has_media_flag(DOM::RustFFI::MEDIA_STREAM_BECAME_INACTIVE_SINCE_PLAY);
+        set_media_flag(DOM::RustFFI::MEDIA_STREAM_BECAME_INACTIVE_SINCE_PLAY, true);
+        if (!was_already_ended && ready_state() >= ReadyState::HaveMetadata) {
+            upon_current_playback_position_possibly_changed();
+            reached_end_of_media_playback();
+        }
+    } else if (has_media_flag(DOM::RustFFI::MEDIA_STREAM_BECAME_INACTIVE_SINCE_PLAY) && has_attribute(HTML::AttributeNames::autoplay)) {
         // Once playback has ended, it won't resume if new MediaStreamTracks are added to the MediaStream unless
         // autoplay is true or the element is restarted, e.g., by the web application calling play().
         // NB: Resuming by itself is autoplaying, which the user agent has to allow as it would at first.
@@ -2793,7 +2802,13 @@ void HTMLMediaElement::on_playback_manager_state_change()
 
     start_or_stop_playback_position_update_timer();
 
-    if (state == Media::PlaybackState::Ended && !m_error) {
+    // NB: A MediaStream element ends playback from the stream's active/audible state in
+    //     on_media_stream_active_change(), rather than waiting for the playback manager's live buffer to drain.
+    //     Only handle PlaybackState::Ended here for a MediaStream if play() was called again while still inactive.
+    if (state == Media::PlaybackState::Ended && !m_error
+        && (!m_media_stream_playback || (!m_media_stream_playback->stream_is_active() && !has_media_flag(DOM::RustFFI::MEDIA_STREAM_BECAME_INACTIVE_SINCE_PLAY)))) {
+        if (m_media_stream_playback)
+            set_media_flag(DOM::RustFFI::MEDIA_STREAM_BECAME_INACTIVE_SINCE_PLAY, true);
         upon_current_playback_position_possibly_changed();
         reached_end_of_media_playback();
     }

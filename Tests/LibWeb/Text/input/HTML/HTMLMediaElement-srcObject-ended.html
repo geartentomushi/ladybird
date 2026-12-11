@@ -152,6 +152,39 @@ asyncTest(async done => {
             context.close();
         }
         {
+            // Removing the audio track from a shared audio+video stream ends the audio element without waiting for
+            // buffered live media to drain, fires ended only once, and leaves the video element playing until the
+            // video track is also removed.
+            const audio = document.createElement("audio");
+            document.body.append(audio);
+            const video = newVideo();
+            const context = new AudioContext();
+            const destination = context.createMediaStreamDestination();
+            context.createOscillator().connect(destination);
+            const audioTrack = destination.stream.getAudioTracks()[0];
+            const videoTrack = canvasTrack();
+            const stream = new MediaStream([audioTrack, videoTrack]);
+            audio.srcObject = stream;
+            video.srcObject = stream;
+            await within(Promise.all([audio.play(), video.play()]), "play() didn't resolve for shared stream");
+            let audioEndedCount = 0;
+            let videoEndedCount = 0;
+            audio.addEventListener("ended", () => { ++audioEndedCount; });
+            video.addEventListener("ended", () => { ++videoEndedCount; });
+            const audioEnded = nextEvent(audio, "ended");
+            stream.removeTrack(audioTrack);
+            await audioEnded;
+            const audioEndedImmediately = audio.ended;
+            const videoEndedAfterAudioRemoved = video.ended;
+            await sleep(300);
+            const videoEnded = nextEvent(video, "ended");
+            stream.removeTrack(videoTrack);
+            await videoEnded;
+            await sleep(300);
+            println(`shared stream audio removed first: audio ended ${audioEndedImmediately}, video ended ${videoEndedAfterAudioRemoved}, ended counts ${audioEndedCount}/${videoEndedCount}`);
+            context.close();
+        }
+        {
             const video = newVideo();
             video.autoplay = true;
             const track = canvasTrack();
@@ -166,6 +199,40 @@ asyncTest(async done => {
             stream.addTrack(canvasTrack());
             await playing;
             println(`autoplaying, another track added: ended ${video.ended}, paused ${video.paused}, advances ${await advances(video)}`);
+        }
+        {
+            // A replacement track added and stopped while autoplay is false does not fire a second ended event,
+            // toggling autoplay refreshes ended, and calling play() while inactive does not wedge later playback.
+            const video = newVideo();
+            const track1 = canvasTrack();
+            const stream = new MediaStream([track1]);
+            video.srcObject = stream;
+            await within(video.play(), "play() didn't resolve");
+            let endedCount = 0;
+            video.addEventListener("ended", () => { ++endedCount; });
+            const ended1 = nextEvent(video, "ended");
+            track1.stop();
+            await ended1;
+
+            const track2 = canvasTrack();
+            stream.addTrack(track2);
+            await sleep(50);
+            video.autoplay = true;
+            await sleep(0);
+            const endedAfterAutoplayOn = video.ended;
+            video.autoplay = false;
+            await sleep(0);
+            const endedAfterAutoplayOff = video.ended;
+
+            track2.stop();
+            await sleep(250);
+            const endedCountAfterSecondStop = endedCount;
+
+            await within(video.play(), "play() while inactive didn't resolve");
+            await sleep(250);
+            stream.addTrack(canvasTrack());
+            await within(video.play(), "play() after replacement track didn't resolve");
+            println(`ended edge cases: autoplay on/off ${endedAfterAutoplayOn}/${endedAfterAutoplayOff}, ended count after unplayed stop ${endedCountAfterSecondStop}, advances after inactive play ${await advances(video)}`);
         }
     } catch (error) {
         println(`FAIL: ${error.message}`);
