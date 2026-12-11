@@ -2466,8 +2466,14 @@ void LocalNavigable::navigate_to_a_fragment(URL::URL const& url, HistoryHandling
         WebDriver::BiDi::navigation_event(*this, "browsingContext.fragmentNavigated"sv, navigation_id, url);
 }
 
+void LocalNavigable::cancel_javascript_url_navigations_for_form_submission()
+{
+    m_queued_javascript_url_navigations.clear();
+    ++m_javascript_url_form_submission_generation;
+}
+
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#evaluate-a-javascript:-url
-GC::Ptr<PendingDocument> LocalNavigable::evaluate_javascript_url(URL::URL const& url, URL::Origin const& new_document_origin, Utf16String navigation_id)
+GC::Ptr<PendingDocument> LocalNavigable::evaluate_javascript_url(URL::URL const& url, URL::Origin const& new_document_origin, Utf16String navigation_id, u64 form_submission_generation)
 {
     VERIFY(active_window());
 
@@ -2501,7 +2507,8 @@ GC::Ptr<PendingDocument> LocalNavigable::evaluate_javascript_url(URL::URL const&
     // AD-HOC: As navigate_to_a_javascript_url() goes on for a navigation that a later one superseded, that one can be the
     //         ongoing navigation here, or one the script itself began. It is what the navigable ends on, so the script's
     //         result makes no document.
-    if (!ongoing_navigation().has<Empty>())
+    // AD-HOC: A form submission can still be queued and not yet be the ongoing navigation.
+    if (!ongoing_navigation().has<Empty>() || form_submission_generation != m_javascript_url_form_submission_generation)
         return nullptr;
 
     // 10. Let response be a new response with
@@ -2644,7 +2651,12 @@ void LocalNavigable::navigate_to_a_javascript_url(NonnullRefPtr<Fetch::Infrastru
     }
 
     // 6. Let newDocument be the result of evaluating a javascript: URL given targetNavigable, request's URL, initiatorOrigin, userInvolvement, and navigationId.
-    auto new_document = evaluate_javascript_url(request->url(), initiator_origin, navigation_id);
+    auto form_submission_generation = m_javascript_url_form_submission_generation;
+    auto new_document = evaluate_javascript_url(request->url(), initiator_origin, navigation_id, form_submission_generation);
+    if (form_submission_generation != m_javascript_url_form_submission_generation) {
+        finish_loading_without_navigation();
+        return;
+    }
 
     // 7. If newDocument is null:
     if (!new_document) {

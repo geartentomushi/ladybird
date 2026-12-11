@@ -114,12 +114,12 @@ u64 plan_form_navigation(HTMLFormElement& form, DOM::RustFFI::FormNavigation con
         static_cast<GC::RootVector<XHR::FormDataEntry>*>(context)->append(XHR::form_data_entry_from_abi(entry));
     });
 
-    // AD-HOC: Cancel the target navigable's queued javascript: URL navigations so that this navigation takes precedence
-    //         over them, as Chrome and Firefox do. See https://github.com/whatwg/html/issues/12120 and
+    // AD-HOC: Cancel the target navigable's javascript: URL navigations so that this navigation takes precedence
+    //         over them. See https://github.com/whatwg/html/issues/12120 and
     //         https://github.com/whatwg/html/issues/12607.
     if (url.scheme() != "javascript"sv) {
         if (auto* local_target_navigable = as_if<LocalNavigable>(*target_navigable))
-            local_target_navigable->cancel_queued_javascript_url_navigations();
+            local_target_navigable->cancel_javascript_url_navigations_for_form_submission();
     }
 
     // 4. Queue an element task on the DOM manipulation task source given the form element and the following steps:
