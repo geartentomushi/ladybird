@@ -1269,6 +1269,11 @@ Status tags:
 
 ## Loading, Compatibility & Web APIs
 
+### [PR #299](https://github.com/geartentomushi/ladybird/pull/299) — Keep capture device details hidden in fresh iframes *(Active)*
+- **Issue**: A same-origin iframe could see camera and microphone details before it had captured anything.
+- **Why it existed**: The existing-grant shortcut for sites such as Meet also applied to same-origin frames.
+- **Fix**: Limit that shortcut to the top-level page. After video capture, keep exposing microphone details when microphone permission was also granted, as the spec requires; mark only the conflicting WPT assertion as a known nightly failure.
+
 ### Reject local WebRTC SDP without a generated description
 - **Issue**: Setting a foreign offer or answer before generating one on the connection returned a backend `OperationError` instead of `InvalidModificationError`.
 - **Fix**: Reject nonempty local SDP when there is no generated description of that type to apply. This keeps upstream's support for modifications to a generated description.

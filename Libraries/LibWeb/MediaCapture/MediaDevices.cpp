@@ -19,6 +19,7 @@
 #include <LibWeb/DOM/Event.h>
 #include <LibWeb/DOM/IDLEventListener.h>
 #include <LibWeb/HTML/EventNames.h>
+#include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/HTML/Window.h>
@@ -267,10 +268,10 @@ void MediaDevices::set_device_information_exposure(bool audio_requested, bool vi
 
 void MediaDevices::enumerate_devices(GC::Ref<WebIDL::Promise> promise)
 {
-    // AD-HOC: The exposure flags initially hide device details until capture. With a grant for this origin,
-    //         expose that kind on the first enumeration so the page can select a device before opening it.
-    auto& settings = HTML::relevant_settings_object(*m_window);
-    if (settings.top_level_origin.has_value() && settings.top_level_origin->is_same_origin(settings.origin())) {
+    // AD-HOC: With an existing grant, let the top-level page select a device before opening it.
+    auto navigable = m_window->associated_document().navigable();
+    if (navigable && navigable->is_top_level_traversable()) {
+        auto& settings = HTML::relevant_settings_object(*m_window);
         if (PermissionsAPI::permission_state(Web::Permissions::PermissionName::Camera, settings) == PermissionsAPI::PermissionState::Granted)
             m_can_expose_camera_info = true;
         if (PermissionsAPI::permission_state(Web::Permissions::PermissionName::Microphone, settings) == PermissionsAPI::PermissionState::Granted)
