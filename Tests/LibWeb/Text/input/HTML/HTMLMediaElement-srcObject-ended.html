@@ -152,6 +152,39 @@ asyncTest(async done => {
             context.close();
         }
         {
+            // Removing the audio track from a shared audio+video stream ends the audio element without waiting for
+            // buffered live media to drain, fires ended only once, and leaves the video element playing until the
+            // video track is also removed.
+            const audio = document.createElement("audio");
+            document.body.append(audio);
+            const video = newVideo();
+            const context = new AudioContext();
+            const destination = context.createMediaStreamDestination();
+            context.createOscillator().connect(destination);
+            const audioTrack = destination.stream.getAudioTracks()[0];
+            const videoTrack = canvasTrack();
+            const stream = new MediaStream([audioTrack, videoTrack]);
+            audio.srcObject = stream;
+            video.srcObject = stream;
+            await within(Promise.all([audio.play(), video.play()]), "play() didn't resolve for shared stream");
+            let audioEndedCount = 0;
+            let videoEndedCount = 0;
+            audio.addEventListener("ended", () => { ++audioEndedCount; });
+            video.addEventListener("ended", () => { ++videoEndedCount; });
+            const audioEnded = nextEvent(audio, "ended");
+            stream.removeTrack(audioTrack);
+            await audioEnded;
+            const audioEndedImmediately = audio.ended;
+            const videoEndedAfterAudioRemoved = video.ended;
+            await sleep(300);
+            const videoEnded = nextEvent(video, "ended");
+            stream.removeTrack(videoTrack);
+            await videoEnded;
+            await sleep(300);
+            println(`shared stream audio removed first: audio ended ${audioEndedImmediately}, video ended ${videoEndedAfterAudioRemoved}, ended counts ${audioEndedCount}/${videoEndedCount}`);
+            context.close();
+        }
+        {
             const video = newVideo();
             video.autoplay = true;
             const track = canvasTrack();
