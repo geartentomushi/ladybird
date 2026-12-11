@@ -42,6 +42,7 @@ pub type curl_socket_callback =
     unsafe extern "C" fn(*mut CURL, curl_socket_t, c_int, *mut c_void, *mut c_void) -> c_int;
 pub type curl_xferinfo_callback =
     unsafe extern "C" fn(*mut c_void, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> c_int;
+pub type curl_prereq_callback = unsafe extern "C" fn(*mut c_void, *mut c_char, *mut c_char, c_int, c_int) -> c_int;
 pub type curl_multi_timer_callback = unsafe extern "C" fn(*mut CURLM, c_long, *mut c_void) -> c_int;
 pub type curl_ssl_ctx_callback = unsafe extern "C" fn(*mut CURL, *mut c_void, *mut c_void) -> c_int;
 
@@ -158,6 +159,9 @@ pub const CURLOPT_WRITEFUNCTION: c_int = 20011;
 pub const CURLOPT_HEADERFUNCTION: c_int = 20079;
 pub const CURLOPT_SSL_CTX_FUNCTION: c_int = 20108;
 pub const CURLOPT_XFERINFOFUNCTION: c_int = 20219;
+pub const CURLOPT_PREREQFUNCTION: c_int = 20312;
+pub const CURLOPT_PREREQDATA: c_int = 10313;
+pub const CURL_PREREQFUNC_OK: c_int = 0;
 // NB: This is no `OffsetOption`, as it says how many bytes libcurl reads through the pointer of `CURLOPT_POSTFIELDS`.
 pub const CURLOPT_POSTFIELDSIZE_LARGE: c_int = 30120;
 
