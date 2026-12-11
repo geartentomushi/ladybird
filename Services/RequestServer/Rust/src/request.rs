@@ -3461,6 +3461,9 @@ impl Request {
 
         // APPCONNECT is 0 without a TLS handshake, in which case the connection is established once TCP connects.
         let used_tls = secure_connect_end_time != 0;
+        let reused_secure_connection = self.url.scheme() == "https"
+            && http_version_alpn_identifier != Requests_ALPNHttpVersion::None
+            && easy.long_info(CURLINFO_NUM_CONNECTS) == Some(0);
 
         Requests_RequestTimingInfo {
             domain_lookup_start_microseconds: queue_end_time,
@@ -3472,6 +3475,7 @@ impl Request {
                 connect_end_time
             },
             secure_connect_start_microseconds: if used_tls { connect_end_time } else { 0 },
+            reused_secure_connection,
             request_start_microseconds: request_start_time,
             response_start_microseconds: response_start_time,
             response_end_microseconds: response_end_time,

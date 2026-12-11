@@ -124,7 +124,7 @@ public:
     void handle_external_url_from_navigation(URL::URL const&, URL::Origin const& initiator_origin, bool has_transient_activation);
     // Starts creating the navigation params of a navigation of the navigable, from the source document that the request's
     // fetch client names. Returns null if the request names one and the source is not given.
-    NonnullRefPtr<NetworkLoader> create_network_loader(MayReadLocalFile);
+    NonnullRefPtr<NetworkLoader> create_network_loader(MayReadLocalFile, WeakPtr<CanonicalDocument> top_level_document = {});
     RefPtr<NavigationParamsCreation> start_creating_navigation_params(CanonicalNavigable&, Web::HTML::NavigationPopulationRequest const&, OngoingNavigation expected_ongoing_navigation, Optional<SourceOfNavigation> const& source, AllowPOST, MayReadLocalFile, Function<void(NavigationPopulationResult)> completion_steps);
     Optional<CanonicalEnvironmentSettingsObject const&> hosted_environment(Web::HTML::EnvironmentId const& environment_id) const;
 

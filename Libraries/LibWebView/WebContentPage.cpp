@@ -3359,12 +3359,12 @@ Optional<WebContentPage::SourceOfNavigation> WebContentPage::find_source_of_navi
     return source;
 }
 
-NonnullRefPtr<NetworkLoader> WebContentPage::create_network_loader(MayReadLocalFile may_read_local_file)
+NonnullRefPtr<NetworkLoader> WebContentPage::create_network_loader(MayReadLocalFile may_read_local_file, WeakPtr<CanonicalDocument> top_level_document)
 {
     auto content_blocking = Application::the().content_blocking_enabled() ? NetworkLoader::ContentBlocking::Enabled : NetworkLoader::ContentBlocking::Disabled;
     auto* performance_view = view_if_exists();
     auto performance_owner = performance_view ? performance_view->owner_view_id().value_or(performance_view->view_id()) : Optional<u64> {};
-    auto network_loader = NetworkLoader::create(NetworkLoader::client_provider_for(client().session(), performance_owner), content_blocking, may_read_local_file);
+    auto network_loader = NetworkLoader::create(NetworkLoader::client_provider_for(client().session(), performance_owner, move(top_level_document)), content_blocking, may_read_local_file);
     if (Application::web_content_options().proxy_autoconfig_url.has_value())
         network_loader->set_uses_proxy_autoconfig();
     if (auto* view = view_if_exists(); view && view->disk_cache_enabled_for_navigations_for_testing())
@@ -3381,7 +3381,10 @@ RefPtr<NavigationParamsCreation> WebContentPage::start_creating_navigation_param
     auto source = fetch_client.has_value() ? given_source : Optional<SourceOfNavigation> {};
 
     auto& session = client().session();
-    auto network_loader = create_network_loader(may_read_local_file);
+    WeakPtr<CanonicalDocument> top_level_document;
+    if (!navigable.is_top_level_traversable())
+        top_level_document = navigable.top_level_traversable().active_document().make_weak_ptr();
+    auto network_loader = create_network_loader(may_read_local_file, move(top_level_document));
     NavigationParamsCreation::OtherProcessSteps other_process_steps;
     if (source.has_value()) {
         other_process_steps.report_source_violation = [source_page = source->page, environment_id = fetch_client->id](auto directive, u64 policy_index, URL::URL const& url) {

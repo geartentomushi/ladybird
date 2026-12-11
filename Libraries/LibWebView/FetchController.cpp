@@ -37,6 +37,7 @@
 #include <LibWebCommon/Loader/FileResponseHeaders.h>
 #include <LibWebView/BlobURLStore.h>
 #include <LibWebView/BrowsingSession.h>
+#include <LibWebView/CanonicalDocument.h>
 #include <LibWebView/FetchController.h>
 #include <LibWebView/HSTSStore.h>
 #include <LibWebView/Utilities.h>
@@ -109,12 +110,14 @@ NetworkLoader::NetworkLoader(ClientProvider client_provider, ContentBlocking con
 {
 }
 
-NetworkLoader::ClientProvider NetworkLoader::client_provider_for(BrowsingSession& session, Optional<u64> performance_owner)
+NetworkLoader::ClientProvider NetworkLoader::client_provider_for(BrowsingSession& session, Optional<u64> performance_owner, WeakPtr<CanonicalDocument> top_level_document)
 {
-    return [weak_session = session.make_weak_ptr(), performance_owner](Optional<NavigationRequestSites> const& sites) -> ErrorOr<NonnullRefPtr<PartitionedRequestServerClient>> {
+    return [weak_session = session.make_weak_ptr(), performance_owner, top_level_document = move(top_level_document)](Optional<NavigationRequestSites> const& sites) -> ErrorOr<NonnullRefPtr<PartitionedRequestServerClient>> {
         auto session = weak_session.strong_ref();
         if (!session)
             return Error::from_string_literal("The browsing session has ended");
+        if (auto document = top_level_document.strong_ref())
+            return document->subframe_navigation_client(*session, sites, performance_owner);
         return PartitionedRequestServerClient::connect(*session, sites, performance_owner);
     };
 }

@@ -96,10 +96,11 @@ Engine::FetchNetworkPhases FetchTimingInfo::final_network_phases(Requests::Reque
     auto connect_end_time_milliseconds = final_request_start_time + (static_cast<HighResolutionTime::DOMHighResTimeStamp>(final_timings.connect_end_microseconds) / 1000.0);
     auto coarsened_connection_end_time = HighResolutionTime::coarsen_time(connect_end_time_milliseconds, cross_origin_isolated_capability);
 
-    // A secure connection start of 0 means no TLS handshake took place, which stays 0 rather than becoming the
-    // request start.
     HighResolutionTime::DOMHighResTimeStamp coarsened_secure_connection_start_time = 0;
-    if (final_timings.secure_connect_start_microseconds != 0) {
+    // https://fetch.spec.whatwg.org/#clamp-and-coarsen-connection-timing-info
+    if (final_timings.reused_secure_connection) {
+        coarsened_secure_connection_start_time = final_request_start_time;
+    } else if (final_timings.secure_connect_start_microseconds != 0) {
         auto secure_connect_start_time_milliseconds = final_request_start_time + (static_cast<HighResolutionTime::DOMHighResTimeStamp>(final_timings.secure_connect_start_microseconds) / 1000.0);
         coarsened_secure_connection_start_time = HighResolutionTime::coarsen_time(secure_connect_start_time_milliseconds, cross_origin_isolated_capability);
     }

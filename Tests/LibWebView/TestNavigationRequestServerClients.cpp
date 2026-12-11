@@ -5,13 +5,19 @@
  */
 
 #include "HeadlessTest.h"
+#include <AK/LexicalPath.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/Timer.h>
+#include <LibGfx/SystemTheme.h>
 #include <LibTest/TestCase.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BrowsingSession.h>
+#include <LibWebView/CanonicalTraversable.h>
+#include <LibWebView/FetchController.h>
+#include <LibWebView/HeadlessWebView.h>
 #include <LibWebView/PartitionedRequestServerClient.h>
 #include <LibWebView/RequestServerManager.h>
+#include <LibWebView/Utilities.h>
 
 namespace {
 
@@ -117,6 +123,37 @@ TEST_CASE(the_same_site_in_two_sessions_gets_two_navigation_clients)
     EXPECT_NE(regular_client->client_id(), private_client->client_id());
     EXPECT_NE(instance_of(*regular_client).ptr(), instance_of(*private_client).ptr());
     EXPECT_EQ(app->session_for_request_server_client(private_client->client_id()).ptr(), private_session.ptr());
+}
+
+TEST_CASE(subframe_navigation_clients_are_reused_only_within_a_top_level_document_and_partition)
+{
+    Test::HeadlessTestEnvironment environment { "TestSubframeNavigationClientScope"sv };
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>());
+    auto& session = WebView::Application::default_session();
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto theme = TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string()));
+    auto first_view = WebView::HeadlessWebView::create(theme, { 800, 600 });
+    auto second_view = WebView::HeadlessWebView::create(move(theme), { 800, 600 });
+    bool first_loaded = false;
+    bool second_loaded = false;
+    first_view->on_load_finish = [&](auto const&) { first_loaded = true; };
+    second_view->on_load_finish = [&](auto const&) { second_loaded = true; };
+    Core::EventLoop::current().spin_until([&] { return first_loaded && second_loaded; });
+
+    auto first_document = first_view->traversable().active_document().make_weak_ptr();
+    auto second_document = second_view->traversable().active_document().make_weak_ptr();
+    auto sites = sites_of("https://a.example"sv);
+    auto first = TRY_OR_FAIL(WebView::NetworkLoader::client_provider_for(session, {}, first_document)(sites));
+    auto reused = TRY_OR_FAIL(WebView::NetworkLoader::client_provider_for(session, {}, first_document)(sites));
+    auto unrelated_document = TRY_OR_FAIL(WebView::NetworkLoader::client_provider_for(session, {}, second_document)(sites));
+    auto top_level_navigation = TRY_OR_FAIL(WebView::NetworkLoader::client_provider_for(session, {})(sites));
+    sites.frame_site = "https://b.example"_utf16;
+    auto other_partition = TRY_OR_FAIL(WebView::NetworkLoader::client_provider_for(session, {}, first_document)(sites));
+
+    EXPECT_EQ(first->client_id(), reused->client_id());
+    EXPECT_NE(first->client_id(), unrelated_document->client_id());
+    EXPECT_NE(first->client_id(), top_level_navigation->client_id());
+    EXPECT_NE(first->client_id(), other_partition->client_id());
 }
 
 TEST_CASE(a_site_request_server_lives_while_its_navigation_client_does)

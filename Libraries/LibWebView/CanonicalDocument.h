@@ -24,6 +24,9 @@
 
 namespace WebView {
 
+class PartitionedRequestServerClient;
+struct NavigationRequestSites;
+
 // https://dom.spec.whatwg.org/#concept-document
 class WEBVIEW_API CanonicalDocument final
     : public RefCounted<CanonicalDocument>
@@ -111,6 +114,8 @@ public:
 
     bool is_top_level() const;
 
+    ErrorOr<NonnullRefPtr<PartitionedRequestServerClient>> subframe_navigation_client(BrowsingSession&, Optional<NavigationRequestSites> const&, Optional<u64> performance_owner);
+
     // Whether this top-level document may be hosted by one process with the tabs of its origin. A cross-origin isolated
     // document may not. Other opener policies only keep cross-origin windows away.
     bool may_share_a_process_with_tabs_of_its_origin() const;
@@ -146,6 +151,7 @@ private:
     bool m_is_local_file_content { false };
     Optional<String> m_web_ui_host;
     RefPtr<WebContentPage> m_host;
+    RefPtr<PartitionedRequestServerClient> m_subframe_navigation_client;
 };
 
 }

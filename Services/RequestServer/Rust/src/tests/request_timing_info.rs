@@ -6,12 +6,15 @@
 
 use std::time::{Duration, Instant};
 
+use libhttp_rust::cache::CacheMode;
 use libipc_rust::wire::{Decoder, Encoder};
 
+use super::certificate_exceptions::{CA_CERTIFICATE, DEVICE_NAME_CERTIFICATE, DEVICE_NAME_KEY, run_test_trusting};
 use super::harness::{TestHttpServer, TestService, default_options, run_test, start_request};
+use super::tls_server::{ApplicationProtocol, TlsServer};
 use crate::ipc_types::{
-    HTTP_Cookie_IncludeCredentials, RequestServer_SiteBinding, Requests_ALPNHttpVersion, Requests_NetworkError,
-    Requests_RequestTimingInfo, request_server,
+    HTTP_CacheMode, HTTP_Cookie_IncludeCredentials, RequestServer_SiteBinding, Requests_ALPNHttpVersion,
+    Requests_NetworkError, Requests_RequestTimingInfo, request_server,
 };
 
 struct FinishedRequest {
@@ -96,5 +99,42 @@ fn plain_http_has_no_secure_connection_start() {
     run_test(default_options(), async |mut service| {
         let finished = fetch(&mut service).await;
         assert_eq!(finished.timing_info.secure_connect_start_microseconds, 0);
+        assert!(!finished.timing_info.reused_secure_connection);
+    });
+}
+
+#[test]
+fn reused_https_connection_is_distinguished_from_a_new_handshake() {
+    run_test_trusting(CA_CERTIFICATE, async |mut service| {
+        let server = TlsServer::start(
+            DEVICE_NAME_CERTIFICATE,
+            DEVICE_NAME_KEY,
+            ApplicationProtocol::Unnegotiated,
+            |stream| {
+                while stream.read_request_head().is_some() {
+                    if !stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello") {
+                        break;
+                    }
+                }
+            },
+        );
+        let mut client = service.connect_client(RequestServer_SiteBinding::Unrestricted).await;
+        let url = format!("https://device.test:{}/", server.port());
+        for request_id in 1..=2 {
+            client.post(request_server::messages::StartRequest {
+                cache_mode: HTTP_CacheMode(CacheMode::NoStore),
+                include_credentials: HTTP_Cookie_IncludeCredentials::No,
+                ..start_request(request_id, &url)
+            });
+            let finished = client.wait_for_request_finished(request_id).await;
+            assert_eq!(finished.network_error, None);
+            let timing = finished.timing_info;
+            assert_eq!(timing.reused_secure_connection, request_id == 2);
+            if request_id == 1 {
+                assert!(timing.secure_connect_start_microseconds > 0);
+            } else {
+                assert_eq!(timing.secure_connect_start_microseconds, 0);
+            }
+        }
     });
 }
