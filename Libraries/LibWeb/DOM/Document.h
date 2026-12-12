@@ -1550,6 +1550,7 @@ public:
     [[nodiscard]] bool take_image_map_areas_need_publication() { return exchange(m_image_map_areas_need_publication, false); }
     void note_svg_paint_resources_changed();
     void note_offset_path_shape_may_have_changed(Element const&);
+    void note_offset_path_references_may_have_changed();
     void svg_marker_content_changed(Badge<SVG::SVGElement>, SVG::SVGElement const&);
     void update_svg_marker_references(Badge<SVG::SVGElement>, Element& referrer, Array<Utf16FlyString, 3> const& previous_marker_ids, Array<Utf16FlyString, 3> const& current_marker_ids);
     // Whether the DOM's SVG paint resources are as the frame being painted saw them: as they were when its layout flew,

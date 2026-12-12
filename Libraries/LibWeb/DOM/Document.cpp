@@ -9189,10 +9189,10 @@ void Document::subtree_was_moved(Badge<DOM::Node>, DOM::Node& subtree, DOM::Node
             if (auto* element = as_if<Element>(node); element && element->id().has_value()) {
                 republish_svg_patterns_inheriting_from(*element->id());
                 svg_resource_id_changed(*element->id());
-                note_offset_path_shape_may_have_changed(*element);
             }
             return TraversalDecision::Continue;
         });
+        note_offset_path_references_may_have_changed();
     }
 }
 
@@ -9221,7 +9221,7 @@ void Document::element_id_changed(Badge<DOM::Element>, GC::Ref<DOM::Element> ele
         republish_svg_patterns_inheriting_from(*new_id);
         svg_resource_id_changed(*new_id);
     }
-    note_offset_path_shape_may_have_changed(element);
+    note_offset_path_references_may_have_changed();
 }
 
 void Document::element_with_id_was_added(Badge<DOM::Element>, GC::Ref<DOM::Element> element)
@@ -9240,7 +9240,7 @@ void Document::element_with_id_was_added(Badge<DOM::Element>, GC::Ref<DOM::Eleme
         note_svg_paint_resources_changed();
         republish_svg_patterns_inheriting_from(*id);
         svg_resource_id_changed(*id);
-        note_offset_path_shape_may_have_changed(element);
+        note_offset_path_references_may_have_changed();
     }
 }
 
@@ -9256,7 +9256,7 @@ void Document::element_with_id_was_removed(Badge<DOM::Element>, GC::Ref<DOM::Ele
         note_svg_paint_resources_changed();
         republish_svg_patterns_inheriting_from(*id);
         svg_resource_id_changed(*id);
-        note_offset_path_shape_may_have_changed(element);
+        note_offset_path_references_may_have_changed();
     }
 }
 
@@ -10562,7 +10562,15 @@ void Document::note_svg_paint_resources_changed()
 // the boxes it places follow that shape's changes as well as their own style's.
 void Document::note_offset_path_shape_may_have_changed(Element const& element)
 {
-    if (!m_layout_node_arena || !is<SVG::SVGGeometryElement>(element))
+    if (is<SVG::SVGGeometryElement>(element))
+        note_offset_path_references_may_have_changed();
+}
+
+// The element an ID names is the first in tree order with that ID, whatever its kind, so an ID change can change which
+// shape an offset-path url() references.
+void Document::note_offset_path_references_may_have_changed()
+{
+    if (!m_layout_node_arena)
         return;
     Layout::RustFFI::render_state_note_offset_path_shapes_changed(m_layout_node_arena->host());
     set_needs_accumulated_visual_contexts_update();
