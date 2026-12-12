@@ -1536,7 +1536,7 @@ fn parse_keyword_combination_property(property: u16, values: &[ComponentValue]) 
                     keyword: keyword::ALWAYS,
                 }
             } else {
-                let order = [keyword::ANCHORS_VALID, keyword::ANCHORS_VISIBLE, keyword::NO_OVERFLOW];
+                let order = [keyword::ANCHOR_VALID, keyword::ANCHOR_VISIBLE, keyword::NO_OVERFLOW];
                 if keywords.iter().any(|value| !order.contains(value)) {
                     return ParseOutcome::Invalid;
                 }
@@ -7911,7 +7911,7 @@ mod tests {
         for (property, source) in [
             (property_id::CONTAIN, "paint inline-size layout"),
             (property_id::CONTAINER_TYPE, "scroll-state size"),
-            (property_id::POSITION_VISIBILITY, "no-overflow anchors-valid"),
+            (property_id::POSITION_VISIBILITY, "no-overflow anchor-valid"),
             (property_id::TEXT_DECORATION_LINE, "overline underline"),
             (property_id::TOUCH_ACTION, "pinch-zoom pan-y pan-left"),
             (property_id::WHITE_SPACE_TRIM, "discard-inner discard-before"),
@@ -7923,7 +7923,9 @@ mod tests {
         for (property, source) in [
             (property_id::CONTAIN, "size inline-size"),
             (property_id::CONTAINER_TYPE, "normal size"),
-            (property_id::POSITION_VISIBILITY, "anchors-valid anchors-valid"),
+            (property_id::POSITION_VISIBILITY, "anchor-valid anchor-valid"),
+            (property_id::POSITION_VISIBILITY, "anchors-valid"),
+            (property_id::POSITION_VISIBILITY, "anchors-visible"),
             (property_id::TEXT_DECORATION_LINE, "spelling-error underline"),
             (property_id::TOUCH_ACTION, "pan-left pan-right"),
             (property_id::WHITE_SPACE_TRIM, "none discard-inner"),

@@ -3137,15 +3137,15 @@ fn build_anchor_group(
     };
 
     // position-visibility, with the extractor's keyword fan-out; the
-    // anchors-visible default flips to false before the keywords apply.
+    // anchor-visible default flips to false before the keywords apply.
     let mut always = false;
     let mut anchors_valid = false;
     let mut anchors_visible = false;
     let mut no_overflow = false;
     {
         let mut apply_keyword = |code: u16| match code {
-            keyword::ANCHORS_VALID => anchors_valid = true,
-            keyword::ANCHORS_VISIBLE => anchors_visible = true,
+            keyword::ANCHOR_VALID => anchors_valid = true,
+            keyword::ANCHOR_VISIBLE => anchors_visible = true,
             keyword::NO_OVERFLOW => no_overflow = true,
             _ => {}
         };
