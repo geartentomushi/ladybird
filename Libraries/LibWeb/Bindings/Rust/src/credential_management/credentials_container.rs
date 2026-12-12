@@ -105,15 +105,39 @@ impl CredentialsContainer {
 
         // 6. Let interfaces be options's relevant credential interface objects.
         // 7. If interfaces is empty, then return a promise rejected with a "NotSupportedError" DOMException.
-        // FIXME: Request the credentials of the other interfaces. A request that also names public key credentials
-        //        gets those.
+        // FIXME: Apply the credential type combination restrictions to requests that name public key credentials.
         let Some(public_key) = &options.public_key else {
-            if options.password || options.federated.is_some() {
-                ak::warnln!("FIXME: Unimplemented CredentialsContainer::get() for password and federated credentials");
-                reject_not_implemented_promise(vm, promise, "get");
-                return Ok(());
+            if !options.password && options.federated.is_none() {
+                return Err(not_supported_error("The options name no credential type"));
             }
-            return Err(not_supported_error("The options name no credential type"));
+
+            // 10.1. Password and federated credentials are origin bound.
+            if settings.origin().is_opaque() {
+                return Err(Exception::Dom(
+                    "SecurityError",
+                    Utf16String::from_utf8("An opaque origin cannot request origin-bound credentials"),
+                ));
+            }
+
+            // 12.1. Neither password nor federated credentials support conditional user mediation.
+            if matches!(options.mediation, CredentialMediationRequirement::Conditional) {
+                return Err(Exception::TypeError(Utf16String::from_utf8(
+                    "Conditional mediation is not supported for password or federated credentials",
+                )));
+            }
+
+            // 17.1. Both credential types' [[CollectFromCredentialStore]] methods reject requests
+            //       that are not same-origin with all ancestors.
+            if !is_same_origin_with_its_ancestors(&document) {
+                return Err(Exception::Dom(
+                    "NotAllowedError",
+                    Utf16String::from_utf8("Password and federated credentials require same-origin ancestors"),
+                ));
+            }
+
+            // 17.4, 17.9. Resolve with null when the store is empty and no credential can be chosen.
+            resolve_promise(vm, promise, Value::NULL);
+            return Ok(());
         };
 
         // 9. Let origin be settings' origin.

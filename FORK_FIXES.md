@@ -1269,6 +1269,11 @@ Status tags:
 
 ## Loading, Compatibility & Web APIs
 
+### [PR #306](https://github.com/geartentomushi/ladybird/pull/306) — Resolve empty password and federated credential lookups with null *(Active)*
+- **Issue**: Login pages such as Facebook and Instagram got an internal error when asking for saved credentials.
+- **Why it existed**: Ladybird treated password and federated credential lookups as unimplemented, even when no credentials were stored.
+- **Fix**: Return `null` for valid empty lookups so sites can fall back to their login forms. WebAuthn is unchanged.
+
 ### [PR #303](https://github.com/geartentomushi/ladybird/pull/303) — Keep in-flight document fetches alive when a navigation starts *(Active)*
 - **Issue**: Starting a navigation (including `navigation.navigate()` across Document-Isolation-Policy contexts or to a 204/205 response) canceled in-flight `fetch()` requests from the current document before the navigation committed, causing WPT `/html/document-isolation-policy/navigate-across-policies.tentative.https.html` to time out.
 - **Why it existed**: After the Dec 7 upstream sync moved navigation starts to the Hub, `LocalNavigable::run_navigation_unload_check()` queued `Document::abort_a_document_and_its_descendants()` fast enough to abort `fetch()` calls issued right after `navigation.navigate()` before the new document even committed or unloaded the old one.
