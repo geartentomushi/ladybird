@@ -85,6 +85,11 @@ Status tags:
 
 ## Service Workers
 
+### [PR #310](https://github.com/geartentomushi/ladybird/pull/310) — Checkpoint microtasks during `FetchEvent` dispatch *(Active)*
+- **Issue**: After awaiting an already-settled `event.preloadResponse`, a fetch listener could no longer call `waitUntil()` or `respondWith()`.
+- **Why it existed**: The fetch setup execution context stayed on the stack during dispatch, preventing listener cleanup from running the microtask checkpoint before dispatch ended.
+- **Fix**: Scope the execution context to fetch event setup. Listener cleanup can run microtasks while dispatch is active; calls in later tasks still follow the existing guards.
+
 ### [PR #165](https://github.com/geartentomushi/ladybird/pull/165) — Restore navigation preload after service worker interception *(Active)*
 - **Issue**: Navigations failed when a service worker tried to respond with its preloaded network response.
 - **Why it existed**: [PR #125](https://github.com/geartentomushi/ladybird/pull/125) enabled navigation fetch events while `registration.navigationPreload` and the preloaded response were still unimplemented.
