@@ -2291,14 +2291,10 @@ void HTMLParser::abort(UpdateReadiness update_readiness)
     // FIXME: 6. If the parser's fragment context element is non-null (fragment case):
     //           1. For each script element script of the stack of open elements, set script's already started to true,
     //              its parser document to null, and its intended document to null.
-    //           2. Set the parser's Document's pending parsing-blocking script to null.
-
-    // NB: These scripts can no longer execute to unblock rendering, even if their fetches complete.
-    // Keep them in the queues so document.open() can release their load-event delayers before discarding them.
-    if (auto* script = m_document->pending_parsing_blocking_script())
-        script->as_element().unblock_rendering();
-    for (auto& script : m_document->scripts_to_execute_when_parsing_has_finished())
-        script->unblock_rendering();
+    //           2. If the parser's Document's pending parsing-blocking script is non-null, then unblock rendering on
+    //              it, and set the parser's Document's pending parsing-blocking script to null.
+    //           3. For each script of the parser's Document's list of scripts that will execute when the document has
+    //              finished parsing, unblock rendering on script.
 
     // 7. If updateReadiness is true, then update the current document readiness to "interactive".
     if (update_readiness == UpdateReadiness::Yes)

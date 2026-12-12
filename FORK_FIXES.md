@@ -1274,10 +1274,10 @@ Status tags:
 - **Why it existed**: After the Dec 7 upstream sync moved navigation starts to the Hub, `LocalNavigable::run_navigation_unload_check()` queued `Document::abort_a_document_and_its_descendants()` fast enough to abort `fetch()` calls issued right after `navigation.navigate()` before the new document even committed or unloaded the old one.
 - **Fix**: Keep in-flight document fetches alive during the navigation-start abort (`AbortFetches::No`, matching Chrome/WebKit and WHATWG HTML #4489) while still stopping the ongoing navigation response body and aborting fetches when the document is actually destroyed during unload.
 
-### [PR #304](https://github.com/geartentomushi/ladybird/pull/304) — Let fetches finish while a replacement page loads *(Active)*
+### [PR #304](https://github.com/geartentomushi/ladybird/pull/304) — Cover fetches and parser cleanup during navigation *(Active)*
 - **Issue**: A fetch started just after setting `top.location` could be canceled before the replacement page arrived, breaking redirect analytics and timing out a sandbox navigation test.
 - **Why it existed**: Passing `beforeunload` stopped the old page's parser and canceled its fetches, even though the navigation had not committed.
-- **Fix**: PR #303 landed the fetch behavior. This PR adds regression coverage for fetches before and after navigation commits, and releases rendering for scripts abandoned when the parser is aborted.
+- **Coverage**: PR #303 landed the engine fix. This PR adds regression tests for fetches surviving until navigation commits, the old page resuming rendering after a 204 response, and `document.open()` completing without waiting for a discarded script.
 
 ### [PR #299](https://github.com/geartentomushi/ladybird/pull/299) — Keep capture device details hidden in fresh iframes *(Active)*
 - **Issue**: A same-origin iframe could see camera and microphone details before it had captured anything.
