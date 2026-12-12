@@ -1175,6 +1175,7 @@ impl LayoutNodeArena {
             .collect();
         for slot in boxes {
             self.note_visual_context_box_dirty(slot, VisualContextBoxDirtyKind::StyleValueChange);
+            self.invalidate_overflow_after_transform_change(slot);
         }
     }
 
