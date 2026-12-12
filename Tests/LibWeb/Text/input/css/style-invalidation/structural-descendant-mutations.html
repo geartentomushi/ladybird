@@ -87,9 +87,6 @@
             "shadow-host",
             "slotted-default",
             "slotted-shadow-host-default",
-            "part-document",
-            "part-shadow-host-document",
-            "part-shadow-host-ancestor",
         ];
         for (const scope of stateScopes) {
             for (const selectorCase of descendantStateMutationCases) {
@@ -113,6 +110,8 @@
 
         for (const scope of ["document", "shadow-internal", "slotted-default", "part-document"]) {
             for (const selectorCase of formChildMutationCases) {
+                if (scope.startsWith("part-") && selectorCase.selector.includes(":has("))
+                    continue;
                 runCase({
                     suite: "form child mutation",
                     scope,
@@ -123,6 +122,8 @@
                 });
             }
             for (const selectorCase of placeholderChildMutationCases) {
+                if (scope.startsWith("part-") && selectorCase.selector.includes(":has("))
+                    continue;
                 runCase({
                     suite: "placeholder child mutation",
                     scope,

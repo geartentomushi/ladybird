@@ -22,24 +22,6 @@ PASS: detached child mutation: slotted-shadow-host-default: :has(.hit ~ .after) 
 PASS: detached pseudo-element child mutation: slotted-shadow-host-default: :has(.hit ~ .after) after indirect sibling append
 PASS: detached child mutation: slotted-shadow-host-default: :has(.hit, .fallback) after first-list child append
 PASS: detached pseudo-element child mutation: slotted-shadow-host-default: :has(.hit, .fallback) after first-list child append
-PASS: detached child mutation: part-document: :has(.hit) after direct child append
-PASS: detached pseudo-element child mutation: part-document: :has(.hit) after direct child append
-PASS: detached child mutation: part-document: :has(.hit ~ .after) after indirect sibling append
-PASS: detached pseudo-element child mutation: part-document: :has(.hit ~ .after) after indirect sibling append
-PASS: detached child mutation: part-document: :has(.hit, .fallback) after first-list child append
-PASS: detached pseudo-element child mutation: part-document: :has(.hit, .fallback) after first-list child append
-PASS: detached child mutation: part-shadow-host-document: :has(.hit) after direct child append
-PASS: detached pseudo-element child mutation: part-shadow-host-document: :has(.hit) after direct child append
-PASS: detached child mutation: part-shadow-host-document: :has(.hit ~ .after) after indirect sibling append
-PASS: detached pseudo-element child mutation: part-shadow-host-document: :has(.hit ~ .after) after indirect sibling append
-PASS: detached child mutation: part-shadow-host-document: :has(.hit, .fallback) after first-list child append
-PASS: detached pseudo-element child mutation: part-shadow-host-document: :has(.hit, .fallback) after first-list child append
-PASS: detached child mutation: part-shadow-host-ancestor: :has(.hit) after direct child append
-PASS: detached pseudo-element child mutation: part-shadow-host-ancestor: :has(.hit) after direct child append
-PASS: detached child mutation: part-shadow-host-ancestor: :has(.hit ~ .after) after indirect sibling append
-PASS: detached pseudo-element child mutation: part-shadow-host-ancestor: :has(.hit ~ .after) after indirect sibling append
-PASS: detached child mutation: part-shadow-host-ancestor: :has(.hit, .fallback) after first-list child append
-PASS: detached pseudo-element child mutation: part-shadow-host-ancestor: :has(.hit, .fallback) after first-list child append
 PASS: precomputed detached insertion: descendant class selector
 PASS: precomputed detached insertion stress append: descendant class selector
 PASS: precomputed detached insertion stress prepend: descendant class selector

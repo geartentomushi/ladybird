@@ -2,8 +2,7 @@ Harness status: OK
 
 Found 32 tests
 
-27 Pass
-5 Fail
+32 Pass
 Pass	"::part(--foo)" should be a valid selector
 Pass	"::part(bar)" should be a valid selector
 Pass	"::part(--)" should be a valid selector
@@ -31,8 +30,8 @@ Pass	":part(0)" should be an invalid selector
 Pass	":part('foo')" should be an invalid selector
 Pass	":part([foo])" should be an invalid selector
 Pass	"::part(foo) + ::part(bar)" should be an invalid selector
-Fail	"::part(foo):is(ul)" should be a valid selector
-Fail	"::part(foo):is(nav ul)" should be a valid selector
-Fail	"::part(foo):where(ul)" should be a valid selector
-Fail	"::part(foo):where(nav ul)" should be a valid selector
-Fail	"::part(foo):has(li)" should be an invalid selector
+Pass	"::part(foo):is(ul)" should be a valid selector
+Pass	"::part(foo):is(nav ul)" should be a valid selector
+Pass	"::part(foo):where(ul)" should be a valid selector
+Pass	"::part(foo):where(nav ul)" should be a valid selector
+Pass	"::part(foo):has(li)" should be an invalid selector

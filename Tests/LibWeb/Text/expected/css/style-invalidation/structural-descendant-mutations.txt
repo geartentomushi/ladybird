@@ -632,96 +632,6 @@ PASS: descendant state mutation: slotted-shadow-host-default: :has(:is(:checked,
 PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:is(:checked, .fallback)) after checkbox checked
 PASS: descendant state mutation: slotted-shadow-host-default: :has(:checked):has(:disabled) after independent state changes
 PASS: descendant state pseudo-element mutation: slotted-shadow-host-default: :has(:checked):has(:disabled) after independent state changes
-PASS: descendant state mutation: part-document: :has(:checked) after checkbox checked
-PASS: descendant state pseudo-element mutation: part-document: :has(:checked) after checkbox checked
-PASS: descendant state mutation: part-document: :has(:checked) becomes false after checkbox unchecked
-PASS: descendant state pseudo-element mutation: part-document: :has(:checked) becomes false after checkbox unchecked
-PASS: descendant state mutation: part-document: :has(:required) after input required
-PASS: descendant state pseudo-element mutation: part-document: :has(:required) after input required
-PASS: descendant state mutation: part-document: :has(:optional) becomes false after input required
-PASS: descendant state pseudo-element mutation: part-document: :has(:optional) becomes false after input required
-PASS: descendant state mutation: part-document: :has(:disabled) after input disabled
-PASS: descendant state pseudo-element mutation: part-document: :has(:disabled) after input disabled
-PASS: descendant state mutation: part-document: :has(:enabled) becomes false after input disabled
-PASS: descendant state pseudo-element mutation: part-document: :has(:enabled) becomes false after input disabled
-PASS: descendant state mutation: part-document: :has(:placeholder-shown) after textarea placeholder added
-PASS: descendant state pseudo-element mutation: part-document: :has(:placeholder-shown) after textarea placeholder added
-PASS: descendant state mutation: part-document: :has(:placeholder-shown) becomes false after textarea value append
-PASS: descendant state pseudo-element mutation: part-document: :has(:placeholder-shown) becomes false after textarea value append
-PASS: descendant state mutation: part-document: :has(:checked:first-child) after first checkbox checked
-PASS: descendant state pseudo-element mutation: part-document: :has(:checked:first-child) after first checkbox checked
-PASS: descendant state mutation: part-document: :has(:checked:nth-child(2)) after second checkbox checked
-PASS: descendant state pseudo-element mutation: part-document: :has(:checked:nth-child(2)) after second checkbox checked
-PASS: descendant state mutation: part-document: :has(:checked + .after) after checkbox checked
-PASS: descendant state pseudo-element mutation: part-document: :has(:checked + .after) after checkbox checked
-PASS: descendant state mutation: part-document: :has(:checked ~ .after) after checkbox checked
-PASS: descendant state pseudo-element mutation: part-document: :has(:checked ~ .after) after checkbox checked
-PASS: descendant state mutation: part-document: :not(:has(:checked)) becomes false after checkbox checked
-PASS: descendant state pseudo-element mutation: part-document: :not(:has(:checked)) becomes false after checkbox checked
-PASS: descendant state mutation: part-document: :has(:is(:checked, .fallback)) after checkbox checked
-PASS: descendant state pseudo-element mutation: part-document: :has(:is(:checked, .fallback)) after checkbox checked
-PASS: descendant state mutation: part-document: :has(:checked):has(:disabled) after independent state changes
-PASS: descendant state pseudo-element mutation: part-document: :has(:checked):has(:disabled) after independent state changes
-PASS: descendant state mutation: part-shadow-host-document: :has(:checked) after checkbox checked
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :has(:checked) after checkbox checked
-PASS: descendant state mutation: part-shadow-host-document: :has(:checked) becomes false after checkbox unchecked
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :has(:checked) becomes false after checkbox unchecked
-PASS: descendant state mutation: part-shadow-host-document: :has(:required) after input required
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :has(:required) after input required
-PASS: descendant state mutation: part-shadow-host-document: :has(:optional) becomes false after input required
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :has(:optional) becomes false after input required
-PASS: descendant state mutation: part-shadow-host-document: :has(:disabled) after input disabled
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :has(:disabled) after input disabled
-PASS: descendant state mutation: part-shadow-host-document: :has(:enabled) becomes false after input disabled
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :has(:enabled) becomes false after input disabled
-PASS: descendant state mutation: part-shadow-host-document: :has(:placeholder-shown) after textarea placeholder added
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :has(:placeholder-shown) after textarea placeholder added
-PASS: descendant state mutation: part-shadow-host-document: :has(:placeholder-shown) becomes false after textarea value append
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :has(:placeholder-shown) becomes false after textarea value append
-PASS: descendant state mutation: part-shadow-host-document: :has(:checked:first-child) after first checkbox checked
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :has(:checked:first-child) after first checkbox checked
-PASS: descendant state mutation: part-shadow-host-document: :has(:checked:nth-child(2)) after second checkbox checked
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :has(:checked:nth-child(2)) after second checkbox checked
-PASS: descendant state mutation: part-shadow-host-document: :has(:checked + .after) after checkbox checked
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :has(:checked + .after) after checkbox checked
-PASS: descendant state mutation: part-shadow-host-document: :has(:checked ~ .after) after checkbox checked
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :has(:checked ~ .after) after checkbox checked
-PASS: descendant state mutation: part-shadow-host-document: :not(:has(:checked)) becomes false after checkbox checked
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :not(:has(:checked)) becomes false after checkbox checked
-PASS: descendant state mutation: part-shadow-host-document: :has(:is(:checked, .fallback)) after checkbox checked
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :has(:is(:checked, .fallback)) after checkbox checked
-PASS: descendant state mutation: part-shadow-host-document: :has(:checked):has(:disabled) after independent state changes
-PASS: descendant state pseudo-element mutation: part-shadow-host-document: :has(:checked):has(:disabled) after independent state changes
-PASS: descendant state mutation: part-shadow-host-ancestor: :has(:checked) after checkbox checked
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :has(:checked) after checkbox checked
-PASS: descendant state mutation: part-shadow-host-ancestor: :has(:checked) becomes false after checkbox unchecked
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :has(:checked) becomes false after checkbox unchecked
-PASS: descendant state mutation: part-shadow-host-ancestor: :has(:required) after input required
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :has(:required) after input required
-PASS: descendant state mutation: part-shadow-host-ancestor: :has(:optional) becomes false after input required
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :has(:optional) becomes false after input required
-PASS: descendant state mutation: part-shadow-host-ancestor: :has(:disabled) after input disabled
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :has(:disabled) after input disabled
-PASS: descendant state mutation: part-shadow-host-ancestor: :has(:enabled) becomes false after input disabled
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :has(:enabled) becomes false after input disabled
-PASS: descendant state mutation: part-shadow-host-ancestor: :has(:placeholder-shown) after textarea placeholder added
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :has(:placeholder-shown) after textarea placeholder added
-PASS: descendant state mutation: part-shadow-host-ancestor: :has(:placeholder-shown) becomes false after textarea value append
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :has(:placeholder-shown) becomes false after textarea value append
-PASS: descendant state mutation: part-shadow-host-ancestor: :has(:checked:first-child) after first checkbox checked
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :has(:checked:first-child) after first checkbox checked
-PASS: descendant state mutation: part-shadow-host-ancestor: :has(:checked:nth-child(2)) after second checkbox checked
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :has(:checked:nth-child(2)) after second checkbox checked
-PASS: descendant state mutation: part-shadow-host-ancestor: :has(:checked + .after) after checkbox checked
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :has(:checked + .after) after checkbox checked
-PASS: descendant state mutation: part-shadow-host-ancestor: :has(:checked ~ .after) after checkbox checked
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :has(:checked ~ .after) after checkbox checked
-PASS: descendant state mutation: part-shadow-host-ancestor: :not(:has(:checked)) becomes false after checkbox checked
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :not(:has(:checked)) becomes false after checkbox checked
-PASS: descendant state mutation: part-shadow-host-ancestor: :has(:is(:checked, .fallback)) after checkbox checked
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :has(:is(:checked, .fallback)) after checkbox checked
-PASS: descendant state mutation: part-shadow-host-ancestor: :has(:checked):has(:disabled) after independent state changes
-PASS: descendant state pseudo-element mutation: part-shadow-host-ancestor: :has(:checked):has(:disabled) after independent state changes
 PASS: form child mutation: document: :invalid after required input append
 PASS: form child mutation: document: :valid after required input removal
 PASS: form child mutation: document: :invalid after required fieldset input append
@@ -758,14 +668,9 @@ PASS: placeholder child mutation: slotted-default: :has(:not(:placeholder-shown)
 PASS: form child mutation: part-document: :invalid after required input append
 PASS: form child mutation: part-document: :valid after required input removal
 PASS: form child mutation: part-document: :invalid after required fieldset input append
-PASS: form child mutation: part-document: :has(:invalid) after required input append
-PASS: form child mutation: part-document: :has(:valid) after optional input append
-PASS: form child mutation: part-document: :has(:invalid) becomes false after required input removal
 PASS: placeholder child mutation: part-document: :placeholder-shown becomes false after text insert
 PASS: placeholder child mutation: part-document: :not(:placeholder-shown) becomes true after text insert
 PASS: placeholder child mutation: part-document: :placeholder-shown becomes true after text removal
-PASS: placeholder child mutation: part-document: :has(:placeholder-shown) after textarea child append
-PASS: placeholder child mutation: part-document: :has(:not(:placeholder-shown)) after filled textarea child append
 PASS: duplicate descendant invalidation rules merge: document
 PASS: duplicate sibling invalidation rules merge: document
 PASS: duplicate descendant invalidation rules merge: shadow-internal
