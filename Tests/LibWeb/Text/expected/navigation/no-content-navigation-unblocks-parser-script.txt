@@ -1,0 +1,3 @@
+Rendering blocked by the pending script
+Old document resumed rendering
+Parser script did not execute before rendering resumed

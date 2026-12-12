@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const token = `no-content-parser-script-${uniqueID()}`;
+        const script = await server.createEcho("GET", `/${token}.js`, {
+            status: 200,
+            headers: { "Content-Type": "text/javascript" },
+            body: "parent.postMessage('script executed', '*');",
+            wait_for_unblock: token,
+        });
+        const noContent = await server.createEcho("GET", `/${token}-204`, { status: 204, headers: { "Content-Length": "0" } });
+        const source = await server.createEcho("GET", `/${token}.html`, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: `<!DOCTYPE html><head><script>
+                document.addEventListener("readystatechange", () => {
+                    if (document.readyState === "complete" && !document.body) {
+                        document.documentElement.appendChild(document.createElement("body")).textContent = "Old page";
+                    }
+                });
+                addEventListener("message", event => {
+                    if (event.source !== parent)
+                        return;
+                    if (event.data === "navigate")
+                        location.href = ${JSON.stringify(noContent)};
+                    if (event.data === "probe")
+                        requestAnimationFrame(() => parent.postMessage("animation frame", "*"));
+                });
+                requestAnimationFrame(() => parent.postMessage("animation frame", "*"));
+            <\/script><script blocking="render" src="${script}"><\/script></head><body>Old page</body>`,
+        });
+
+        const frame = document.createElement("iframe");
+        let rendered = false;
+        let executed = false;
+        const receive = event => {
+            if (event.source !== frame.contentWindow)
+                return;
+            if (event.data === "animation frame")
+                rendered = true;
+            if (event.data === "script executed")
+                executed = true;
+        };
+        addEventListener("message", receive);
+        frame.src = source;
+        document.body.append(frame);
+        await server.waitForRequest(script);
+        for (let i = 0; i < 3; ++i)
+            await animationFrame();
+        println(rendered ? "FAIL: rendered before navigation" : "Rendering blocked by the pending script");
+
+        frame.contentWindow.postMessage("navigate", "*");
+        await server.waitForRequest(noContent);
+        frame.contentWindow.postMessage("probe", "*");
+        const resumed = await waitForCondition(() => {
+            requestAnimationFrame(() => {});
+            return rendered;
+        }, 120);
+        println(resumed ? "Old document resumed rendering" : "FAIL: old document remained render-blocked");
+        println(executed ? "FAIL: pending parser script executed" : "Parser script did not execute before rendering resumed");
+        removeEventListener("message", receive);
+        frame.remove();
+        await fetch(`${server.baseURL}/unblock/${token}`);
+    });
+</script>

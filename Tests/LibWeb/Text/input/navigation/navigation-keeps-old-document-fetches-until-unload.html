@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const id = uniqueID();
+        const headers = { "Cache-Control": "no-store", "Content-Type": "text/html" };
+        const pendingToken = `old-document-fetch-${id}`;
+        const unloadToken = `old-document-fetch-unload-${id}`;
+        const destinationToken = `old-document-fetch-destination-${id}`;
+        const pending = await server.createEcho("GET", `/old-document-fetch-pending-${id}`, {
+            status: 200,
+            headers: { "Cache-Control": "no-store" },
+            body: "done",
+            wait_for_unblock: pendingToken,
+        });
+        const unfinished = (await server.createEcho("GET", `/old-document-fetch-unload-${id}`, {
+            status: 200,
+            headers: { "Cache-Control": "no-store" },
+            body: "done",
+            wait_for_unblock: unloadToken,
+        })) + "?track_disconnect=1";
+        const destination = await server.createEcho("GET", `/old-document-fetch-destination-${id}`, {
+            status: 200,
+            headers,
+            body: `<!DOCTYPE html><script>parent.postMessage("destination loaded", "*");<\/script>`,
+            wait_for_unblock: destinationToken,
+        });
+        const reply = await server.createEcho("GET", `/old-document-fetch-reply-${id}`, {
+            status: 200,
+            headers: { "Cache-Control": "no-store" },
+            body: "ack",
+        });
+        const start = await server.createEcho("GET", `/old-document-fetch-start-${id}`, {
+            status: 200,
+            headers,
+            body: `<!DOCTYPE html><script>
+                fetch("${pending}").then(
+                    () => parent.postMessage("fetch completed", "*"),
+                    error => parent.postMessage(\`fetch rejected with \${error.name}\`, "*"));
+                fetch("${unfinished}");
+                addEventListener("message", async () => {
+                    location.href = "${destination}";
+                    const response = await fetch("${reply}");
+                    parent.postMessage(await response.text(), "*");
+                }, { once: true });
+                parent.postMessage("ready", "*");
+            <\/script>`,
+        });
+
+        const frame = document.createElement("iframe");
+        const messages = [];
+        let messageReceived = () => {};
+        addEventListener("message", event => {
+            if (event.source !== frame.contentWindow)
+                return;
+            messages.push(event.data);
+            messageReceived();
+        });
+        const waitForMessage = async data => {
+            while (!messages.includes(data))
+                await new Promise(resolve => (messageReceived = resolve));
+        };
+
+        frame.src = start;
+        document.body.append(frame);
+        await waitForMessage("ready");
+        await server.waitForRequest(pending);
+        await server.waitForRequest(unfinished);
+
+        frame.contentWindow.postMessage("navigate", "*");
+        await server.waitForRequest(destination);
+        await fetch(`${server.baseURL}/unblock/${pendingToken}`);
+        await waitForMessage("fetch completed");
+        await waitForMessage("ack");
+        println("Both fetches completed before commit");
+        await fetch(`${server.baseURL}/unblock/${destinationToken}`);
+        await waitForMessage("destination loaded");
+        println("Destination loaded");
+        while (!(await fetch(`${server.baseURL}/disconnected/${unloadToken}`)).ok)
+            await timeout(10);
+        println("Unload canceled the remaining fetch");
+    });
+</script>

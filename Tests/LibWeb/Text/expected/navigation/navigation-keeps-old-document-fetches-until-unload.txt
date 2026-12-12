@@ -1,0 +1,3 @@
+Both fetches completed before commit
+Destination loaded
+Unload canceled the remaining fetch
