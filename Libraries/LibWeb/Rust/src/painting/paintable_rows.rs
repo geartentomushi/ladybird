@@ -1157,6 +1157,27 @@ impl LayoutNodeArena {
             .note_box(id, kind, pending_box_limit);
     }
 
+    /// Notes the visual contexts of every box whose offset path references an SVG shape dirty, as that shape may have
+    /// changed.
+    pub(crate) fn note_offset_path_shapes_changed(&mut self) {
+        let boxes: Vec<_> = self
+            .paint_state()
+            .visual_context
+            .offset_path_boxes
+            .iter()
+            .copied()
+            .filter(|&slot| {
+                self.paintable_row_is_populated(slot)
+                    && self
+                        .node_style_if_live(slot)
+                        .is_some_and(crate::painting::visual_context::offset_transform::offset_path_is_url)
+            })
+            .collect();
+        for slot in boxes {
+            self.note_visual_context_box_dirty(slot, VisualContextBoxDirtyKind::StyleValueChange);
+        }
+    }
+
     pub(crate) fn request_full_visual_context_rebuild(&mut self, scope: VisualContextUpdateScope) {
         self.paint_state_mut()
             .visual_context

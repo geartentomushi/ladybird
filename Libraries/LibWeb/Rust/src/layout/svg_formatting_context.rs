@@ -2173,6 +2173,39 @@ impl SvgShapeGeometry {
     }
 }
 
+/// The equivalent path of the SVG geometry element `shape`, in its own user units, with percentages resolved against a
+/// viewport of `viewport_width` by `viewport_height`, and whether that path is a closed loop. Any other element has
+/// none.
+pub(crate) fn svg_geometry_element_equivalent_path(
+    arena: &LayoutNodeArena,
+    shape: crate::css::style::tree::StyleNodeID,
+    viewport_width: CssPixels,
+    viewport_height: CssPixels,
+) -> Option<(libgfx_rust::path::Path, bool)> {
+    let attributes = arena.style_node_svg_attribute_facts(shape);
+    let is_closed_shape = match attributes.geometry_kind {
+        SVG_GEOMETRY_KIND_NONE => return None,
+        SVG_GEOMETRY_KIND_RECT | SVG_GEOMETRY_KIND_CIRCLE | SVG_GEOMETRY_KIND_ELLIPSE | SVG_GEOMETRY_KIND_POLYGON => {
+            true
+        }
+        _ => false,
+    };
+    let style = arena.style_node_style(shape)?;
+    let points = arena.style_node_svg_points(shape);
+    // SAFETY: The engine holds the record the element published while the arena is borrowed.
+    let style = StyleValues::new(unsafe { style.view() });
+    let is_closed = is_closed_shape
+        || (attributes.geometry_kind == SVG_GEOMETRY_KIND_PATH
+            && SvgShapeGeometry::svg_path_shape(style)
+                .and_then(|shape| shape.path.parsed())
+                .is_some_and(crate::svg::ParsedPath::ends_with_close_path));
+    let geometry = SvgShapeGeometry {
+        viewport_width,
+        viewport_height,
+    };
+    Some((geometry.path(attributes, style, points.as_deref()), is_closed))
+}
+
 /// A shape element whose geometry the DOM measures: the shape `geometry` names, the computed style in `payloads`, the
 /// points of a polyline or polygon, and the size of the viewport the element sits in. Only the `geometry_kind` and
 /// `line_*` fields of `geometry` are read.

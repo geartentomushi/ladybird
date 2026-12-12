@@ -240,6 +240,7 @@
 #include <LibWeb/SVG/SVGClipPathElement.h>
 #include <LibWeb/SVG/SVGDecodedImageData.h>
 #include <LibWeb/SVG/SVGElement.h>
+#include <LibWeb/SVG/SVGGeometryElement.h>
 #include <LibWeb/SVG/SVGMaskElement.h>
 #include <LibWeb/SVG/SVGPatternElement.h>
 #include <LibWeb/SVG/SVGResourceDocument.h>
@@ -9188,6 +9189,7 @@ void Document::subtree_was_moved(Badge<DOM::Node>, DOM::Node& subtree, DOM::Node
             if (auto* element = as_if<Element>(node); element && element->id().has_value()) {
                 republish_svg_patterns_inheriting_from(*element->id());
                 svg_resource_id_changed(*element->id());
+                note_offset_path_shape_may_have_changed(*element);
             }
             return TraversalDecision::Continue;
         });
@@ -9219,6 +9221,7 @@ void Document::element_id_changed(Badge<DOM::Element>, GC::Ref<DOM::Element> ele
         republish_svg_patterns_inheriting_from(*new_id);
         svg_resource_id_changed(*new_id);
     }
+    note_offset_path_shape_may_have_changed(element);
 }
 
 void Document::element_with_id_was_added(Badge<DOM::Element>, GC::Ref<DOM::Element> element)
@@ -9237,6 +9240,7 @@ void Document::element_with_id_was_added(Badge<DOM::Element>, GC::Ref<DOM::Eleme
         note_svg_paint_resources_changed();
         republish_svg_patterns_inheriting_from(*id);
         svg_resource_id_changed(*id);
+        note_offset_path_shape_may_have_changed(element);
     }
 }
 
@@ -9252,6 +9256,7 @@ void Document::element_with_id_was_removed(Badge<DOM::Element>, GC::Ref<DOM::Ele
         note_svg_paint_resources_changed();
         republish_svg_patterns_inheriting_from(*id);
         svg_resource_id_changed(*id);
+        note_offset_path_shape_may_have_changed(element);
     }
 }
 
@@ -10551,6 +10556,16 @@ void Document::note_svg_paint_resources_changed()
         return;
     if (Layout::RustFFI::render_state_note_svg_paint_resources_changed(m_layout_node_arena->host()))
         set_needs_accumulated_visual_contexts_update();
+}
+
+// An offset-path url() reads the geometry of the shape element it references as the visual contexts are updated, so
+// the boxes it places follow that shape's changes as well as their own style's.
+void Document::note_offset_path_shape_may_have_changed(Element const& element)
+{
+    if (!m_layout_node_arena || !is<SVG::SVGGeometryElement>(element))
+        return;
+    Layout::RustFFI::render_state_note_offset_path_shapes_changed(m_layout_node_arena->host());
+    set_needs_accumulated_visual_contexts_update();
 }
 
 bool Document::svg_paint_resources_are_as_painted_frame_saw_them() const
