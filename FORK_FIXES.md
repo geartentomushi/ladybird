@@ -1035,7 +1035,7 @@ Status tags:
 
 ## CSSOM & Style Performance
 
-### Support singular `position-visibility` keywords *(Active; PR pending)*
+### [PR #305](https://github.com/geartentomushi/ladybird/pull/305) — Support singular `position-visibility` keywords *(Active)*
 - **Issue**: CSS declarations and Typed OM rejected `anchor-valid` and `anchor-visible`, and computed style returned the obsolete plural default.
 - **Why it existed**: The property grammar and parser still used the old plural spellings.
 - **Fix**: Accept the singular keywords and serialize combinations in grammar order: `anchor-valid anchor-visible no-overflow`.
