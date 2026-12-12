@@ -2881,7 +2881,7 @@ void WebContentPage::descendant_unload_task_complete(Web::HTML::CrossProcessId u
     traversable().did_receive_descendant_unload_task_complete(*this, unload_id, navigable_id);
 }
 
-void WebContentPage::request_navigable_document_abort(Web::HTML::CrossProcessId navigable_id)
+void WebContentPage::request_navigable_document_abort(Web::HTML::CrossProcessId navigable_id, bool abort_fetches)
 {
     auto navigable = traversable().find(navigable_id);
     if (!navigable.has_value() || !holds_container_of(*navigable, "request_navigable_document_abort"sv))
@@ -2889,7 +2889,7 @@ void WebContentPage::request_navigable_document_abort(Web::HTML::CrossProcessId 
     auto endpoint = endpoint_hosting_navigable_represented_by(navigable_id);
     if (!endpoint)
         return;
-    endpoint->async_abort_navigable_document(navigable_id);
+    endpoint->async_abort_navigable_document(navigable_id, abort_fetches);
 }
 
 void WebContentPage::request_navigable_document_unfullscreen(Web::HTML::CrossProcessId navigable_id)

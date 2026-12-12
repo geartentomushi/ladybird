@@ -2052,9 +2052,9 @@ void PageClient::page_did_request_child_navigable_unload(Web::HTML::CrossProcess
     client().async_request_child_navigable_unload(m_id, navigable_id);
 }
 
-void PageClient::page_did_request_remote_document_abort(Web::HTML::CrossProcessId navigable_id)
+void PageClient::page_did_request_remote_document_abort(Web::HTML::CrossProcessId navigable_id, bool abort_fetches)
 {
-    client().async_request_navigable_document_abort(m_id, navigable_id);
+    client().async_request_navigable_document_abort(m_id, navigable_id, abort_fetches);
 }
 
 void PageClient::page_did_request_remote_document_unfullscreen(Web::HTML::CrossProcessId navigable_id)

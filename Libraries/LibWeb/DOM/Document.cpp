@@ -6754,7 +6754,7 @@ void Document::abort_a_document_and_its_descendants(AbortFetches abort_fetches)
         auto* descendant_navigable = as_if<HTML::LocalNavigable>(*navigable);
         if (!descendant_navigable) {
             if (auto* remote_navigable = as_if<HTML::RemoteNavigable>(*navigable); remote_navigable->parent() && is<HTML::LocalNavigable>(*remote_navigable->parent()))
-                page().client().page_did_request_remote_document_abort(remote_navigable->id());
+                page().client().page_did_request_remote_document_abort(remote_navigable->id(), abort_fetches == AbortFetches::Yes);
             continue;
         }
         HTML::queue_global_task(HTML::Task::Source::NavigationAndTraversal, HTML::relevant_settings_object(*descendant_navigable->active_window()), GC::create_function(GC::Heap::the(), GC::captures(*this, descendant_navigable, abort_fetches), [](Document& self, HTML::LocalNavigable* descendant_navigable, AbortFetches abort_fetches) {

@@ -340,7 +340,7 @@ private:
     virtual void page_did_request_history_operation(Web::HTML::CrossProcessId operation_id, Web::HistoryOperationParameters) override;
     virtual void page_did_revoke_history_operation(Web::HTML::CrossProcessId operation_id) override;
     virtual void page_did_request_child_navigable_unload(Web::HTML::CrossProcessId navigable_id) override;
-    virtual void page_did_request_remote_document_abort(Web::HTML::CrossProcessId navigable_id) override;
+    virtual void page_did_request_remote_document_abort(Web::HTML::CrossProcessId navigable_id, bool abort_fetches) override;
     virtual void page_did_request_remote_document_unfullscreen(Web::HTML::CrossProcessId navigable_id) override;
     virtual void page_did_request_container_fullscreen(Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId requesting_navigable_id, Web::Fullscreen::RequestType request_type) override;
     virtual void page_did_request_container_unfullscreen(Web::HTML::CrossProcessId navigable_id) override;
