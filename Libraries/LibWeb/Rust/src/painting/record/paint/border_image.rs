@@ -757,6 +757,9 @@ pub(crate) fn paint_nine_piece_image<O: Observer>(
     } else {
         source
     };
+    if matches!(source, StyleValueData::TransparentImage) {
+        return true;
+    }
     let is_gradient = matches!(
         source,
         StyleValueData::LinearGradient { .. }

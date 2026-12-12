@@ -1035,6 +1035,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### Allow `none` in either `light-dark()` image branch *(Active; PR pending)*
+- **Issue**: Backgrounds and list markers could not use an image in one color scheme and a transparent image in the other.
+- **Why it existed**: The parser expected an image in both branches and rejected the `none` keyword.
+- **Fix**: Accept `none` in either branch and resolve it to a transparent image with no natural size when its color scheme is selected.
+
 ### Keep native widget frames after CSS rollback *(Active; PR pending)*
 - **Issue**: Form controls could lose their native frame when author styles reverted both a logical border property and its physical counterpart.
 - **Why it existed**: The cascade treated an internal default used to reset the pair as an author value that disables native appearance.

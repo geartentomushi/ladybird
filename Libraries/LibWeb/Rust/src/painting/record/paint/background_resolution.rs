@@ -678,6 +678,13 @@ fn resolve_layers<'a, O: Observer>(
             continue;
         }
         let mut intrinsics = layer_image_intrinsics(recorder, &image);
+        if matches!(
+            intrinsics.selected_image_value.unwrap_or(image.value),
+            StyleValueData::TransparentImage
+        ) {
+            transparent_mask_layer(&mut resolved_layers, false);
+            continue;
+        }
         // https://drafts.csswg.org/css-viewport/#zoom-property
         // It also multiplies the natural size of [...] background images [...] by the used value of 'zoom'.
         if zoom != 1.0 {

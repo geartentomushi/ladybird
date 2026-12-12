@@ -490,6 +490,7 @@ pub fn reification_of(value: &RetainedStyleValue) -> Reification {
         StyleValueData::ConicGradient(_)
         | StyleValueData::Image(_)
         | StyleValueData::ImageSet(_)
+        | StyleValueData::TransparentImage
         | StyleValueData::LinearGradient(_)
         | StyleValueData::RadialGradient(_) => return Reification::Image,
         StyleValueData::Angle { unit, value } => return dimension_reification(DimensionType::Angle, *value, *unit),

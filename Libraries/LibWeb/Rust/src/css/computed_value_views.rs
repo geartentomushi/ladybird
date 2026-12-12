@@ -969,17 +969,7 @@ impl<'a> ComputedValuesView<'a> {
             return false;
         };
         let values = values.as_slice();
-        values.len() == 1
-            && matches!(
-                values[0].optional_data(),
-                Some(
-                    StyleValueData::Image { .. }
-                        | StyleValueData::ImageSet { .. }
-                        | StyleValueData::LinearGradient { .. }
-                        | StyleValueData::ConicGradient { .. }
-                        | StyleValueData::RadialGradient { .. }
-                )
-            )
+        values.len() == 1 && values[0].optional_data().is_some_and(StyleValueData::is_image)
     }
 
     #[inline]
@@ -1250,16 +1240,10 @@ impl<'a> ComputedValuesView<'a> {
     /// Whether `list-style-image` names an image, which a list marker then shows instead of its
     /// marker string.
     pub(crate) fn list_style_image_is_set(self) -> bool {
-        matches!(
-            self.inherited_list().list_style_image.data(),
-            Some(
-                StyleValueData::Image { .. }
-                    | StyleValueData::ImageSet { .. }
-                    | StyleValueData::LinearGradient { .. }
-                    | StyleValueData::ConicGradient { .. }
-                    | StyleValueData::RadialGradient { .. }
-            )
-        )
+        self.inherited_list()
+            .list_style_image
+            .data()
+            .is_some_and(StyleValueData::is_image)
     }
 
     #[inline]
