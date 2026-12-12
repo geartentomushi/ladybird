@@ -212,7 +212,7 @@ Status tags:
 
 ## Layout & Rendering
 
-### Follow SVG shapes named by `offset-path: url()` *(Active)*
+### [PR #308](https://github.com/geartentomushi/ladybird/pull/308) — Follow SVG shapes named by `offset-path: url()` *(Active)*
 - **Issue**: An element with `offset-path: url(#shape)` sat at the start of its box instead of moving along the referenced SVG path, rect, circle, ellipse, line, polyline or polygon.
 - **Why it existed**: The offset-path code had no way to look up the referenced SVG element, so every URL acted like an empty path at the origin.
 - **Fix**: Look up the same-document SVG shape and use its geometry as the path. Missing or non-shape targets still use the empty path. When a referenced shape changes, is added or removed, or changes its ID, the elements that use it are placed again.
