@@ -1269,6 +1269,11 @@ Status tags:
 
 ## Loading, Compatibility & Web APIs
 
+### Keep in-flight document fetches alive when a navigation starts *(Active; PR pending)*
+- **Issue**: Starting a navigation (including `navigation.navigate()` across Document-Isolation-Policy contexts or to a 204/205 response) canceled in-flight `fetch()` requests from the current document before the navigation committed, causing WPT `/html/document-isolation-policy/navigate-across-policies.tentative.https.html` to time out.
+- **Why it existed**: After the Dec 7 upstream sync moved navigation starts to the Hub, `LocalNavigable::run_navigation_unload_check()` queued `Document::abort_a_document_and_its_descendants()` fast enough to abort `fetch()` calls issued right after `navigation.navigate()` before the new document even committed or unloaded the old one.
+- **Fix**: Keep in-flight document fetches alive during the navigation-start abort (`AbortFetches::No`, matching Chrome/WebKit and WHATWG HTML #4489) while still stopping the ongoing navigation response body and aborting fetches when the document is actually destroyed during unload.
+
 ### [PR #299](https://github.com/geartentomushi/ladybird/pull/299) — Keep capture device details hidden in fresh iframes *(Active)*
 - **Issue**: A same-origin iframe could see camera and microphone details before it had captured anything.
 - **Why it existed**: The existing-grant shortcut for sites such as Meet also applied to same-origin frames.

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const id = uniqueID();
+        const token = `fetch-survives-navigation-start-${id}`;
+
+        const noContentURL = await server.createEcho("GET", `/no-content-${id}`, {
+            status: 204,
+            headers: { "Access-Control-Allow-Origin": "*" },
+            wait_for: token,
+        });
+        const dataURL = await server.createEcho("GET", `/data-${id}`, {
+            status: 200,
+            headers: { "Content-Type": "text/plain" },
+            body: "ok",
+        });
+        const pageURL = await server.createEcho("GET", `/page-${id}`, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: `<!DOCTYPE html><script>
+                (async () => {
+                    navigation.navigate(${JSON.stringify(noContentURL)});
+                    const response = await fetch(${JSON.stringify(dataURL)});
+                    parent.postMessage(await response.text(), "*");
+                })();
+            </` + `script>`,
+        });
+
+        const frame = document.createElement("iframe");
+        const result = new Promise(resolve => addEventListener("message", event => resolve(event.data), { once: true }));
+        frame.src = pageURL;
+        document.body.append(frame);
+
+        try {
+            println(`fetch result: ${await result}`);
+        } finally {
+            await fetch(`${server.baseURL}/unblock/${token}`);
+            frame.remove();
+        }
+    });
+</script>

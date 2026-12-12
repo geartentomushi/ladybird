@@ -2296,9 +2296,11 @@ void LocalNavigable::run_navigation_unload_check(Utf16String const& navigation_i
             }
 
             // 3. Queue a global task on the navigation and traversal task source given navigable's active window to abort a document and its descendants given navigable's active document.
+            // AD-HOC: Starting a navigation aborts document loading without canceling in-flight document fetches;
+            //         fetches are canceled when the document is destroyed during unload (see https://github.com/whatwg/html/issues/4489).
             queue_global_task(Task::Source::NavigationAndTraversal, relevant_settings_object(*self.active_window()), GC::create_function(self.heap(), GC::captures(self), [](auto& self) {
                 if (auto document = self.active_document())
-                    document->abort_a_document_and_its_descendants();
+                    document->abort_a_document_and_its_descendants(DOM::Document::AbortFetches::No);
             }));
 
             completion_steps->function()(true);
