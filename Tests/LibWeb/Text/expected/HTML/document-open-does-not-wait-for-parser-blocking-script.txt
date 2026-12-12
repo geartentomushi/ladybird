@@ -1,0 +1,1 @@
+Replacement load did not wait for the discarded script

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const token = `discarded-parser-blocking-script-${uniqueID()}`;
+        const script = await server.createEcho("GET", `/${token}.js`, {
+            status: 200,
+            headers: { "Content-Type": "text/javascript" },
+            body: "",
+            wait_for_unblock: token,
+        });
+
+        const frame = document.createElement("iframe");
+        document.body.append(frame);
+        const child = frame.contentDocument;
+        child.open();
+        child.write(`<script src="${script}"><\/script>`);
+        await server.waitForRequest(script);
+
+        child.open();
+        child.write("<body>Replacement document</body>");
+        let loaded = false;
+        frame.contentWindow.addEventListener("load", () => { loaded = true; }, { once: true });
+        child.close();
+
+        println(await waitForCondition(() => loaded, 120)
+            ? "Replacement load did not wait for the discarded script"
+            : "FAIL: replacement load waited for the discarded script");
+        frame.remove();
+        await fetch(`${server.baseURL}/unblock/${token}`);
+    });
+</script>

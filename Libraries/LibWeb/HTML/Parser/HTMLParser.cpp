@@ -2291,10 +2291,12 @@ void HTMLParser::abort(UpdateReadiness update_readiness)
     // FIXME: 6. If the parser's fragment context element is non-null (fragment case):
     //           1. For each script element script of the stack of open elements, set script's already started to true,
     //              its parser document to null, and its intended document to null.
+    //           2. Set the parser's Document's pending parsing-blocking script to null.
 
     // NB: These scripts can no longer execute to unblock rendering, even if their fetches complete.
-    if (m_document->has_pending_parsing_blocking_script())
-        m_document->take_pending_parsing_blocking_script({}).as_element().unblock_rendering();
+    // Keep them in the queues so document.open() can release their load-event delayers before discarding them.
+    if (auto* script = m_document->pending_parsing_blocking_script())
+        script->as_element().unblock_rendering();
     for (auto& script : m_document->scripts_to_execute_when_parsing_has_finished())
         script->unblock_rendering();
 
