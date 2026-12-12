@@ -6731,12 +6731,10 @@ void Document::abort(AbortFetches abort_fetches)
         make_unsalvageable("parser-aborted"_utf16);
     }
 
-    // NB: Stopped fetches discard their completion tasks, so their elements cannot release rendering themselves.
-    if (abort_fetches == AbortFetches::Yes) {
-        while (!m_render_blocking_elements.is_empty()) {
-            auto element = *m_render_blocking_elements.begin();
-            element->unblock_rendering();
-        }
+    // NB: Stopped fetches and an aborted parser discard their completion tasks, so their elements cannot release rendering themselves.
+    while (!m_render_blocking_elements.is_empty()) {
+        auto element = *m_render_blocking_elements.begin();
+        element->unblock_rendering();
     }
 }
 
