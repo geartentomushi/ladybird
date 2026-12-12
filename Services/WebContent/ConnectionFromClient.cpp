@@ -965,7 +965,7 @@ void ConnectionFromClient::continue_child_navigable_destruction(Web::PageId page
 }
 
 // https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document-and-its-descendants
-void ConnectionFromClient::abort_navigable_document(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id)
+void ConnectionFromClient::abort_navigable_document(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, bool abort_fetches)
 {
     auto page = this->page(page_id);
     if (!page.has_value())
@@ -974,8 +974,10 @@ void ConnectionFromClient::abort_navigable_document(Web::PageId page_id, Web::HT
     if (!navigable || !navigable->active_window())
         return;
 
+    auto abort_fetches_mode = abort_fetches ? Web::DOM::Document::AbortFetches::Yes : Web::DOM::Document::AbortFetches::No;
+
     // 3. For each descendantNavigable of descendantNavigables, queue a global task on the navigation and traversal task source given descendantNavigable's active window to perform the following steps:
-    Web::HTML::queue_global_task(Web::HTML::Task::Source::NavigationAndTraversal, navigable->active_window()->relevant_settings_object(), GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *navigable }), [](auto& navigable) {
+    Web::HTML::queue_global_task(Web::HTML::Task::Source::NavigationAndTraversal, navigable->active_window()->relevant_settings_object(), GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *navigable }, abort_fetches_mode), [](auto& navigable, auto abort_fetches_mode) {
         auto document = navigable->active_document();
         if (!document)
             return;
@@ -985,7 +987,7 @@ void ConnectionFromClient::abort_navigable_document(Web::PageId page_id, Web::HT
 
         // 1. Abort descendantNavigable's active document.
         // NB: With its own descendants, hosted here or elsewhere, which the requesting process could not reach.
-        document->abort_a_document_and_its_descendants();
+        document->abort_a_document_and_its_descendants(abort_fetches_mode);
     }));
 }
 

@@ -1256,10 +1256,15 @@ public:
     // https://html.spec.whatwg.org/multipage/document-lifecycle.html#destroy-a-document-and-its-descendants
     void destroy_a_document_and_its_descendants(GC::Ptr<GC::Function<void()>> after_all_destruction = {});
 
+    enum class AbortFetches {
+        No,
+        Yes,
+    };
+
     // https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document
-    void abort();
+    void abort(AbortFetches = AbortFetches::Yes);
     // https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document-and-its-descendants
-    void abort_a_document_and_its_descendants();
+    void abort_a_document_and_its_descendants(AbortFetches = AbortFetches::Yes);
 
     // https://html.spec.whatwg.org/multipage/document-lifecycle.html#unload-a-document
     void unload(GC::Ptr<Document> new_document = nullptr, Optional<UnloadOfReplacedDocument>* unload_of_replaced_document = nullptr);

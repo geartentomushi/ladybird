@@ -51,9 +51,9 @@
 
         frame.src = destination;
         await server.waitForRequest(destination);
-        await fetch(`${server.baseURL}/unblock/${pendingToken}`);
         await fetch(`${server.baseURL}/unblock/${destinationToken}`);
         await waitForMessage("destination loaded");
+        await fetch(`${server.baseURL}/unblock/${pendingToken}`);
         println(messages.join(", "));
     });
 </script>

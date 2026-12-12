@@ -6653,7 +6653,7 @@ void Document::report_container_state_of_child_navigables()
 }
 
 // https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document
-void Document::abort()
+void Document::abort(AbortFetches abort_fetches)
 {
     // 1. Assert: this is running as part of a task queued on document's relevant agent's event loop.
 
@@ -6670,33 +6670,35 @@ void Document::abort()
     if (exchange(m_navigation_cache_mode, HTTP::CacheMode::Default) != HTTP::CacheMode::Default && !is_completely_loaded())
         report_container_state_of_child_navigables();
 
-    auto cancel_fetch = [&](GC::Ptr<Fetch::Infrastructure::FetchController> controller) {
-        if (!controller || !controller->control_block().is_ongoing())
-            return;
-        controller->stop_fetch();
-        canceled_fetch = true;
-    };
+    if (abort_fetches == AbortFetches::Yes) {
+        auto cancel_fetch = [&](GC::Ptr<Fetch::Infrastructure::FetchController> controller) {
+            if (!controller || !controller->control_block().is_ongoing())
+                return;
+            controller->stop_fetch();
+            canceled_fetch = true;
+        };
 
-    // AD-HOC: The fetch group belongs to the document's Window. Once the Window is associated with another document,
-    //         as when the initial about:blank document is replaced, its fetches are not in the context of this document.
-    if (auto window = this->window(); window && window->associated_document_if_any().ptr() == this) {
-        for (auto& fetch_record : relevant_settings_object().fetch_group()) {
-            auto controller = fetch_record.fetch_controller();
-            // AD-HOC: A keepalive fetch outlives the document, as terminating a fetch group leaves its keepalive
-            //         fetches running.
-            if (controller && controller->is_keepalive())
-                continue;
-            cancel_fetch(controller);
-        }
+        // AD-HOC: The fetch group belongs to the document's Window. Once the Window is associated with another document,
+        //         as when the initial about:blank document is replaced, its fetches are not in the context of this document.
+        if (auto window = this->window(); window && window->associated_document_if_any().ptr() == this) {
+            for (auto& fetch_record : relevant_settings_object().fetch_group()) {
+                auto controller = fetch_record.fetch_controller();
+                // AD-HOC: A keepalive fetch outlives the document, as terminating a fetch group leaves its keepalive
+                //         fetches running.
+                if (controller && controller->is_keepalive())
+                    continue;
+                cancel_fetch(controller);
+            }
 
-        for (auto& controller : HTML::relevant_agent(*this).fetch_controller_registry.controllers()) {
-            if (!controller->task_destination().is_for_document(*this))
-                continue;
-            // AD-HOC: A keepalive fetch without a fetch record, such as a violation report, outlives the document, as
-            //         terminating a fetch group leaves its keepalive fetches running.
-            if (controller->is_keepalive())
-                continue;
-            cancel_fetch(controller.ptr());
+            for (auto& controller : HTML::relevant_agent(*this).fetch_controller_registry.controllers()) {
+                if (!controller->task_destination().is_for_document(*this))
+                    continue;
+                // AD-HOC: A keepalive fetch without a fetch record, such as a violation report, outlives the document, as
+                //         terminating a fetch group leaves its keepalive fetches running.
+                if (controller->is_keepalive())
+                    continue;
+                cancel_fetch(controller.ptr());
+            }
         }
     }
 
@@ -6729,7 +6731,7 @@ void Document::abort()
         make_unsalvageable("parser-aborted"_utf16);
     }
 
-    // NB: Stopped fetches discard their completion tasks, so their elements cannot release rendering themselves.
+    // NB: Stopped fetches and an aborted parser discard their completion tasks, so their elements cannot release rendering themselves.
     while (!m_render_blocking_elements.is_empty()) {
         auto element = *m_render_blocking_elements.begin();
         element->unblock_rendering();
@@ -6737,7 +6739,7 @@ void Document::abort()
 }
 
 // https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document-and-its-descendants
-void Document::abort_a_document_and_its_descendants()
+void Document::abort_a_document_and_its_descendants(AbortFetches abort_fetches)
 {
     // FIXME: 1. Assert: this is running as part of a task queued on document's relevant agent's event loop.
 
@@ -6752,16 +6754,16 @@ void Document::abort_a_document_and_its_descendants()
         auto* descendant_navigable = as_if<HTML::LocalNavigable>(*navigable);
         if (!descendant_navigable) {
             if (auto* remote_navigable = as_if<HTML::RemoteNavigable>(*navigable); remote_navigable->parent() && is<HTML::LocalNavigable>(*remote_navigable->parent()))
-                page().client().page_did_request_remote_document_abort(remote_navigable->id());
+                page().client().page_did_request_remote_document_abort(remote_navigable->id(), abort_fetches == AbortFetches::Yes);
             continue;
         }
-        HTML::queue_global_task(HTML::Task::Source::NavigationAndTraversal, HTML::relevant_settings_object(*descendant_navigable->active_window()), GC::create_function(GC::Heap::the(), GC::captures(*this, descendant_navigable), [](Document& self, HTML::LocalNavigable* descendant_navigable) {
+        HTML::queue_global_task(HTML::Task::Source::NavigationAndTraversal, HTML::relevant_settings_object(*descendant_navigable->active_window()), GC::create_function(GC::Heap::the(), GC::captures(*this, descendant_navigable, abort_fetches), [](Document& self, HTML::LocalNavigable* descendant_navigable, AbortFetches abort_fetches) {
             // NOTE: This is not in the spec but we need to abort ongoing navigations in all descendant navigables.
             //       See https://github.com/whatwg/html/issues/9711
             descendant_navigable->stop_ongoing_navigation();
 
             // 1. Abort descendantNavigable's active document.
-            descendant_navigable->active_document()->abort();
+            descendant_navigable->active_document()->abort(abort_fetches);
 
             // 2. If descendantNavigable's active document's salvageable is false, then set document's salvageable to false.
             if (!descendant_navigable->active_document()->m_salvageable)
@@ -6770,7 +6772,7 @@ void Document::abort_a_document_and_its_descendants()
     }
 
     // 4. Abort document.
-    abort();
+    abort(abort_fetches);
 }
 
 // https://html.spec.whatwg.org/multipage/dom.html#active-parser
