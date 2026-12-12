@@ -411,6 +411,7 @@ fn computed_background_layers(style: ComputedValuesView<'_>, facts_owner: NodeSl
     let repeat_items = items(&background.background_repeat);
     let size_items = items(&background.background_size);
 
+    // The image list determines the used layer count. Only these used values repeat or truncate.
     let mut layers = Vec::with_capacity(image_items.len());
     for (index, image_item) in image_items.iter().enumerate() {
         let StyleValueData::RepeatStyle { repeat_x, repeat_y } = cycled(&repeat_items, index) else {

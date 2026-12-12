@@ -8162,6 +8162,59 @@ fn combine_text_decoration_insets(
     })
 }
 
+fn combine_repeatable_values(
+    from: &StyleValueData,
+    to: &StyleValueData,
+    mut combine: impl FnMut(&StyleValueData, &StyleValueData) -> AnimationValueResult,
+) -> AnimationValueResult {
+    fn list(value: &StyleValueData) -> Option<(&[RetainedStyleValueData], u8, bool)> {
+        match value {
+            StyleValueData::ValueList {
+                values,
+                separator,
+                collapsible,
+            } => Some((values.as_slice(), *separator, *collapsible)),
+            _ => None,
+        }
+    }
+
+    let from_list = list(from);
+    let to_list = list(to);
+    let Some((_, separator, collapsible)) = from_list.or(to_list) else {
+        return combine(from, to);
+    };
+    let from_length = from_list.map_or(1, |(values, _, _)| values.len());
+    let to_length = to_list.map_or(1, |(values, _, _)| values.len());
+    let list_size = if from_length == 0 || to_length == 0 {
+        0
+    } else {
+        let mut a = from_length;
+        let mut b = to_length;
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        let Some(size) = (from_length / a).checked_mul(to_length) else {
+            return handled_without_value();
+        };
+        size
+    };
+
+    let mut values = Vec::with_capacity(list_size);
+    for index in 0..list_size {
+        let from = from_list.map_or(from, |(values, _, _)| values[index % from_length].data());
+        let to = to_list.map_or(to, |(values, _, _)| values[index % to_length].data());
+        let Some(value) = combine(from, to).into_value() else {
+            return handled_without_value();
+        };
+        values.push(value);
+    }
+    owned(StyleValueData::ValueList {
+        values: RetainedStyleValueDataList::from_retained_values(values),
+        separator,
+        collapsible,
+    })
+}
+
 pub(crate) fn interpolate_value(
     context: Option<&FfiAnimationContext>,
     property_id: u16,
@@ -8291,73 +8344,18 @@ pub(crate) fn interpolate_value(
         // Same as by computed value except that if the two lists have differing numbers of items, they are first repeated to the least common multiple number of items.
         // Each item is then combined by computed value.
         // If a pair of values cannot be combined or if any component value uses discrete animation, then the property values combine as discrete.
-        let from_list = match from {
-            StyleValueData::ValueList {
-                values,
-                separator,
-                collapsible,
-            } => Some((values.as_slice(), *separator, *collapsible)),
-            _ => None,
+        let ranges = if is_stroke_dasharray {
+            STROKE_DASHARRAY_RANGES
+        } else {
+            &[]
         };
-        let to_list = match to {
-            StyleValueData::ValueList {
-                values,
-                separator,
-                collapsible,
-            } => Some((values.as_slice(), *separator, *collapsible)),
-            _ => None,
-        };
-        if from_list.is_none() && to_list.is_none() {
-            let result = interpolate_scalar_value(property_id, from, to, delta, &[]);
-            if result.handled && result.value.is_some() {
-                return result;
-            }
-            return discrete_value(context, from, to, delta);
-        }
-
-        let (separator, collapsible) = from_list
-            .map(|(_, separator, collapsible)| (separator, collapsible))
-            .or_else(|| to_list.map(|(_, separator, collapsible)| (separator, collapsible)))
-            .expect("at least one repeatable value is a list");
-        let from_length = from_list.map_or_else(|| to_list.unwrap().0.len(), |(values, _, _)| values.len());
-        let to_length = to_list.map_or_else(|| from_list.unwrap().0.len(), |(values, _, _)| values.len());
-        if from_length == 0 || to_length == 0 {
-            return owned(StyleValueData::ValueList {
-                values: RetainedStyleValueDataList::from_retained_values(Vec::new()),
-                separator,
-                collapsible,
-            });
-        }
-
-        let mut a = from_length;
-        let mut b = to_length;
-        while b != 0 {
-            (a, b) = (b, a % b);
-        }
-        let Some(list_size) = (from_length / a).checked_mul(to_length) else {
-            return discrete_value(context, from, to, delta);
-        };
-
-        let mut values = Vec::with_capacity(list_size);
-        for index in 0..list_size {
-            let from_value = from_list.map_or(from, |(values, _, _)| values[index % from_length].data());
-            let to_value = to_list.map_or(to, |(values, _, _)| values[index % to_length].data());
-            let ranges = if is_stroke_dasharray {
-                STROKE_DASHARRAY_RANGES
-            } else {
-                &[]
-            };
-            let result = interpolate_scalar_value(property_id, from_value, to_value, delta, ranges);
-            let Some(result_value) = result.into_value() else {
-                return discrete_value(context, from, to, delta);
-            };
-            values.push(result_value);
-        }
-        return owned(StyleValueData::ValueList {
-            values: RetainedStyleValueDataList::from_retained_values(values),
-            separator,
-            collapsible,
+        let result = combine_repeatable_values(from, to, |from, to| {
+            interpolate_scalar_value(property_id, from, to, delta, ranges)
         });
+        if result.handled && result.value.is_some() {
+            return result;
+        }
+        return discrete_value(context, from, to, delta);
     }
     if animation_type == ANIMATION_TYPE_CUSTOM
         && property_id == crate::css::property_metadata::property_id::FONT_STYLE
@@ -8654,6 +8652,10 @@ fn composite_batch_value<'a>(
             crate::css::calc::add_calc_size_calculations,
         )
         .map_or_else(|| composite_scalar_value(underlying, animated, operation), owned)
+    } else if property_animation_type(property_id) == ANIMATION_TYPE_REPEATABLE_LIST {
+        combine_repeatable_values(underlying, animated, |underlying, animated| {
+            composite_scalar_value(underlying, animated, operation)
+        })
     } else {
         composite_scalar_value(underlying, animated, operation)
     };
@@ -10635,6 +10637,22 @@ mod tests {
         };
         assert!(matches!(values.as_slice()[0].data(), StyleValueData::Number { value } if *value == 15.0));
         assert!(matches!(values.as_slice()[1].data(), StyleValueData::Number { value } if *value == 20.0));
+    }
+
+    #[test]
+    fn adds_repeatable_lists_with_different_lengths() {
+        let property = crate::css::property_metadata::property_id::BACKGROUND_SIZE;
+        let underlying = parsed(property, "10px 20px, 30px 40px");
+        let animated = parsed(property, "1px 2px, 3px 4px, 5px 6px");
+        let result = composite_batch_value(
+            &animation_context(true),
+            property,
+            &underlying,
+            &animated,
+            FfiCompositeOperation::Add,
+        );
+        let text = String::from_utf16(&crate::css::serialize::serialize_style_value_to_utf16(result.data())).unwrap();
+        assert_eq!(text, "11px 22px, 33px 44px, 15px 26px, 31px 42px, 13px 24px, 35px 46px");
     }
 
     #[test]

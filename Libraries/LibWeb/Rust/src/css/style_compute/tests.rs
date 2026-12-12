@@ -874,7 +874,6 @@ fn svg_axis_case(svg: bool, vertical: bool) -> [f64; 3] {
                 &mut results,
                 &mut color_scheme,
                 false,
-                false,
                 None,
             );
         }
@@ -1010,7 +1009,6 @@ fn font_phase_axis_case(
                         None,
                         &mut results,
                         &mut color_scheme,
-                        false,
                         false,
                         None,
                     );

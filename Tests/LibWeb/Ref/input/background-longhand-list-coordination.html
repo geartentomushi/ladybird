@@ -1,0 +1,17 @@
+<!doctype html>
+<link rel="match" href="../expected/background-longhand-list-coordination-ref.html">
+<style>
+    div {
+        width: 100px;
+        height: 60px;
+        border: 4px solid transparent;
+        padding: 10px;
+        background-color: green;
+        background-image: linear-gradient(red, red), linear-gradient(blue, blue), linear-gradient(yellow, yellow);
+        background-position: left top, center top, right top, left bottom;
+        background-clip: padding-box, content-box;
+        background-size: 20px 30px, 30px 20px;
+        background-repeat: no-repeat;
+    }
+</style>
+<div></div>

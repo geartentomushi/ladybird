@@ -1,0 +1,10 @@
+background-attachment: local, fixed
+background-clip: content-box, padding-box
+background-origin: border-box, content-box
+background-position: 20px 40px, 50% 25%
+background-position-x: 20px, 50%
+background-position-y: 40px, 25%
+background-repeat: no-repeat, repeat-x
+background-size: 20px 40px, cover
+After changing the image list: 20px 40px, cover
+Single value with three images: contain

@@ -2668,12 +2668,8 @@ fn property_has_dedicated_compute_rule(property_id: u16) -> bool {
         property_id,
         prop::_WEBKIT_TEXT_STROKE_WIDTH
             | prop::ANIMATION_NAME
-            | prop::BACKGROUND_ATTACHMENT
-            | prop::BACKGROUND_CLIP
-            | prop::BACKGROUND_ORIGIN
             | prop::BACKGROUND_POSITION_X
             | prop::BACKGROUND_POSITION_Y
-            | prop::BACKGROUND_REPEAT
             | prop::BACKGROUND_SIZE
             | prop::BORDER_BOTTOM_WIDTH
             | prop::BORDER_LEFT_WIDTH
@@ -2702,31 +2698,6 @@ fn property_has_dedicated_compute_rule(property_id: u16) -> bool {
             | prop::TRANSFORM_ORIGIN
             | prop::ZOOM
     )
-}
-
-/// Repeats a coordinated list to the background layer count. The outer option
-/// rejects non-list or empty values, while the inner option preserves the
-/// original allocation when its length already matches.
-#[allow(clippy::arc_with_non_send_sync)]
-fn repeat_style_value_list_to_n_elements(value: &StyleValueData, count: usize) -> Option<Option<StyleValueArc>> {
-    let StyleValueData::ValueList { values, separator, .. } = value else {
-        return None;
-    };
-    let values = values.as_slice();
-    if values.len() == count {
-        return Some(None);
-    }
-    if values.is_empty() {
-        return None;
-    }
-    let repeated_values = (0..count)
-        .map(|index| values[index % values.len()].clone_retained())
-        .collect();
-    Some(Some(StyleValueArc::new(StyleValueData::ValueList {
-        values: RetainedStyleValueDataList::from_retained_values(repeated_values),
-        separator: *separator,
-        collapsible: true,
-    })))
 }
 
 /// https://drafts.csswg.org/css-animations-1/#animation-name
@@ -2997,10 +2968,9 @@ pub(crate) fn property_computation_order_for_phase(phase: u8) -> &'static [u16] 
     }
 }
 
-/// The longhands a partial drive evaluates in one phase: the selected ones, the inputs every drive
-/// evaluates, and the background layer longhands when background-image is selected, in computation
-/// order. A partial drive selects few longhands, so this is much shorter than the phase's order.
-fn partial_drive_phase_order(phase: u8, words: &[u64], background_image_is_selected: bool) -> SmallVec<[u16; 48]> {
+/// The longhands a partial drive evaluates in one phase: the selected ones and the inputs every drive
+/// evaluates, in computation order. A partial drive selects few longhands, so this is much shorter than the phase's order.
+fn partial_drive_phase_order(phase: u8, words: &[u64]) -> SmallVec<[u16; 48]> {
     use crate::css::property_metadata::{
         FIRST_LONGHAND_PROPERTY_ID, NUMBER_OF_LONGHAND_PROPERTIES, property_id as prop,
     };
@@ -3046,11 +3016,6 @@ fn partial_drive_phase_order(phase: u8, words: &[u64], background_image_is_selec
     }
     for property_id in REQUIRED_DRIVER_INPUTS {
         offer(property_id);
-    }
-    if background_image_is_selected {
-        for property_id in BACKGROUND_LAYER_LONGHANDS {
-            offer(property_id);
-        }
     }
     order.sort_unstable_by_key(|&property_id| (!belongs_first(property_id), rank_of(property_id)));
     order.dedup();
@@ -3148,20 +3113,6 @@ fn store_computed_value(writer: &mut GroupValuesWriter<'_>, entry: ComputedStore
     };
     writer.set_computed(entry.property_id, computed);
 }
-
-/// The background longhands whose lists are coordinated with the number of background-image layers when they compute.
-pub(crate) const BACKGROUND_LAYER_LONGHANDS: [u16; 7] = {
-    use crate::css::property_metadata::property_id as prop;
-    [
-        prop::BACKGROUND_ATTACHMENT,
-        prop::BACKGROUND_CLIP,
-        prop::BACKGROUND_ORIGIN,
-        prop::BACKGROUND_POSITION_X,
-        prop::BACKGROUND_POSITION_Y,
-        prop::BACKGROUND_REPEAT,
-        prop::BACKGROUND_SIZE,
-    ]
-};
 
 /// https://drafts.csswg.org/css-viewport/#zoom-property
 /// The used value of a computed zoom: a 0 value is treated as if it was 1.
@@ -3423,7 +3374,6 @@ pub(crate) unsafe fn drive_property_computation(
     results: &mut LonghandDriverResults,
     effective_color_scheme: &mut i16,
     coordinate_overflow_keywords: bool,
-    preserve_background_lists: bool,
     animation_svg_box: Option<bool>,
 ) {
     use crate::css::property_metadata::{
@@ -3503,8 +3453,6 @@ pub(crate) unsafe fn drive_property_computation(
     // The computed math-depth, remembered for the font-size rule. A partial font restyle
     // may reuse the value already stored in the working table instead.
     let mut computed_math_depth: Option<i32> = None;
-    // The background-image list length, for the coordinated background properties.
-    let mut background_image_list_length: Option<usize> = None;
     // Logical properties use the computed writing mode and direction to find their physical counterparts.
     let mut computed_writing_mode = writer.get(prop::WRITING_MODE).and_then(|value| match value.data() {
         StyleValueData::Keyword { keyword } => keyword_to_writing_mode(*keyword),
@@ -3522,22 +3470,14 @@ pub(crate) unsafe fn drive_property_computation(
         let property_index = usize::from(property_id - crate::css::property_metadata::FIRST_LONGHAND_PROPERTY_ID);
         computed_property_words.is_some_and(|words| words[property_index / 64] & (1 << (property_index % 64)) != 0)
     };
-    // NB: The background layer longhands are coordinated with the number of background-image layers as they compute,
-    //     so a drive that evaluates background-image again evaluates them again as well.
-    let background_image_is_selected = is_selected(prop::BACKGROUND_IMAGE);
-    let partial_order =
-        computed_property_words.map(|words| partial_drive_phase_order(phase, words, background_image_is_selected));
+    let partial_order = computed_property_words.map(|words| partial_drive_phase_order(phase, words));
     let computation_order = partial_order.as_deref().unwrap_or(computation_order);
 
     for &property_id in computation_order {
         let required_driver_input = is_required_driver_input(property_id);
-        let property_is_selected = is_selected(property_id)
-            || (background_image_is_selected && BACKGROUND_LAYER_LONGHANDS.contains(&property_id));
+        let property_is_selected = is_selected(property_id);
         if !required_driver_input && !property_is_selected && computed_property_words.is_some() {
             continue;
-        }
-        if BACKGROUND_LAYER_LONGHANDS.contains(&property_id) {
-            writer.set_uncoordinated_background_value(property_id, None);
         }
         set_longhand_bit(&mut evaluated_words, property_id);
         results.longhand_evaluations = results
@@ -3832,11 +3772,6 @@ pub(crate) unsafe fn drive_property_computation(
             // An inherited or initial math-depth is already computed and skips the
             // cascaded-value computation rule, but font-size still consumes it.
             computed_math_depth = Some(*value);
-        }
-        if inherited_property_id == crate::css::property_metadata::property_id::BACKGROUND_IMAGE
-            && let StyleValueData::ValueList { values, .. } = value_data
-        {
-            background_image_list_length = Some(values.as_slice().len());
         }
         if let StyleValueData::Keyword { keyword } = value_data {
             if property_id == crate::css::property_metadata::property_id::WRITING_MODE {
@@ -4299,58 +4234,12 @@ pub(crate) unsafe fn drive_property_computation(
                     // identifiers, whose absolutization is the identity.
                     NativeValue::Unchanged
                 }
-                (
-                    None,
-                    prop::BACKGROUND_ATTACHMENT
-                    | prop::BACKGROUND_CLIP
-                    | prop::BACKGROUND_ORIGIN
-                    | prop::BACKGROUND_POSITION_X
-                    | prop::BACKGROUND_POSITION_Y
-                    | prop::BACKGROUND_REPEAT
-                    | prop::BACKGROUND_SIZE,
-                ) => {
-                    // NB: The background properties are coordinated at compute time rather
-                    //     than use time, unlike other coordinating list property groups.
-                    let declared_count = match value_data {
-                        StyleValueData::ValueList { values, .. } if preserve_background_lists => {
-                            Some(values.as_slice().len())
-                        }
-                        _ => None,
-                    };
-                    let layer_count = declared_count
-                        .or(background_image_list_length)
-                        .or_else(|| {
-                            writer.get(prop::BACKGROUND_IMAGE).and_then(|value| match value.data() {
-                                StyleValueData::ValueList { values, .. } => Some(values.as_slice().len()),
-                                _ => None,
-                            })
-                        })
-                        .expect("background-image must be a computed value list");
+                (None, prop::BACKGROUND_POSITION_X | prop::BACKGROUND_POSITION_Y | prop::BACKGROUND_SIZE) => {
                     let resolution_context =
                         length_resolution_context.expect("background lists require a length resolution context");
-                    let full = match absolutize_for_rule(
-                        value_data,
-                        resolution_context,
-                        current_effective_color_scheme,
-                        results,
-                    ) {
-                        Absolutized::Unchanged => match &externally_absolutized {
-                            Some(value) => std::borrow::Cow::Owned(RetainedStyleValueData::from_arc(value.clone())),
-                            None => std::borrow::Cow::Borrowed(value),
-                        },
-                        Absolutized::Changed(value) => {
-                            std::borrow::Cow::Owned(RetainedStyleValueData::from_arc(value.into_arc()))
-                        }
-                    };
-                    let excess = matches!(full.data(), StyleValueData::ValueList { values, .. } if values.as_slice().len() > layer_count);
-                    writer.set_uncoordinated_background_value(property_id, excess.then(|| full.clone().into_owned()));
-                    match repeat_style_value_list_to_n_elements(full.data(), layer_count) {
-                        Some(None) => match full {
-                            std::borrow::Cow::Borrowed(_) => NativeValue::Unchanged,
-                            std::borrow::Cow::Owned(value) => NativeValue::StyleValue(value.into_arc()),
-                        },
-                        Some(Some(value)) => NativeValue::StyleValue(value),
-                        None => unsupported(),
+                    match absolutize_for_rule(value_data, resolution_context, current_effective_color_scheme, results) {
+                        Absolutized::Unchanged => NativeValue::Unchanged,
+                        Absolutized::Changed(value) => NativeValue::StyleValue(value.into_arc()),
                     }
                 }
                 (Some(_), prop::ANIMATION_NAME)
@@ -4849,13 +4738,6 @@ pub(crate) fn value_computes_directly(
     if !computes_directly(property_id) || computes_in_font_phases(property_id) {
         return false;
     }
-    // The background layer longhands coordinate with the number of background-image layers,
-    // which is the identity only where every one of them holds a single layer.
-    if matches!(data, StyleValueData::ValueList { values, .. } if values.as_slice().len() != 1)
-        && (property_id == prop::BACKGROUND_IMAGE || BACKGROUND_LAYER_LONGHANDS.contains(&property_id))
-    {
-        return false;
-    }
     let Some(dependencies) = prepared_dependencies.or_else(|| try_external_value_dependencies(data)) else {
         return false;
     };
@@ -4909,11 +4791,6 @@ pub(crate) fn computes_directly(property_id: u16) -> bool {
 
 fn longhand_computes_directly(property_id: u16) -> bool {
     use crate::css::property_metadata::property_id as prop;
-    // The background layer longhands coordinate with the number of background-image layers, which
-    // the direct computation checks for itself.
-    if property_id == prop::BACKGROUND_IMAGE || BACKGROUND_LAYER_LONGHANDS.contains(&property_id) {
-        return true;
-    }
     // A line's width computes to its length snapped as a border width, which the direct
     // computation does as the drive does; what its style makes of it is the groups' to say.
     if is_line_width(property_id) {
@@ -6685,7 +6562,6 @@ unsafe fn create_document_style_record(
                     &mut results,
                     &mut effective_color_scheme,
                     true,
-                    false,
                     None,
                 );
             }
@@ -6760,7 +6636,6 @@ fn compute_animation_keyframe_longhands(
     environment: &FfiStyleComputationEnvironment,
     length_contexts: &FfiAnimationLengthContexts,
     custom_property_values: &[Option<RetainedStyleValueData>],
-    preserve_background_lists: bool,
 ) -> AnimationKeyframeLonghands {
     use crate::css::property_metadata::{
         FIRST_LONGHAND_PROPERTY_ID, LAST_LONGHAND_PROPERTY_ID, NUMBER_OF_LONGHAND_PROPERTIES,
@@ -6815,10 +6690,9 @@ fn compute_animation_keyframe_longhands(
         // The keyframe drive reads only the selected longhands and the coordination inputs
         // seeded below. Starting from the underlying table would retain and release every
         // unrelated longhand for every keyframe on every animation sample.
-        let seeded: SmallVec<[(u16, RetainedStyleValueData); 4]> = [
+        let seeded: SmallVec<[(u16, RetainedStyleValueData); 3]> = [
             property_id::_WEBKIT_BOX_ORIENT,
             property_id::CONTINUE,
-            property_id::BACKGROUND_IMAGE,
             // https://drafts.csswg.org/css-viewport/#zoom-property
             // NB: The keyframe lengths are zoomed by the element's zoom, as its own lengths are.
             property_id::ZOOM,
@@ -6948,7 +6822,6 @@ fn compute_animation_keyframe_longhands(
                         &mut results,
                         &mut effective_color_scheme,
                         false,
-                        preserve_background_lists,
                         animation_svg_box,
                     );
                 }
@@ -7442,39 +7315,14 @@ pub unsafe extern "C" fn rust_compute_css_keyframe_values(
             &environment,
             &length_contexts,
             &[],
-            true,
         )
         .values
     });
     for (property, value) in resolved.properties.iter().zip(&values) {
-        let coordinated = sample
+        let underlying = sample
             .longhands
             .handle(property.physical_property_id)
             .expect("an animated longhand has an underlying value");
-        let underlying = sample
-            .longhands
-            .uncoordinated_background_value(property.physical_property_id)
-            .unwrap_or(coordinated);
-        let mut reflected = value.clone();
-        // AD-HOC: Computed keyframe values need not have the underlying background list's length. For web
-        // compatibility, reflection preserves underlying layers beyond a shorter keyframe declaration.
-        if BACKGROUND_LAYER_LONGHANDS.contains(&property.physical_property_id)
-            && let StyleValueData::ValueList {
-                values: declared,
-                separator,
-                collapsible,
-            } = value.data()
-            && let StyleValueData::ValueList { values: base, .. } = coordinated.data()
-            && declared.as_slice().len() < base.as_slice().len()
-        {
-            let mut items = declared.as_slice().to_vec();
-            items.extend_from_slice(&base.as_slice()[items.len()..]);
-            reflected = RetainedStyleValueData::from_owned(StyleValueData::ValueList {
-                values: crate::css::style_value::RetainedStyleValueDataList::from_retained_values(items),
-                separator: *separator,
-                collapsible: *collapsible,
-            });
-        }
         // SAFETY: The callback and underlying value are live for this call.
         unsafe {
             emit(
@@ -7490,7 +7338,7 @@ pub unsafe extern "C" fn rust_compute_css_keyframe_values(
                 context,
                 property.keyframe_index,
                 property.physical_property_id,
-                reflected.pointer(),
+                value.pointer(),
             );
         };
     }
@@ -8071,7 +7919,6 @@ fn finish_animation_sample(
         &environment,
         length_contexts,
         &custom_values,
-        false,
     );
     result.depends_on_viewport_metrics = computed_keyframes.depends_on_viewport_metrics;
     result.font_metrics_depend_on_viewport_metrics = computed_keyframes.font_metrics_depend_on_viewport_metrics;
