@@ -39,5 +39,13 @@
         child.style.backgroundSize = "contain";
         child.style.backgroundImage = "none, none, none";
         println(`Single value with three images: ${computed.backgroundSize}`);
+
+        child.style.backgroundImage = "none, none, none, none";
+        child.style.backgroundPositionX = "10px, 20px";
+        child.style.backgroundPositionY = "1px, 2px, 3px";
+        println(`Inline mismatched position: ${JSON.stringify(child.style.backgroundPosition)}`);
+        println(`Computed mismatched position: ${JSON.stringify(computed.backgroundPosition)}`);
+        println(`Computed position axes: ${computed.backgroundPositionX} / ${computed.backgroundPositionY}`);
+        println(`Computed background with four layers: ${computed.background}`);
     });
 </script>

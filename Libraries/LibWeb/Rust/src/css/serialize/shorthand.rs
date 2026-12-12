@@ -408,7 +408,10 @@ pub(super) fn serialize(
         property_id::BACKGROUND_POSITION => {
             let x = get(property_id::BACKGROUND_POSITION_X);
             let y = get(property_id::BACKGROUND_POSITION_Y);
-            let count = layer_count(x).max(layer_count(y));
+            let count = layer_count(x);
+            if layer_count(y) != count {
+                return;
+            }
             for index in 0..count {
                 if index != 0 {
                     sink.push_ascii(", ");
