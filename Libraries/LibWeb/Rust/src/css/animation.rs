@@ -8162,6 +8162,8 @@ fn combine_text_decoration_insets(
     })
 }
 
+const MAX_EXPANDED_REPEATABLE_LIST_LENGTH: usize = 10_000;
+
 fn combine_repeatable_values(
     from: &StyleValueData,
     to: &StyleValueData,
@@ -8199,7 +8201,13 @@ fn combine_repeatable_values(
         size
     };
 
-    let mut values = Vec::with_capacity(list_size);
+    if list_size > MAX_EXPANDED_REPEATABLE_LIST_LENGTH && list_size > from_length.max(to_length) {
+        return handled_without_value();
+    }
+    let mut values = Vec::new();
+    if values.try_reserve_exact(list_size).is_err() {
+        return handled_without_value();
+    }
     for index in 0..list_size {
         let from = from_list.map_or(from, |(values, _, _)| values[index % from_length].data());
         let to = to_list.map_or(to, |(values, _, _)| values[index % to_length].data());
@@ -10653,6 +10661,23 @@ mod tests {
         );
         let text = String::from_utf16(&crate::css::serialize::serialize_style_value_to_utf16(result.data())).unwrap();
         assert_eq!(text, "11px 22px, 33px 44px, 15px 26px, 31px 42px, 13px 24px, 35px 46px");
+    }
+
+    #[test]
+    fn falls_back_when_stacked_repeatable_lists_would_expand_past_the_limit() {
+        let property = crate::css::property_metadata::property_id::BACKGROUND_SIZE;
+        let list = |length| parsed(property, &vec!["1px 2px"; length].join(", "));
+        let context = animation_context(true);
+        let mut underlying = list(2);
+        for (length, expected) in [(3, 6), (5, 30), (7, 210), (7, 210), (11, 2310), (13, 13)] {
+            let animated = list(length);
+            let result = composite_batch_value(&context, property, &underlying, &animated, FfiCompositeOperation::Add);
+            let StyleValueData::ValueList { values, .. } = result.data() else {
+                panic!("expected a repeatable value list");
+            };
+            assert_eq!(values.as_slice().len(), expected);
+            underlying = StyleValueArc::new(result.data().clone());
+        }
     }
 
     #[test]
