@@ -1,0 +1,4 @@
+Initial: 45,0 scrollWidth=100
+After lengthening the path: 295,0 scrollWidth=305
+After an earlier non-shape takes the ID: -5,-5 scrollWidth=100
+After the non-shape gives up the ID: 295,0 scrollWidth=305
