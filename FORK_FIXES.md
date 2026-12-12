@@ -1269,7 +1269,7 @@ Status tags:
 
 ## Loading, Compatibility & Web APIs
 
-### [PR pending] — Resolve empty password and federated credential lookups with null *(Active)*
+### [PR #306](https://github.com/geartentomushi/ladybird/pull/306) — Resolve empty password and federated credential lookups with null *(Active)*
 - **Issue**: Login pages such as Facebook and Instagram got an internal error when asking for saved credentials.
 - **Why it existed**: Ladybird treated password and federated credential lookups as unimplemented, even when no credentials were stored.
 - **Fix**: Return `null` for valid empty lookups so sites can fall back to their login forms. WebAuthn is unchanged.
