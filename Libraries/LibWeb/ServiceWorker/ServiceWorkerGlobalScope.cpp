@@ -401,45 +401,49 @@ void ServiceWorkerGlobalScope::dispatch_fetch_event(NonnullRefPtr<Fetch::Infrast
     // FIXME: Use the handle fetch task source.
     HTML::queue_global_task(HTML::Task::Source::Networking, Bindings::main_world_realm(*this).global_object(), GC::create_function(GC::Heap::the(), GC::captures(*this, request, client_id, resulting_client_id, abort_signal, on_response), [](ServiceWorkerGlobalScope& self, NonnullRefPtr<Fetch::Infrastructure::Request>& request, String& client_id, String& resulting_client_id, NonnullRefPtr<FetchEventAbortSignal>& abort_signal, GC::Ref<GC::Function<void(RefPtr<Fetch::Infrastructure::Response>)>>& on_response) {
         auto& realm = Bindings::main_world_realm(self);
-        HTML::TemporaryExecutionContext context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+        // Listener cleanup must be able to checkpoint microtasks while the event is still being dispatched.
+        auto event = [&] {
+            HTML::TemporaryExecutionContext context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
-        // 1. Let requestObject be the result of creating a Request object, given requestForServiceWorker, a new Headers
-        //    object's guard which is "immutable", and workerRealm.
-        auto signal = DOM::AbortSignal::create();
-        abort_signal->follow(*signal, self);
-        GC::Ptr<WebIDL::Promise> preload_response;
-        GC::Ptr<DOM::AbortSignal> preload_signal;
-        GC::Ptr<NavigationPreloadAbortAlgorithm> preload_abort_algorithm;
-        if (request->is_navigation_request() && request->method() == "GET"sv && self.m_registration && self.has_event_listener(EventNames::fetch)) {
-            auto settings = self.m_registration->navigation_preload_settings().state();
-            if (settings.enabled) {
-                preload_signal = MUST(DOM::AbortSignal::create_dependent_abort_signal({ { *signal } }));
-                preload_abort_algorithm = realm.heap().allocate<NavigationPreloadAbortAlgorithm>();
-                preload_response = start_navigation_preload(self, request, *preload_signal, settings.header_value, *preload_abort_algorithm);
-                WebIDL::mark_promise_as_handled(*preload_response);
+            // 1. Let requestObject be the result of creating a Request object, given requestForServiceWorker, a new Headers
+            //    object's guard which is "immutable", and workerRealm.
+            auto signal = DOM::AbortSignal::create();
+            abort_signal->follow(*signal, self);
+            GC::Ptr<WebIDL::Promise> preload_response;
+            GC::Ptr<DOM::AbortSignal> preload_signal;
+            GC::Ptr<NavigationPreloadAbortAlgorithm> preload_abort_algorithm;
+            if (request->is_navigation_request() && request->method() == "GET"sv && self.m_registration && self.has_event_listener(EventNames::fetch)) {
+                auto settings = self.m_registration->navigation_preload_settings().state();
+                if (settings.enabled) {
+                    preload_signal = MUST(DOM::AbortSignal::create_dependent_abort_signal({ { *signal } }));
+                    preload_abort_algorithm = realm.heap().allocate<NavigationPreloadAbortAlgorithm>();
+                    preload_response = start_navigation_preload(self, request, *preload_signal, settings.header_value, *preload_abort_algorithm);
+                    WebIDL::mark_promise_as_handled(*preload_response);
+                }
             }
-        }
-        GC::Ptr<Fetch::Infrastructure::Body> body;
-        if (auto const* request_body = request->body().get_pointer<Fetch::Infrastructure::FetchBody>())
-            body = Fetch::safely_extract_body(realm, request_body->source().value()).body;
-        auto request_object = Fetch::Request::create(request, Fetch::Headers::Guard::Immutable, signal, body);
+            GC::Ptr<Fetch::Infrastructure::Body> body;
+            if (auto const* request_body = request->body().get_pointer<Fetch::Infrastructure::FetchBody>())
+                body = Fetch::safely_extract_body(realm, request_body->source().value()).body;
+            auto request_object = Fetch::Request::create(request, Fetch::Headers::Guard::Immutable, signal, body);
 
-        // 2. Initialize e's type attribute to fetch, its cancelable attribute to true, its request attribute to
-        //    requestObject, its clientId attribute to client's id, and its resultingClientId attribute to reservedClient's
-        //    id if request is a non-subresource request.
-        // FIXME: Set replacesClientId.
-        auto event = FetchEvent::create(realm, EventNames::fetch, { .request = request_object, .client_id = move(client_id), .resulting_client_id = move(resulting_client_id), .replaces_client_id = {}, .preload_response = preload_response });
-        event->set_cancelable(true);
-        event->set_is_trusted(true);
-        if (preload_signal) {
-            event->set_preload_cleanup(GC::create_function(realm.heap(), GC::captures(preload_signal, preload_abort_algorithm, realm), [](auto& preload_signal, auto& abort_algorithm, auto& realm) {
-                if (!abort_algorithm->id.has_value())
-                    return;
-                if (auto stream = abort_algorithm->body_stream; stream && (stream->has_been_locked() || stream->is_disturbed()))
-                    return;
-                preload_signal->signal_abort(JS::js_undefined(), realm.global_object());
-            }));
-        }
+            // 2. Initialize e's type attribute to fetch, its cancelable attribute to true, its request attribute to
+            //    requestObject, its clientId attribute to client's id, and its resultingClientId attribute to reservedClient's
+            //    id if request is a non-subresource request.
+            // FIXME: Set replacesClientId.
+            auto event = FetchEvent::create(realm, EventNames::fetch, { .request = request_object, .client_id = move(client_id), .resulting_client_id = move(resulting_client_id), .replaces_client_id = {}, .preload_response = preload_response });
+            event->set_cancelable(true);
+            event->set_is_trusted(true);
+            if (preload_signal) {
+                event->set_preload_cleanup(GC::create_function(realm.heap(), GC::captures(preload_signal, preload_abort_algorithm, realm), [](auto& preload_signal, auto& abort_algorithm, auto& realm) {
+                    if (!abort_algorithm->id.has_value())
+                        return;
+                    if (auto stream = abort_algorithm->body_stream; stream && (stream->has_been_locked() || stream->is_disturbed()))
+                        return;
+                    preload_signal->signal_abort(JS::js_undefined(), realm.global_object());
+                }));
+            }
+            return event;
+        }();
 
         // 3. Dispatch e at activeWorker's global object.
         self.dispatch_event(event);

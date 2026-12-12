@@ -1,0 +1,7 @@
+Synchronous fetch: from the synchronous listener
+microtask waitUntil(): succeeds
+microtask respondWith(): succeeds
+microtask fetch: from microtask
+timer waitUntil(): throws InvalidStateError
+timer respondWith(): throws InvalidStateError
+timer fetch: from the network

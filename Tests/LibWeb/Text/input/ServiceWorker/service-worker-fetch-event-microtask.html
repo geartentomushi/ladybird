@@ -1,0 +1,84 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const directory = `/service-worker-fetch-microtask-${uniqueID()}`;
+        const scriptURL = await server.createEcho("GET", `${directory}/sw.js`, {
+            status: 200,
+            headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store" },
+            body: `
+                const channel = new BroadcastChannel(${JSON.stringify(directory)});
+                function attempt(callback) {
+                    try {
+                        callback();
+                        return "succeeds";
+                    } catch (error) {
+                        return "throws " + error.name;
+                    }
+                }
+
+                self.addEventListener("fetch", async event => {
+                    const url = new URL(event.request.url);
+                    if (!url.pathname.endsWith("/resource"))
+                        return;
+                    if (url.search === "?sync") {
+                        event.respondWith(new Response("from the synchronous listener"));
+                        return;
+                    }
+                    if (url.search === "?microtask")
+                        await event.preloadResponse;
+                    else if (url.search === "?timer")
+                        await new Promise(resolve => setTimeout(resolve, 0));
+                    else
+                        return;
+
+                    const waitUntil = attempt(() => event.waitUntil(Promise.resolve()));
+                    const respondWith = attempt(() => event.respondWith(new Response("from " + url.search.slice(1))));
+                    channel.postMessage({ waitUntil, respondWith });
+                });
+            `,
+        });
+        const pageURL = await server.createEcho("GET", `${directory}/page.html`, {
+            status: 200,
+            headers: { "Content-Type": "text/html", "Cache-Control": "no-store" },
+            body: "<!doctype html>",
+        });
+        const resourceURL = await server.createEcho("GET", `${directory}/resource`, {
+            status: 200,
+            headers: { "Content-Type": "text/plain", "Cache-Control": "no-store" },
+            body: "from the network",
+        });
+        const scope = new URL(".", scriptURL).href;
+        const registration = await navigator.serviceWorker.register(scriptURL, { scope });
+        const worker = registration.installing || registration.waiting || registration.active;
+        if (worker.state !== "activated")
+            await new Promise(resolve => worker.addEventListener("statechange", () => worker.state === "activated" && resolve()));
+
+        const iframe = document.createElement("iframe");
+        await new Promise(resolve => {
+            iframe.onload = resolve;
+            iframe.src = pageURL;
+            document.body.appendChild(iframe);
+        });
+        await new Promise(resolve => {
+            iframe.onload = resolve;
+            iframe.src = pageURL + "?controlled";
+        });
+
+        const channel = new BroadcastChannel(directory);
+        const fetchText = async mode => (await iframe.contentWindow.fetch(resourceURL + "?" + mode)).text();
+        println("Synchronous fetch: " + await fetchText("sync"));
+        for (const mode of ["microtask", "timer"]) {
+            const result = new Promise(resolve => channel.addEventListener("message", event => resolve(event.data), { once: true }));
+            const response = await fetchText(mode);
+            const { waitUntil, respondWith } = await result;
+            println(mode + " waitUntil(): " + waitUntil);
+            println(mode + " respondWith(): " + respondWith);
+            println(mode + " fetch: " + response);
+        }
+        channel.close();
+        iframe.remove();
+        await registration.unregister();
+    });
+</script>
