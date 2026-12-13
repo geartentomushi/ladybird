@@ -677,8 +677,9 @@ pub(crate) struct Row {
     pub(crate) final_block_size: CssPixels,
     /// The baseline established by the row's baseline-aligned cells, if it has any (see row_baseline).
     pub(crate) baseline: Option<CssPixels>,
-    /// How far below their baseline the row's baseline-aligned cells reach at most (see grow_rows_to_aligned_cells).
-    pub(crate) max_cell_descent: CssPixels,
+    /// How far below their baseline the row's single-row baseline-aligned cells reach at most, which is negative when
+    /// every such cell ends above its baseline (see grow_rows_to_aligned_cells).
+    pub(crate) max_cell_descent: Option<CssPixels>,
     /// The smallest bottom padding and border among the row's cells, which puts the bottom content edge of the lowest
     /// cell (see row_baseline).
     pub(crate) smallest_cell_block_end_offset: Option<CssPixels>,
@@ -697,7 +698,7 @@ impl Row {
             reference_block_size: CssPixels::default(),
             final_block_size: CssPixels::default(),
             baseline: None,
-            max_cell_descent: CssPixels::default(),
+            max_cell_descent: None,
             smallest_cell_block_end_offset: None,
             min_size: CssPixels::default(),
             max_size: CssPixels::default(),
@@ -3125,7 +3126,8 @@ impl<'pass> TableFormattingContext<'pass> {
             );
             // A cell spanning several rows reaches into the rows below, not below the bottom of this one.
             if cell.row_span == 1 {
-                row.max_cell_descent = row.max_cell_descent.max(block_size - cell.baseline);
+                let descent = block_size - cell.baseline;
+                row.max_cell_descent = Some(row.max_cell_descent.map_or(descent, |max| max.max(descent)));
             }
         }
         row.smallest_cell_block_end_offset = Some(
@@ -3432,7 +3434,9 @@ impl<'pass> TableFormattingContext<'pass> {
                 continue;
             }
             if let Some(baseline) = row.baseline {
-                let reach = baseline + row.max_cell_descent;
+                // A cell whose baseline lies below its bottom (such as one whose contents overflow it) reaches only as
+                // far as its bottom once aligned, so its descent counts as negative rather than as zero.
+                let reach = baseline + row.max_cell_descent.unwrap_or_default();
                 let size = block_size(row);
                 *size = (*size).max(reach);
             }
@@ -3801,7 +3805,7 @@ impl<'pass> TableFormattingContext<'pass> {
         if relaid_out_any_cell {
             for row in &mut self.rows {
                 row.baseline = None;
-                row.max_cell_descent = CssPixels::default();
+                row.max_cell_descent = None;
                 row.smallest_cell_block_end_offset = None;
             }
             for cell_index in 0..self.cells.len() {

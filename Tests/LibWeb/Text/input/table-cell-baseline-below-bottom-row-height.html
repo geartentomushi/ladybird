@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<style>
+    body { font: 20px/20px monospace; margin: 0; }
+    .t { display: table; }
+    .t > div { display: table-cell; border: 1px solid; }
+    .inner { display: table-cell; height: 40px; }
+</style>
+<!-- The only cell's baseline comes from an overflowing table, below the cell's bottom edge. -->
+<div class="t" id="single"><div><div style="height: 0"><div class="inner"></div></div></div></div>
+<div class="t" id="sizeContainedBlock"><div><div style="contain: size"><div class="inner"></div></div></div></div>
+<div class="t" id="sizeContainerBlock"><div><div style="container-type: size"><div class="inner"></div></div></div></div>
+<!-- A taller sibling cell still decides the row height. -->
+<div class="t" id="tallerSibling"><div style="height: 10px"><div style="height: 0"><div class="inner"></div></div></div><div><div style="height: 60px"></div></div></div>
+<script src="include.js"></script>
+<script>
+    test(() => {
+        for (const table of document.querySelectorAll(".t"))
+            println(`${table.id}: table=${table.offsetHeight} cell=${table.firstElementChild.offsetHeight}`);
+    });
+</script>
