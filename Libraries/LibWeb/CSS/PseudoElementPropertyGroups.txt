@@ -167,6 +167,7 @@ color
 content
 cursor
 direction
+font-synthesis-position
 hyphens
 letter-spacing
 line-break

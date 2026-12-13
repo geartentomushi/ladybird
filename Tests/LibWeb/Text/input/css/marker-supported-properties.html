@@ -26,6 +26,7 @@
 
         const transitioningMarker = getComputedStyle(transitioned, "::marker");
         println(`Before transition: ${transitioningMarker.listStyleType}`);
+        println(`Marker list-style: ${transitioningMarker.listStyle}`);
         transitioned.classList.add("changed");
         println(`After style change: ${transitioningMarker.listStyleType}`);
         const properties = transitioned.getAnimations({ subtree: true })
