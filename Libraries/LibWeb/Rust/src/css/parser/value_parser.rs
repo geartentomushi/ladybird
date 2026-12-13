@@ -7660,6 +7660,8 @@ mod tests {
             (property_id::BACKGROUND, "border-area border-box", "border-area"),
             (property_id::BACKGROUND, "10px 0% border-area", "10px 0% border-area"),
             (property_id::BACKGROUND, "0% 10px border-area", "0% 10px border-area"),
+            (property_id::BACKGROUND, "right 10px center", "right 10px center"),
+            (property_id::BACKGROUND, "center bottom 20px", "center bottom 20px"),
             (
                 property_id::BACKGROUND,
                 "right 10px top 0% border-area",

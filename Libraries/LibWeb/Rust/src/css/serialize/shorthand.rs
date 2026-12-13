@@ -565,7 +565,7 @@ pub(super) fn serialize(
                         if let StyleValueData::Edge { has_edge, edge, offset } = layer(values[index], entry) {
                             use crate::css::css_enums::position_edge;
                             if *has_edge && *edge == position_edge::CENTER {
-                                sink.push_ascii(if index == 2 { "left 50%" } else { "top 50%" });
+                                sink.push_sink(&texts[index]);
                             } else {
                                 if !has_edge {
                                     sink.push_ascii(if index == 2 { "left " } else { "top " });
