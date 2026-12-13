@@ -46,5 +46,14 @@
         const start = columns.getBoundingClientRect().left;
         const offsets = [...flex.lastChild.children].map(child => child.getBoundingClientRect().left - start);
         println(`fixed-size item overflow: [${sizes}] at [${offsets}]`);
+
+        const balanced = document.createElement("div");
+        balanced.className = "columns";
+        balanced.style = "columns: 3; column-fill: balance; inline-size: 300px; block-size: auto";
+        balanced.innerHTML = '<div class="flex forced" style="max-block-size: 0"><div></div><div></div><div></div></div>';
+        document.body.append(balanced);
+        const balancedStart = balanced.getBoundingClientRect().left;
+        const balancedOffsets = [...balanced.firstChild.children].map(child => child.getBoundingClientRect().left - balancedStart);
+        println(`balanced zero max: ${balanced.getBoundingClientRect().height} at [${balancedOffsets}]`);
     });
 </script>

@@ -6317,7 +6317,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     }
                     let detached = if outcome.flow_root_box_ended {
                         outcome.outgoing.take()
-                    } else if block_container.node == self.run.box_ {
+                    } else if block_container.node == self.run.box_ && fragmentainer.block_size.is_some() {
                         outcome
                             .outgoing
                             .as_ref()
@@ -6352,6 +6352,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                     }
                     if outcome.tallest_unbreakable_block_size > CssPixels::default() {
                         fragmentainer.note_unbreakable_block_size(outcome.tallest_unbreakable_block_size);
+                    }
+                    if available.is_none() && self.column_flex_can_break_inside(node) {
+                        fragmentainer.note_content_block_end(block_start + outcome.content_block_end);
                     }
                     if outcome.overflows {
                         fragmentainer.outcome_mut().overflows = true;
@@ -6989,8 +6992,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             child.geometry.cells = laid_out.cells;
             fragment_facts.breaks.decoration_frame = self.run.pass.frame;
             fragment_facts.breaks.continues_in_next = independent_child_break.is_some();
-            broken_token_of_box = independent_child_break
-                .filter(|_| block_container.node != self.run.box_ || !fragment_facts.breaks.only_contents_continue);
+            broken_token_of_box = independent_child_break.filter(|_| {
+                block_container.node != self.run.box_
+                    || !fragment_facts.breaks.only_contents_continue
+                    || run.fragmentainer.is_some_and(|space| space.block_size.is_none())
+            });
         }
 
         self.break_mode.set(break_mode_outside);

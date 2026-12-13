@@ -5560,6 +5560,9 @@ impl<'pass> FlexFormattingContext<'pass> {
                 (block_size - painted).max(zero)
             };
             let visible = remaining.min(room);
+            if fragmentainer.block_size.is_none() {
+                fragmentainer.note_content_block_end(stream_extent);
+            }
             let end = painted + visible;
             let box_continues = remaining > visible
                 || (remaining > zero && remaining + end_decoration > room)
