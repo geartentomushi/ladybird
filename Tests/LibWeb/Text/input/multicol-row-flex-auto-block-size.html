@@ -50,5 +50,14 @@
         document.body.append(columnsWithMargin);
         const [flexWithMargin] = columnsWithMargin.children;
         println(`bottom margin after item growth: container [${sizes(flexWithMargin)}], item [${sizes(flexWithMargin.firstChild)}]`);
+
+        const columnsWithAvoid = document.createElement("div");
+        columnsWithAvoid.className = "columns";
+        columnsWithAvoid.innerHTML = '<div style="height: 30px"></div><div class="flex forced" style="break-inside: avoid"><div></div><div></div></div>';
+        document.body.append(columnsWithAvoid);
+        const flexWithAvoid = columnsWithAvoid.lastChild;
+        const left = columnsWithAvoid.getBoundingClientRect().left;
+        const offsets = [...flexWithAvoid.children].map(item => item.getBoundingClientRect().left - left);
+        println(`forced break inside break-inside avoid: [${sizes(flexWithAvoid)}] at [${offsets}]`);
     });
 </script>

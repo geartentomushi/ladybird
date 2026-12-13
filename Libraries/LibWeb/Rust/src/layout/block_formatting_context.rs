@@ -6189,6 +6189,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                 && formatting_context::formatting_context_type_created_by_box(self.facts(node))
                     == Some(formatting_context::FormattingContextType::Block);
             let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
+            let row_forced_breaks_only = self.break_mode.get() == BreakMode::ForcedBreaksOnly
+                && self.run.fragmentainer.is_some_and(|space| space.honors_forced_breaks)
+                && self.row_flex_can_break_inside(node);
             if (!avoids_floats
                 || resuming_multicol
                 || breaks_spanner
@@ -6199,7 +6202,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                             <= block_start - self.metrics_of(sized_child).border_box_top(false)
                     })))
                 && flow_places_box
-                && self.allows_unforced_breaks()
+                && (self.allows_unforced_breaks() || row_forced_breaks_only)
                 && let Some(fragmentainer) = self.run.fragmentainer.as_ref()
                 && (self.column_flex_can_break_inside(node)
                     || self.row_flex_can_break_inside(node)
@@ -6252,6 +6255,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                         self.fragmentainer_has_content.get() && fragmentainer.allows_early_break_requests;
                     space.honors_forced_breaks =
                         fragmentainer.honors_forced_breaks && self.row_flex_can_break_inside(node);
+                    space.row_flex_forced_breaks_only = row_forced_breaks_only;
                     space.is_multicol_child = multicol;
                     let mut cells = cells;
                     if let Some(
@@ -10368,6 +10372,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 is_multicol_child: false,
                 multicol_measurements: Some(multicol_measurements.clone()),
                 honors_forced_breaks,
+                row_flex_forced_breaks_only: false,
                 incoming: incoming.clone(),
                 inline_items: inline_items.clone(),
                 box_layouts: box_layouts.clone(),

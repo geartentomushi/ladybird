@@ -1203,6 +1203,7 @@ impl<'pass> AbsposEngine<'pass> {
                     is_multicol_child: false,
                     multicol_measurements: None,
                     honors_forced_breaks: !is_last_allowed_column,
+                    row_flex_forced_breaks_only: false,
                     incoming: incoming.clone(),
                     inline_items: std::rc::Rc::clone(&inline_items),
                     box_layouts: std::rc::Rc::clone(&box_layouts),

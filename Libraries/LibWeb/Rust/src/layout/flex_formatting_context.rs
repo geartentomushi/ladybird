@@ -4953,6 +4953,15 @@ impl<'pass> FlexFormattingContext<'pass> {
         } else {
             None
         };
+        let items_available = if fragmentainer.row_flex_forced_breaks_only {
+            if forced_break.is_none() {
+                restore_item_offsets(self);
+                return false;
+            }
+            None
+        } else {
+            available
+        };
         let follows_forced_break = |index| {
             forced_break.is_some_and(|line| {
                 if reversed {
@@ -4990,7 +4999,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             self.flex_lines.first()
         };
         if incoming_pending.is_none()
-            && let Some(available) = available
+            && let Some(available) = items_available
             && let Some(first_line) = block_start_line
         {
             let first_line_has_unbreakable_overflow = first_line.items.iter().any(|item_index| {
@@ -5015,7 +5024,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         fragmentainer.outcome_mut().has_breakable_row_flex_items = true;
 
         let end_decoration = container_cells.border_box_bottom(false);
-        let items_fragment_end = available.map(|available| items_consumed + available);
+        let items_fragment_end = items_available.map(|available| items_consumed + available);
 
         let pending_items = incoming_pending.map(<[_]>::to_vec).unwrap_or_else(|| {
             (0..item_count)
@@ -5061,7 +5070,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 if items_fragment_end.is_some_and(|end| {
                     item_border_start > end
                         || (item_border_start == end
-                            && (block_size - container_consumed > available.unwrap_or(zero)
+                            && (block_size - container_consumed > items_available.unwrap_or(zero)
                                 || total_content > zero
                                 || item_top_decoration > zero
                                 || item_end_decoration > zero))
@@ -5075,10 +5084,10 @@ impl<'pass> FlexFormattingContext<'pass> {
                     item_content_start - items_consumed
                 };
                 offset.y = content_y;
-                let room = available.map(|available| available - content_y);
+                let room = items_available.map(|available| available - content_y);
                 if !self.row_flex_item_can_break_inside(node) {
                     let item_border_end = content_y + total_content + item_end_decoration;
-                    if available.is_some_and(|available| item_border_end > available) {
+                    if items_available.is_some_and(|available| item_border_end > available) {
                         fragmentainer.note_space_shortage(item_border_end);
                         if item_border_start > items_consumed {
                             next_pending.push(entry);
@@ -5185,7 +5194,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 let (laid_out, item_outcome) = Self::layout_fragmented_flex_item(
                     run,
                     fragmentainer.for_child(
-                        available.map(|available| available.max(zero)),
+                        items_available.map(|available| available.max(zero)),
                         entry.child_token.clone(),
                     ),
                     node,
@@ -5199,7 +5208,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                         &input,
                         entry.consumed_block_size,
                         remaining_box,
-                        available,
+                        items_available,
                         &item_outcome,
                     );
                 }
@@ -5208,7 +5217,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 placed_item.geometry.cells.padding_top = zero;
                 placed_item.geometry.cells.border_top = zero;
                 placed_item.geometry.cells.margin_top = zero;
-                let fragment_content = available
+                let fragment_content = items_available
                     .filter(|&room| {
                         !box_already_finished
                             && (remaining_box > room || (remaining_box == room && item_end_decoration > zero))
