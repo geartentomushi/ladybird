@@ -232,7 +232,7 @@ Status tags:
 - **Why it existed**: The observer read SVG layout dimensions that include the area covered by the stroke.
 - **Fix**: Read the geometric bounding box instead, and apply zoom and device scaling only to the device-pixel size. An outer SVG element still reports the size of its CSS box.
 
-### Update the size of objects displaying mutable SVG documents *(Active; PR pending)*
+### [PR #318](https://github.com/geartentomushi/ladybird/pull/318) — Update the size of objects displaying mutable SVG documents *(Active)*
 - **Issue**: A same-origin SVG document's width, height or viewBox changed, but a synchronous read of its embedding object's dimensions still returned the old size.
 - **Why it existed**: The parent only learned the new natural size after laying out the child, and a parent layout read could reuse its previous geometry without doing that.
 - **Fix**: Update pending layout for locally embedded SVG documents before reading or laying out their parent, so the existing natural-size handoff can invalidate the container's layout.
