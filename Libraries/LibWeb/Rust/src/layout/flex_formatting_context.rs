@@ -3171,11 +3171,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                     - item.borders_and_padding.cross_after;
                 let offset = match alignment.position_for(free_space, OverflowSafety::Unsafe) {
                     SelfPosition::Baseline => {
-                        // https://drafts.csswg.org/css-flexbox-1/#valdef-align-items-baseline
-                        // NB: Baseline-aligned items are initially placed at the cross-start edge (like flex-start). Their
-                        //     positions are adjusted after layout in resolve_baseline_aligned_items().
-                        // FIXME: Baseline alignment takes the top as the cross-start edge, also when the cross axis is
-                        //        reversed.
+                        // resolve_baseline_aligned_items() adjusts participating items from the line's low edge.
                         self.flex_lines[line_index].has_baseline_aligned_items = true;
                         at_physical_start
                     }
@@ -3354,16 +3350,6 @@ impl<'pass> FlexFormattingContext<'pass> {
         }
     }
 
-    /// The distance from the item's margin edge at the side of the line it's aligned at to its baseline.
-    fn item_baseline_from_aligned_edge(&self, index: usize, aligns_at_far_edge: bool) -> CssPixels {
-        let baseline = self.item_box_baseline(index);
-        if aligns_at_far_edge {
-            self.flex_items[index].outer_cross_size() - baseline
-        } else {
-            baseline
-        }
-    }
-
     fn item_box_baseline(&self, index: usize) -> CssPixels {
         let extras = &self.flex_item_details[index];
         let metrics = &self.flex_item_details[index].cells;
@@ -3429,37 +3415,39 @@ impl<'pass> FlexFormattingContext<'pass> {
             if !self.flex_lines[line_index].has_baseline_aligned_items {
                 continue;
             }
-            // Each participating item, whether it aligns at the far (right or bottom) edge of the line, and its
-            // baseline from that edge. Items share a baseline-sharing group when they align at the same edge.
+            // Each participating item, its baseline-sharing group, and its baseline from the low edge.
             let participants: Vec<(usize, bool, CssPixels)> = self.flex_lines[line_index]
                 .items
                 .iter()
                 .filter(|&index| self.item_participates_in_baseline_alignment(index))
                 .map(|index| {
-                    let at_far_edge =
+                    let end_group =
                         self.item_baseline_aligns_at_right_edge(index) != self.item_aligns_by_last_baseline(index);
-                    (
-                        index,
-                        at_far_edge,
-                        self.item_baseline_from_aligned_edge(index, at_far_edge),
-                    )
+                    (index, end_group, self.item_box_baseline(index))
                 })
                 .collect();
-            let mut largest_baselines: [Option<CssPixels>; 2] = [None, None];
-            for &(_, at_far_edge, baseline) in &participants {
-                let largest = &mut largest_baselines[usize::from(at_far_edge)];
-                *largest = Some(largest.map_or(baseline, |largest| largest.max(baseline)));
+            let mut low_distances: [Option<CssPixels>; 2] = [None, None];
+            let mut high_distances: [Option<CssPixels>; 2] = [None, None];
+            for &(index, end_group, baseline) in &participants {
+                let group = usize::from(end_group);
+                let from_high = self.flex_items[index].outer_cross_size() - baseline;
+                low_distances[group] = Some(low_distances[group].map_or(baseline, |low| low.max(baseline)));
+                high_distances[group] = Some(high_distances[group].map_or(from_high, |high| high.max(from_high)));
             }
             let line_cross_size = self.flex_lines[line_index].cross_size;
-            for (index, at_far_edge, baseline) in participants {
-                let max_baseline = largest_baselines[usize::from(at_far_edge)].unwrap_or(baseline);
-                if at_far_edge {
-                    // The item was placed at the left or top edge of the line.
-                    let free_space = line_cross_size - self.flex_items[index].outer_cross_size();
-                    self.flex_items[index].cross_offset += free_space - (max_baseline - baseline);
+            let reverse_first_group = !self.cross_axis_is_horizontal() && self.cross_axis_is_reverse();
+            for (index, end_group, baseline) in participants {
+                let group = usize::from(end_group);
+                let shared_baseline = if end_group {
+                    line_cross_size - high_distances[group].unwrap()
+                } else if reverse_first_group {
+                    // Until line sizing accounts for baseline groups, keep an oversized group from
+                    // overflowing the line's low edge.
+                    (line_cross_size - high_distances[group].unwrap()).max(low_distances[group].unwrap())
                 } else {
-                    self.flex_items[index].cross_offset += max_baseline - baseline;
-                }
+                    low_distances[group].unwrap()
+                };
+                self.flex_items[index].cross_offset += shared_baseline - baseline;
             }
         }
     }

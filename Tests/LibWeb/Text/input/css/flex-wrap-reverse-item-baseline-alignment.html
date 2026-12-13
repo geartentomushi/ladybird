@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    .flex {
+        display: flex;
+        position: relative;
+        flex-direction: row-reverse;
+        align-content: flex-start;
+        inline-size: 60px;
+        block-size: 90px;
+    }
+    .flex > div { flex: 0 0 10px; block-size: 10px; }
+    .flex > .line-marker { block-size: 30px; }
+    .flex-start { align-self: flex-start; }
+    .flex-end { align-self: flex-end; }
+    .start { align-self: start; }
+    .baseline { align-self: baseline; }
+    .margin { margin-block-start: 5px; }
+</style>
+<script>
+    test(() => {
+        for (const writingMode of ["horizontal-tb", "vertical-rl", "vertical-lr"]) {
+            for (const flexWrap of ["wrap", "wrap-reverse"]) {
+                const container = document.createElement("div");
+                container.className = "flex";
+                container.style.writingMode = writingMode;
+                container.style.flexWrap = flexWrap;
+                for (let line = 0; line < 2; ++line) {
+                    for (const className of ["line-marker", "flex-start", "flex-end", "start", "baseline", "baseline margin"]) {
+                        const item = document.createElement("div");
+                        item.className = className;
+                        container.append(item);
+                    }
+                }
+                document.body.append(container);
+                const crossOffset = writingMode === "horizontal-tb" ? "offsetTop" : "offsetLeft";
+                const offsets = Array.from(container.children, item => item[crossOffset]);
+                println(`${writingMode} ${flexWrap}: ${offsets.slice(0, 6).join(", ")} | ${offsets.slice(6).join(", ")}`);
+            }
+        }
+    });
+</script>
