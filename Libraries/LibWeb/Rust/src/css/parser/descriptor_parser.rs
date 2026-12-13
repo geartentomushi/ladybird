@@ -513,6 +513,20 @@ fn parse_value_type(
             ))
         }
         DescriptorValueType::PageSize => parse_page_size(context, values),
+        DescriptorValueType::ViewTransitionTypeList => {
+            let types = non_whitespace(values)
+                .into_iter()
+                .map(|value| {
+                    let ident = value.ident()?;
+                    (is_valid_custom_ident(ident, &["none"])
+                        && !ident.starts_with(&[u16::from(b'-'), u16::from(b'u'), u16::from(b'a'), u16::from(b'-')]))
+                    .then(|| StyleValueData::CustomIdent {
+                        custom_ident: CssString::from_utf16(ident),
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
+            (!types.is_empty()).then(|| value_list(types, 0, false))
+        }
     }
 }
 

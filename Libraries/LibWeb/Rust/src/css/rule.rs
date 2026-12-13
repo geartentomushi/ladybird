@@ -75,6 +75,7 @@ pub enum NativeRuleType {
     PositionTry = 108,
     StartingStyle = 109,
     FontPaletteValues = 110,
+    ViewTransition = 111,
 }
 
 // Borrowed payload handles used when creating or inspecting a document-local
@@ -114,6 +115,7 @@ pub(crate) enum RulePayload {
         list: MediaList,
     },
     FontFace(Box<FfiDescriptorBlock>),
+    ViewTransition(Box<FfiDescriptorBlock>),
     FontPaletteValues {
         name: CssString,
         descriptors: Box<FfiDescriptorBlock>,
@@ -1068,9 +1070,10 @@ pub extern "C" fn rust_rule_declarations(rule: &NativeRule) -> *mut DeclarationB
 
 fn rule_external_memory_size(rule: &NativeRule) -> usize {
     let payload_size = match &rule.payload {
-        RulePayload::FontFace(_) | RulePayload::Page { .. } | RulePayload::FunctionDeclarations(_) => {
-            size_of::<FfiDescriptorBlock>()
-        }
+        RulePayload::FontFace(_)
+        | RulePayload::Page { .. }
+        | RulePayload::FunctionDeclarations(_)
+        | RulePayload::ViewTransition(_) => size_of::<FfiDescriptorBlock>(),
         RulePayload::FontPaletteValues { name, .. } => {
             size_of::<FfiDescriptorBlock>().saturating_add(size_of_val(name.units()))
         }
@@ -1117,7 +1120,9 @@ pub unsafe extern "C" fn rust_rule_payload(rule: &NativeRule) -> FfiRulePayload<
             result.scope = scope.as_ref().map_or(std::ptr::null(), Arc::as_ptr);
         }
         RulePayload::Media { list, .. } => result.media = std::ptr::from_ref(list),
-        RulePayload::FontFace(data) | RulePayload::FunctionDeclarations(data) => result.descriptors = &raw const **data,
+        RulePayload::FontFace(data) | RulePayload::FunctionDeclarations(data) | RulePayload::ViewTransition(data) => {
+            result.descriptors = &raw const **data;
+        }
         RulePayload::FontPaletteValues { name, descriptors } => {
             result.name = FfiUtf16View::from_utf16(name.units());
             result.descriptors = &raw const **descriptors;

@@ -74,6 +74,7 @@ pub(crate) mod css_translate;
 pub(crate) mod css_unit_value;
 pub(crate) mod css_unparsed_value;
 pub(crate) mod css_variable_reference_value;
+pub(crate) mod css_view_transition_rule;
 pub(crate) mod exports;
 pub(crate) mod font_face;
 pub(crate) mod font_face_set;

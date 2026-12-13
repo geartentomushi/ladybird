@@ -1,0 +1,6 @@
+// https://drafts.csswg.org/css-view-transitions-2/#cssviewtransitionrule
+[Exposed=Window, ImplementedIn=Rust]
+interface CSSViewTransitionRule : CSSRule {
+    readonly attribute CSSOMString navigation;
+    [SameObject, CachedAccessor] readonly attribute FrozenArray<CSSOMString> types;
+};

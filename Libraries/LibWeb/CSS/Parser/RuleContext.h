@@ -32,6 +32,7 @@ enum class RuleContext : u8 {
     AtPositionTry,
     AtStartingStyle,
     AtFontPaletteValues,
+    AtViewTransition,
 };
 RuleContext rule_context_type_for_rule(CSSRule::Type);
 

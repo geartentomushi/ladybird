@@ -14,7 +14,7 @@ use ak::Utf16String;
 use super::{NativeRule, NativeRuleList, NativeRuleType, RuleInsertionResult, RulePayload, RuleRemovalResult};
 use crate::css::css_string::CssString;
 use crate::css::css_tokenizer::TokenizerInput;
-use crate::css::descriptor_block::FfiDescriptorBlock;
+use crate::css::descriptor_block::{FfiDescriptorBlock, serialize_descriptors};
 use crate::css::descriptor_metadata::descriptor_metadata;
 use crate::css::font_feature_values::FontFeatureValuesRuleKind;
 use crate::css::parser::descriptor_parser::parse_descriptor_text;
@@ -26,11 +26,13 @@ use crate::css::parser::syntax_parser::{
 use crate::css::serialize::{
     SerializationMode, StringUnits, TextSink, serialize_a_string, serialize_an_identifier, serialize_style_value,
 };
+use crate::css::style_value::StyleValueData;
 use crate::css::style_value_arc::StyleValueArc;
 
 /// The at-rule id of @counter-style, as the descriptors of the generated metadata know it.
 const COUNTER_STYLE_AT_RULE: u8 = 3;
 const FONT_PALETTE_VALUES_AT_RULE: u8 = 5;
+const VIEW_TRANSITION_AT_RULE: u8 = 6;
 
 fn utf16(units: &[u16]) -> Utf16String {
     Utf16String::from_utf16(units)
@@ -163,6 +165,7 @@ impl NativeRule {
         match &self.payload {
             RulePayload::FontFace(block)
             | RulePayload::FunctionDeclarations(block)
+            | RulePayload::ViewTransition(block)
             | RulePayload::FontPaletteValues { descriptors: block, .. }
             | RulePayload::Page { descriptors: block, .. } => block.data().descriptors.is_empty(),
             _ => self.declaration_block().is_none_or(|block| block.data().is_empty()),
@@ -173,6 +176,7 @@ impl NativeRule {
         match &self.payload {
             RulePayload::FontFace(block)
             | RulePayload::FunctionDeclarations(block)
+            | RulePayload::ViewTransition(block)
             | RulePayload::FontPaletteValues { descriptors: block, .. }
             | RulePayload::Page { descriptors: block, .. } => block,
             RulePayload::CounterStyle(rule) => rule.descriptor_block(),
@@ -180,17 +184,47 @@ impl NativeRule {
         }
     }
 
-    /// The value of the descriptor with the name, serialized.
-    pub fn descriptor_text(&self, at_rule: u8, name: &str) -> Option<Utf16String> {
+    fn descriptor_value(&self, at_rule: u8, name: &str) -> Option<StyleValueArc> {
         let name: Vec<u16> = name.encode_utf16().collect();
         let id = descriptor_metadata(at_rule, &name)?.id;
         let data = self.descriptor_block().data();
         let descriptor = data.descriptors.iter().find(|descriptor| descriptor.id == id)?;
-        Some(value_text(&descriptor.value))
+        Some(descriptor.value.clone())
+    }
+
+    /// The value of the descriptor with the name, serialized.
+    pub fn descriptor_text(&self, at_rule: u8, name: &str) -> Option<Utf16String> {
+        self.descriptor_value(at_rule, name).as_ref().map(value_text)
     }
 
     pub fn font_palette_values_descriptor_text(&self, name: &str) -> Option<Utf16String> {
         self.descriptor_text(FONT_PALETTE_VALUES_AT_RULE, name)
+    }
+
+    pub fn view_transition_navigation(&self) -> Utf16String {
+        self.descriptor_text(VIEW_TRANSITION_AT_RULE, "navigation")
+            .unwrap_or_default()
+    }
+
+    pub fn view_transition_descriptor_text(&self) -> Utf16String {
+        serialize_descriptors(&self.descriptor_block().data()).into_utf16_string()
+    }
+
+    pub fn view_transition_types(&self) -> Vec<Utf16String> {
+        let value = self.descriptor_value(VIEW_TRANSITION_AT_RULE, "types");
+        let Some(StyleValueData::ValueList { values, .. }) = value.as_deref() else {
+            return Vec::new();
+        };
+        values
+            .as_slice()
+            .iter()
+            .map(|value| {
+                let StyleValueData::CustomIdent { custom_ident } = value.data() else {
+                    unreachable!("a view-transition type is a custom identifier");
+                };
+                css_utf16(custom_ident)
+            })
+            .collect()
     }
 
     /// https://drafts.csswg.org/css-animations-1/#dom-csskeyframesrule-name

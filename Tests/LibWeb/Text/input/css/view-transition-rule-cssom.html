@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style id="sheet">
+    @view-transition unexpected {}
+    @view-transition;
+    @media all {
+        @VIEW-TRANSITION {
+            navigation: AUTO;
+            navigation: none !important;
+            navigation: var(--navigation);
+            types: from\ list FROM FROM -uA-kept;
+            types: discarded -ua-reserved;
+            types: none !important;
+            color: red;
+            @media all {}
+        }
+    }
+</style>
+<script>
+    test(() => {
+        const sheet = document.getElementById("sheet").sheet;
+        const rule = sheet.cssRules[0].cssRules[0];
+        println(sheet.cssRules.length);
+        println(rule instanceof CSSViewTransitionRule && rule instanceof CSSRule);
+        println(rule.type);
+        println(rule.parentRule === sheet.cssRules[0] && rule.parentStyleSheet === sheet);
+        println(rule.navigation);
+        println(JSON.stringify(rule.types));
+        println(rule.cssText);
+        println(rule.types === rule.types && Object.isFrozen(rule.types));
+        rule.navigation = "none";
+        rule.types = [];
+        println(rule.navigation === "auto" && rule.types.length === 4);
+
+        const constructed = new CSSStyleSheet();
+        constructed.replaceSync("@view-transition { navigation: nonsense; types: default; }");
+        let other = constructed.cssRules[0];
+        println(JSON.stringify([other.navigation, other.types, other.cssText]));
+        constructed.insertRule("@view-transition { TYPES: sample; Navigation: auto; }", 1);
+        println(constructed.cssRules[1].cssText);
+        constructed.insertRule("@view-transition { navigation: auto; navigation: none; types: nOnE; }", 1);
+        other = constructed.cssRules[1];
+        println(JSON.stringify([other.navigation, other.types, other.cssText]));
+        try {
+            constructed.insertRule("@view-transition unexpected {}", 0);
+        } catch (error) {
+            println(error.name);
+        }
+    });
+</script>

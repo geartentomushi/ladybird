@@ -41,6 +41,7 @@ use super::css_starting_style_rule::CSSStartingStyleRule;
 use super::css_style_rule::CSSStyleRule;
 use super::css_style_sheet::CSSStyleSheet;
 use super::css_supports_rule::CSSSupportsRule;
+use super::css_view_transition_rule::CSSViewTransitionRule;
 use super::font_face_set::{CppFontFaceState, FontFaceSet};
 use super::highlight_registry::HighlightRegistry;
 use super::media_list::MediaList;
@@ -313,6 +314,7 @@ pub(crate) fn rule_from_abi(cell: &InterfaceCell) -> AnyCSSRule {
         CSSFunctionRule,
         CSSFunctionDeclarations,
         CSSPositionTryRule,
+        CSSViewTransitionRule,
     );
     unreachable!("nothing creates an object of an interface that only others inherit from")
 }

@@ -221,7 +221,7 @@ pub extern "C" fn rust_descriptor_block_serialize(block: &FfiDescriptorBlock) ->
     sink_into_raw(serialize_descriptors(&block.data()))
 }
 
-fn serialize_descriptors(data: &DescriptorBlockData) -> TextSink {
+pub(crate) fn serialize_descriptors(data: &DescriptorBlockData) -> TextSink {
     let mut sink = TextSink::new();
     for (index, descriptor) in data.descriptors.iter().enumerate() {
         if index != 0 {

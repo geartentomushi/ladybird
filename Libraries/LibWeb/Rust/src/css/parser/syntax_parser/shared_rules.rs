@@ -226,6 +226,7 @@ impl ParsedRule {
             ParsedRuleKind::Namespace => NativeRuleType::Namespace,
             ParsedRuleKind::CounterStyle => NativeRuleType::CounterStyle,
             ParsedRuleKind::Property => NativeRuleType::Property,
+            ParsedRuleKind::ViewTransition => NativeRuleType::ViewTransition,
         })
     }
 }

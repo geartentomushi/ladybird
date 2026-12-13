@@ -1059,6 +1059,12 @@ Status tags:
 - **Issue**: CSS selectors such as `::part(mypart):first-child`, `::part(mypart):has(p)`, and `::part(mypart):not(:first-child)` were accepted instead of rejected, and forgiving `:is()` / `:where()` selectors containing disallowed inner selectors after `::part()` reported `CSS.supports()` as true.
 - **Why it existed**: The Rust selector parser allowed any pseudo-class after `::part()` without checking CSS Shadow Parts Level 1 restrictions on structural and tree-information pseudo-classes or propagating `::part()` context into nested `:not()`, `:is()`, and `:where()` arguments.
 - **Fix**: Reject tree-structural and tree-information pseudo-classes (`:empty`, `:first-child`, `:first-of-type`, `:last-child`, `:last-of-type`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:root`, `:host`, `:has()`, `:scope`) and non-pseudo-class simple selectors after `::part()` and inside nested `:not()`, `:is()`, and `:where()` arguments, while keeping local state pseudo-classes (`:hover`, `:focus`, `:dir()`, `:lang()`, `:state()`, etc.) valid and preserving forgiving `:is()`/`:where()` parsing.
+
+### Expose the CSS view-transition rule *(Active; PR pending)*
+- **Issue**: Scripts could not read the `@view-transition` rule or its descriptors from a stylesheet.
+- **Why it existed**: The CSS parser treated the rule as unknown and the browser had no corresponding CSSOM interface.
+- **Fix**: Parse the rule and expose its read-only `navigation` and `types` values. This does not start transitions between documents.
+
 ### [PR #305](https://github.com/geartentomushi/ladybird/pull/305) — Support singular `position-visibility` keywords *(Active)*
 - **Issue**: CSS declarations and Typed OM rejected `anchor-valid` and `anchor-visible`, and computed style returned the obsolete plural default.
 - **Why it existed**: The property grammar and parser still used the old plural spellings.
