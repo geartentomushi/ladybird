@@ -4803,6 +4803,7 @@ impl<'pass> FlexFormattingContext<'pass> {
 
         let percentage_basis_is_definite =
             run.percentage_block_insets_of_root_children_have_definite_basis(&self.container_cells);
+        let mut offsets_before_baseline_alignment = Vec::new();
         let mut has_baseline_items = false;
         for index in 0..item_count {
             self.treat_used_cross_size_of_item_as_definite(index, container_cross_size_is_auto);
@@ -4824,6 +4825,9 @@ impl<'pass> FlexFormattingContext<'pass> {
                 if !self.item_participates_in_baseline_alignment(index) {
                     continue;
                 }
+                if incoming_pending.is_none() {
+                    offsets_before_baseline_alignment.push((index, self.flex_items[index].cross_offset));
+                }
                 let node = self.flex_items[index].box_;
                 let (cells, input) = self.item_run_request(index);
                 let laid_out = formatting_context::layout_inside_child_with_input_cells(
@@ -4843,6 +4847,11 @@ impl<'pass> FlexFormattingContext<'pass> {
             self.resolve_baseline_aligned_items();
         }
 
+        let restore_item_offsets = |context: &mut Self| {
+            for (index, offset) in offsets_before_baseline_alignment {
+                context.flex_items[index].cross_offset = offset;
+            }
+        };
         let available = fragmentainer.block_size;
         if available.is_none() && incoming_pending.is_none() {
             if self.flex_lines.len() > 1
@@ -4862,6 +4871,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 }
                 fragmentainer.outcome_mut().has_breakable_row_flex_items = true;
             }
+            restore_item_offsets(self);
             return false;
         }
 
@@ -4888,6 +4898,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 item_bottom > available
             });
             if first_line_has_unbreakable_overflow {
+                restore_item_offsets(self);
                 return false;
             }
         }
