@@ -33,7 +33,8 @@ use crate::painting::record::paint::gradient_resolution::{
 };
 use crate::painting::record::paint::table_backgrounds;
 use crate::painting::record::paint::{text, text_decoration};
-use crate::painting::visual_context::SpatialData;
+use crate::painting::visual_context::world_transforms::WorldTransforms;
+use crate::painting::visual_context::{IncludeVisualViewportTransform, SpatialData};
 use libgfx_rust::{
     AffineTransform, CompositingAndBlendingOperator, FloatRect, FloatSize, IntRect, IntSize, MaskKind, ScalingMode,
     WindingRule, multiply_affine,
@@ -667,6 +668,7 @@ fn paint_background_layers<O: Observer>(
                                 CompositingAndBlendingOperator::Normal,
                                 backdrop,
                                 inputs.visible_device_rect,
+                                false,
                             );
                         }
                     });
@@ -698,6 +700,7 @@ fn paint_background_layers<O: Observer>(
                     layer_operator,
                     layer_backdrop,
                     inputs.visible_device_rect,
+                    border_mask.is_some(),
                 );
             }
         };
@@ -886,11 +889,13 @@ fn paint_image_layer<O: Observer>(
     compositing_and_blending_operator: CompositingAndBlendingOperator,
     backdrop: LayerBackdrop,
     visible_device_rect: Option<IntRect>,
+    has_border_area_mask: bool,
 ) {
     let paint_in_current_space = |recorder: &mut PaintRecorder<'_, O>,
                                   css_clip_rect: CssPixelRect,
                                   clip_rect: IntRect,
-                                  visible_device_rect: Option<IntRect>| {
+                                  visible_device_rect: Option<IntRect>,
+                                  fixed_positioning_offset| {
         paint_image_layer_in_current_space(
             recorder,
             paintable,
@@ -901,6 +906,7 @@ fn paint_image_layer<O: Observer>(
             compositing_and_blending_operator,
             backdrop,
             visible_device_rect,
+            fixed_positioning_offset,
         );
     };
 
@@ -929,6 +935,7 @@ fn paint_image_layer<O: Observer>(
             scrollable_area,
             recorder.converter.enclosing_device_rect(scrollable_area),
             None,
+            None,
         );
         recorder.recorder.set_accumulated_visual_context(previous_context);
         recorder.recorder.replace_ambient_inline_clips(previous_inline_clips);
@@ -936,14 +943,14 @@ fn paint_image_layer<O: Observer>(
     }
 
     if layer.attachment != css_enums::background_attachment::FIXED
-        || recorder.recorder.is_recording_inside_group()
+        || (recorder.recorder.is_recording_inside_group() && !has_border_area_mask)
         || !background_has_fixed_attachment(
             recorder.source,
             recorder.inputs.uncaptured.root_background_source,
             paintable,
         )
     {
-        paint_in_current_space(recorder, css_clip_rect, clip_rect, visible_device_rect);
+        paint_in_current_space(recorder, css_clip_rect, clip_rect, visible_device_rect, None);
         return;
     }
 
@@ -961,7 +968,30 @@ fn paint_image_layer<O: Observer>(
     }
     let previous_context = recorder.recorder.accumulated_visual_context();
     if spatial == previous_context.spatial {
-        paint_in_current_space(recorder, css_clip_rect, clip_rect, visible_device_rect);
+        paint_in_current_space(recorder, css_clip_rect, clip_rect, visible_device_rect, None);
+        return;
+    }
+    if has_border_area_mask {
+        // Group contents and the mask replay in the same space. Keep the mask in box space and
+        // convert the image's viewport-relative origin to box space at the recorded scroll position.
+        let scale = recorder.converter.device_pixels_per_css_pixel();
+        let mut offsets = crate::painting::record::window::device_pixel_offsets(
+            tree,
+            recorder.paint_state.scroll_own_offsets(),
+            scale,
+        )
+        .to_vec();
+        tree.resolve_sticky_offsets_in_place(&mut offsets);
+        let transforms = WorldTransforms::new(tree, &offsets, None);
+        let to_viewport = |space| transforms.to_viewport_matrix(space, IncludeVisualViewportTransform::No);
+        let fixed = to_viewport(spatial);
+        let box_space = to_viewport(previous_context.spatial);
+        let css = |fixed, box_space| CssPixels::nearest_value_for(f64::from(fixed - box_space) / scale);
+        let offset = (
+            css(fixed.elements[0][3], box_space.elements[0][3]),
+            css(fixed.elements[1][3], box_space.elements[1][3]),
+        );
+        paint_in_current_space(recorder, css_clip_rect, clip_rect, visible_device_rect, Some(offset));
         return;
     }
     // NB: Tiling over the viewport would record draws that the empty clip of the layer then hides.
@@ -993,7 +1023,7 @@ fn paint_image_layer<O: Observer>(
         spatial,
         ..previous_context
     });
-    paint_in_current_space(recorder, viewport_rect, viewport_device_rect, None);
+    paint_in_current_space(recorder, viewport_rect, viewport_device_rect, None, None);
     recorder.recorder.set_accumulated_visual_context(previous_context);
     recorder.recorder.replace_ambient_inline_clips(previous_inline_clips);
 }
@@ -1009,6 +1039,7 @@ fn paint_image_layer_in_current_space<O: Observer>(
     compositing_and_blending_operator: CompositingAndBlendingOperator,
     backdrop: LayerBackdrop,
     visible_device_rect: Option<IntRect>,
+    fixed_positioning_offset: Option<(CssPixels, CssPixels)>,
 ) {
     let converter = recorder.converter;
     let image = layer.image.expect("an imageless layer never reaches the image paint");
@@ -1027,6 +1058,9 @@ fn paint_image_layer_in_current_space<O: Observer>(
         crate::painting::record::paint::background_resolution::committed_layer_image_paint_facts(recorder, &image);
     let mut image_rect = layer.image_rect;
     let mut background_positioning_area = layer.background_positioning_area;
+    if let Some((x, y)) = fixed_positioning_offset {
+        background_positioning_area = background_positioning_area.translated(x, y);
+    }
 
     match layer.attachment {
         css_enums::background_attachment::LOCAL
