@@ -106,6 +106,7 @@ CSSTranslate
 CSSUnitValue
 CSSUnparsedValue
 CSSVariableReferenceValue
+CSSViewTransitionRule
 Cache
 CacheStorage
 CanvasCaptureMediaStreamTrack
