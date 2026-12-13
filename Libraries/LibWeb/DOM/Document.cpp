@@ -18,6 +18,7 @@
 #include <AK/NeverDestroyed.h>
 #include <AK/ScopeGuard.h>
 #include <AK/StringBuilder.h>
+#include <AK/TemporaryChange.h>
 #include <AK/Time.h>
 #include <AK/Utf16StringBuilder.h>
 #include <AK/Utf16View.h>
@@ -2720,12 +2721,47 @@ enum class LayoutForGeometryRead : u8 {
     NeedsUpdateAfterStyleUpdate,
 };
 
+void Document::register_intrinsically_sized_navigable_container(Badge<HTML::NavigableContainer>, HTML::NavigableContainer& container)
+{
+    m_intrinsically_sized_navigable_containers.set(container);
+}
+
+void Document::unregister_intrinsically_sized_navigable_container(Badge<HTML::NavigableContainer>, HTML::NavigableContainer& container)
+{
+    m_intrinsically_sized_navigable_containers.remove(container);
+}
+
+void Document::update_intrinsically_sized_child_documents()
+{
+    if (m_reads_layout_as_it_flew || is_running_update_layout() || m_updating_intrinsically_sized_child_documents || m_intrinsically_sized_navigable_containers.is_empty())
+        return;
+
+    TemporaryChange updating_children { m_updating_intrinsically_sized_child_documents, true };
+    GC::RootVector<GC::Ref<HTML::NavigableContainer>> containers;
+    for (auto& container : m_intrinsically_sized_navigable_containers)
+        containers.append(container);
+    for (auto& container : containers) {
+        if (&container->document() != this || !container->is_connected())
+            continue;
+        auto* navigable = as_if<HTML::LocalNavigable>(container->content_navigable().ptr());
+        auto child = navigable ? navigable->active_document() : nullptr;
+        if (!child || (child->content_type() != u"image/svg+xml"sv && !child->root_element()) || child->is_running_update_layout())
+            continue;
+        // The child's layout publishes the SVG root's natural size to its container. Do that before a parent
+        // layout read can reuse the container's old geometry.
+        Layout::ForcedReadScope read { *child };
+        if (child->pending_work_concerns(read) != GeometryReadConcern::None)
+            child->update_layout(UpdateLayoutReason::ChildDocumentStyleUpdate);
+    }
+}
+
 LayoutForGeometryRead Document::prepare_geometry_read(Element const& element, Layout::BegunRead const& read)
 {
     // NB: The first steps are those of Document::update_layout_if_needed_for_node(), which a read that stops here
     //     does not call.
     if (!element.is_connected())
         return LayoutForGeometryRead::UpToDate;
+    update_intrinsically_sized_child_documents();
     flush_throttled_animation_style_update_for_node(element);
     auto concerns = geometry_read_concerns(read);
     if (!concerns_stop_read(concerns, GeometryReadPath::TakeUpToDateLayout) || settle_geometry_read_by_deferring_pending_style(read, concerns))
@@ -2854,6 +2890,8 @@ void Document::update_layout_if_needed_for_node(Node const& node, UpdateLayoutRe
 {
     if (!node.is_connected())
         return;
+
+    update_intrinsically_sized_child_documents();
 
     // NB: Whether the read finds style or layout pending is asked behind the style update that flew, which lands
     //     for the read.

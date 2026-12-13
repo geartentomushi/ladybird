@@ -232,6 +232,11 @@ Status tags:
 - **Why it existed**: The observer read SVG layout dimensions that include the area covered by the stroke.
 - **Fix**: Read the geometric bounding box instead, and apply zoom and device scaling only to the device-pixel size. An outer SVG element still reports the size of its CSS box.
 
+### Update the size of objects displaying mutable SVG documents *(Active; PR pending)*
+- **Issue**: A same-origin SVG document's width, height or viewBox changed, but a synchronous read of its embedding object's dimensions still returned the old size.
+- **Why it existed**: The parent only learned the new natural size after laying out the child, and a parent layout read could reuse its previous geometry without doing that.
+- **Fix**: Update pending layout for locally embedded SVG documents before reading or laying out their parent, so the existing natural-size handoff can invalidate the container's layout.
+
 ### [PR #308](https://github.com/geartentomushi/ladybird/pull/308) — Follow SVG shapes named by `offset-path: url()` *(Active)*
 - **Issue**: An element with `offset-path: url(#shape)` sat at the start of its box instead of moving along the referenced SVG path, rect, circle, ellipse, line, polyline or polygon.
 - **Why it existed**: The offset-path code had no way to look up the referenced SVG element, so every URL acted like an empty path at the origin.

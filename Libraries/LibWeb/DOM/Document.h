@@ -617,6 +617,8 @@ public:
     // round flies.
     bool let_layout_fly(Layout::RustFFI::FfiFlightBlocker blocker);
     void hand_svg_root_natural_size_to_container(Layout::BegunRead const&);
+    void register_intrinsically_sized_navigable_container(Badge<HTML::NavigableContainer>, HTML::NavigableContainer&);
+    void unregister_intrinsically_sized_navigable_container(Badge<HTML::NavigableContainer>, HTML::NavigableContainer&);
     // Takes in the layout round that flew, as the frame it flew in left the document, and answers whether that laid the
     // document out: no other round runs, so what was written since the round flew is the next layout update's.
     bool take_flown_layout_in();
@@ -1950,6 +1952,7 @@ private:
     Layout::RustFFI::FfiLayoutUpdateInputs first_layout_round_inputs() const;
     [[nodiscard]] GeometryReadConcern pending_work_concerns(Layout::BegunRead const&) const;
     [[nodiscard]] GeometryReadConcern geometry_read_concerns(Layout::BegunRead const&) const;
+    void update_intrinsically_sized_child_documents();
     [[nodiscard]] bool settle_geometry_read_by_deferring_pending_style(Layout::BegunRead const&, GeometryReadConcern);
     [[nodiscard]] LayoutForGeometryRead prepare_geometry_read(Element const&, Layout::BegunRead const&);
     [[nodiscard]] Layout::NodeWithStyle const* committed_box_of_element(Element const&, UpdateLayoutReason, Layout::BegunRead const&, Vector<u32, 32>& inherited_from, Vector<u32, 32>& laid_out_in);
@@ -2288,6 +2291,8 @@ private:
     GC::WeakHashSet<Element> m_disconnected_elements_with_last_remembered_size;
     GC::WeakHashSet<Element> m_elements_with_reported_content_visibility_auto_state;
     GC::WeakHashSet<SVG::SVGElement> m_elements_with_dirty_svg_presentation_attribute_style;
+    GC::WeakHashSet<HTML::NavigableContainer> m_intrinsically_sized_navigable_containers;
+    bool m_updating_intrinsically_sized_child_documents { false };
     // Elements whose style attribute a style update left out of sync with their inline style, as nothing of the style
     // engine read it then.
     GC::WeakHashSet<Element> m_elements_with_unreported_style_attributes;

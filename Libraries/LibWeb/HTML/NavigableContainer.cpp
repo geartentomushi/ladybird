@@ -16,7 +16,9 @@
 #include <LibWeb/HTML/BrowsingContext.h>
 #include <LibWeb/HTML/DocumentState.h>
 #include <LibWeb/HTML/EventNames.h>
+#include <LibWeb/HTML/HTMLEmbedElement.h>
 #include <LibWeb/HTML/HTMLIFrameElement.h>
+#include <LibWeb/HTML/HTMLObjectElement.h>
 #include <LibWeb/HTML/HistoryExecutor.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/LocalTraversableNavigable.h>
@@ -112,6 +114,9 @@ void NavigableContainer::create_new_child_navigable()
     m_reported_content_navigable_viewport = {};
     m_reported_stats_displayed = {};
     navigable->set_container({}, this);
+
+    if (is<HTMLEmbedElement>(*this) || is<HTMLObjectElement>(*this))
+        this->document().register_intrinsically_sized_navigable_container({}, *this);
 
     publish_dom_paint_facts();
     set_needs_repaint();
@@ -320,6 +325,8 @@ void NavigableContainer::destroy_the_child_navigable()
 
     // 3. Set container's content navigable to null.
     m_content_navigable = nullptr;
+    if (is<HTMLEmbedElement>(*this) || is<HTMLObjectElement>(*this))
+        document().unregister_intrinsically_sized_navigable_container({}, *this);
     m_reported_content_navigable_viewport = {};
     m_reported_stats_displayed = {};
     navigable->set_container({}, nullptr);
