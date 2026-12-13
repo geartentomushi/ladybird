@@ -217,6 +217,12 @@ Status tags:
 
 ## Layout & Rendering
 
+### Paint CSS backgrounds inside the border area *(Active; PR pending)*
+- **Issue**: Background colors and images could not be clipped to the painted border, alone or together with text.
+- **Why it existed**: The parser only accepted box and text clips, and painting had no mask for the border's coverage.
+- **Fix**: Accept and serialize the new clip in CSSOM and Typed OM, and use the border's geometry without its color transparency to mask each affected layer. When both keywords are present, the mask includes the text too.
+- **PR**: <!-- Add PR link here. -->
+
 ### [PR #316](https://github.com/geartentomushi/ladybird/pull/316) — Position absolutely positioned boxes when opposing insets cross *(Active)*
 - **Issue**: A box could shrink too far or move to the wrong spot when its opposing insets left less than zero space.
 - **Why it existed**: Layout used the negative space to size the box and resolve margins, and aligned the box against edges that had crossed.

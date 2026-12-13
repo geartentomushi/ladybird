@@ -97,7 +97,7 @@ pub(crate) struct ResolvedBackground<'a> {
     pub layers: Vec<ResolvedBackgroundLayer<'a>>,
     pub layered_mask_bounds: Option<IntRect>,
     pub paintable_layer_count: usize,
-    pub color_clips_to_text: bool,
+    pub color_clip: u8,
     pub background_rect: CssPixelRect,
     pub color: libgfx_rust::Color,
 }
@@ -105,20 +105,36 @@ pub(crate) struct ResolvedBackground<'a> {
 // https://drafts.csswg.org/css-backgrounds-4/#valdef-background-clip-text
 impl ResolvedBackground<'_> {
     pub fn clips_any_part_to_text(&self) -> bool {
-        self.color_clips_to_text
+        crate::css::background_clip::clips_to_text(self.color_clip)
             || self
                 .layers
                 .iter()
-                .any(|layer| layer.clip == css_enums::background_box::TEXT)
+                .any(|layer| crate::css::background_clip::clips_to_text(layer.clip))
     }
 
     pub fn clips_every_part_to_text(&self) -> bool {
-        self.color_clips_to_text
+        self.color_clip == css_enums::background_box::TEXT
             && self
                 .layers
                 .iter()
                 .all(|layer| layer.clip == css_enums::background_box::TEXT)
     }
+
+    pub fn clips_any_part_to_border_area(&self) -> bool {
+        crate::css::background_clip::clips_to_border_area(self.color_clip)
+            || self
+                .layers
+                .iter()
+                .any(|layer| crate::css::background_clip::clips_to_border_area(layer.clip))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct BackgroundBorderFragment {
+    pub rect: CssPixelRect,
+    pub radii: BorderRadii,
+    pub border: FfiPixelBox,
+    pub present_edges: u8,
 }
 
 pub(crate) struct BackgroundPaintInputs<'a> {
@@ -127,6 +143,7 @@ pub(crate) struct BackgroundPaintInputs<'a> {
     pub image_rendering: u8,
     pub is_root_element: bool,
     pub visible_device_rect: Option<libgfx_rust::IntRect>,
+    pub border_fragment: Option<BackgroundBorderFragment>,
 }
 
 fn mask_composite_to_compositing_and_blending_operator(compositing_operator: u8) -> CompositingAndBlendingOperator {
@@ -423,8 +440,7 @@ fn computed_background_layers(style: ComputedValuesView<'_>, facts_owner: NodeSl
                 .expect("computed background-attachment holds an attachment keyword"),
             blend_mode: css_enums::keyword_to_mix_blend_mode(keyword_of(cycled(&blend_mode_items, index)))
                 .expect("computed background-blend-mode holds a blend keyword"),
-            clip: css_enums::keyword_to_background_box(keyword_of(cycled(&clip_items, index)))
-                .expect("computed background-clip holds a box keyword"),
+            clip: crate::css::background_clip::from_computed_value(cycled(&clip_items, index)),
             clip_follows_corners: true,
             no_clip: false,
             clip_rect: None,
@@ -457,7 +473,9 @@ pub(crate) fn background_color_can_be_compositor_animated(
     else {
         return false;
     };
-    if source.background_color_clip == css_enums::background_box::TEXT {
+    if crate::css::background_clip::clips_to_text(source.background_color_clip)
+        || crate::css::background_clip::clips_to_border_area(source.background_color_clip)
+    {
         return false;
     }
     !source.layers_style_if_live.is_some_and(|style| {
@@ -898,7 +916,7 @@ fn resolve_layers<'a, O: Observer>(
         layers: resolved_layers,
         layered_mask_bounds: None,
         paintable_layer_count,
-        color_clips_to_text: background_color_clip == css_enums::background_box::TEXT,
+        color_clip: background_color_clip,
         background_rect: border_rect,
         color: background_color,
     }
@@ -1155,7 +1173,7 @@ pub(crate) fn resolve_background_for_paint<'a, O: Observer>(
             layers: Vec::new(),
             layered_mask_bounds: None,
             paintable_layer_count: 0,
-            color_clips_to_text: false,
+            color_clip: css_enums::background_box::BORDER_BOX,
             background_rect: CssPixelRect::default(),
             color: libgfx_rust::Color(0),
         },
@@ -1171,5 +1189,6 @@ pub(crate) fn resolve_background_for_paint<'a, O: Observer>(
         image_rendering: source.image_rendering,
         is_root_element: source.is_root_element,
         visible_device_rect: None,
+        border_fragment: None,
     })
 }

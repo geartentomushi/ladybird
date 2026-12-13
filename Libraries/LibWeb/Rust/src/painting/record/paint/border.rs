@@ -1511,6 +1511,46 @@ pub(crate) fn paint_box_borders<O: Observer>(
     {
         return;
     }
+    paint_box_border_geometry(recorder, paintable, border_box_rect, border_radii, borders_data, false);
+}
+
+pub(crate) fn paint_border_area_mask<O: Observer>(
+    recorder: &mut PaintRecorder<'_, O>,
+    paintable: NodeSlotId,
+    border_box_rect: CssPixelRect,
+    border_radii: crate::painting::border_radii::BorderRadii,
+    border: FfiPixelBox,
+    present_edges: u8,
+) {
+    let Some(style) = recorder.source.node_style_if_live(paintable) else {
+        return;
+    };
+    let mut data = style_borders_data(style, border, present_edges, &recorder.converter);
+    data.force_dark_role = ForceDarkRole::None;
+    for side in [&mut data.top, &mut data.right, &mut data.bottom, &mut data.left] {
+        if side.width > 0 {
+            side.color = Color::from_rgb(0, 0, 0);
+            // These styles differ from solid only in their shading.
+            if matches!(
+                side.line_style,
+                line_style::INSET | line_style::OUTSET | line_style::GROOVE | line_style::RIDGE
+            ) {
+                side.line_style = line_style::SOLID;
+            }
+        }
+    }
+    // Use the CSS border's geometry, not the border image painted over it.
+    paint_box_border_geometry(recorder, paintable, border_box_rect, border_radii, &data, true);
+}
+
+fn paint_box_border_geometry<O: Observer>(
+    recorder: &mut PaintRecorder<'_, O>,
+    paintable: NodeSlotId,
+    border_box_rect: CssPixelRect,
+    border_radii: crate::painting::border_radii::BorderRadii,
+    borders_data: &BordersDataDevicePixels,
+    is_mask: bool,
+) {
     let converter = recorder.converter;
     if let Some(border_shape) = crate::painting::border_shape::BorderShape::of(
         recorder.source,
@@ -1518,7 +1558,12 @@ pub(crate) fn paint_box_borders<O: Observer>(
         borders_data,
         converter.device_pixels_per_css_pixel(),
     ) {
-        paint_border_shape(&mut recorder.recorder, &border_shape, borders_data.force_dark_role);
+        paint_border_shape(
+            &mut recorder.recorder,
+            &border_shape,
+            borders_data.force_dark_role,
+            is_mask,
+        );
         return;
     }
     let device_border_rect = converter.rounded_device_rect(border_box_rect);
@@ -1545,6 +1590,7 @@ fn paint_border_shape(
     painter: &mut DisplayListRecorder,
     border_shape: &crate::painting::border_shape::BorderShape,
     force_dark_role: ForceDarkRole,
+    is_mask: bool,
 ) {
     use crate::painting::border_shape::BorderShape;
     match border_shape {
@@ -1555,20 +1601,22 @@ fn paint_border_shape(
             width,
             color: Some(color),
             ..
-        } => painter.stroke_path(StrokePathParams {
-            force_dark_role,
-            cap_style: CapStyle::Butt,
-            join_style: JoinStyle::Miter,
-            // INTEROP: Corners of the shape stay sharp however acute they are, as in other engines.
-            miter_limit: 1000.0,
-            dash_array: Vec::new(),
-            dash_offset: 0.0,
-            path,
-            opacity: 1.0,
-            paint_style_or_color: PaintStyleOrColor::Color(*color),
-            thickness: *width,
-            should_anti_alias: ShouldAntiAlias::Yes,
-        }),
+        } => {
+            let stroke = BorderShape::stroke_style(*width);
+            painter.stroke_path(StrokePathParams {
+                force_dark_role,
+                cap_style: stroke.cap_style,
+                join_style: stroke.join_style,
+                miter_limit: stroke.miter_limit,
+                dash_array: stroke.dash_array,
+                dash_offset: stroke.dash_offset,
+                path,
+                opacity: 1.0,
+                paint_style_or_color: PaintStyleOrColor::Color(if is_mask { color.with_alpha(255) } else { *color }),
+                thickness: *width,
+                should_anti_alias: ShouldAntiAlias::Yes,
+            });
+        }
         // Two shapes: the border is rendered as the area between the two paths.
         BorderShape::Fill { color: Some(color), .. } => {
             let Some(area) = border_shape.fill_area() else {
@@ -1578,7 +1626,7 @@ fn paint_border_shape(
                 force_dark_role,
                 path: &area,
                 opacity: 1.0,
-                paint_style_or_color: PaintStyleOrColor::Color(*color),
+                paint_style_or_color: PaintStyleOrColor::Color(if is_mask { color.with_alpha(255) } else { *color }),
                 winding_rule: WindingRule::EvenOdd,
                 should_anti_alias: ShouldAntiAlias::Yes,
             });

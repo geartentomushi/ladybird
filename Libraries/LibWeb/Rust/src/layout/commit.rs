@@ -5,9 +5,7 @@
  */
 
 use super::*;
-use crate::css::css_enums;
 use crate::css::style::tree::StyleNodeID;
-use crate::css::style_value::StyleValueData;
 use crate::layout::node_data::DomPaintFact;
 use crate::painting::node_painting;
 use crate::painting::paint_read::PaintRead;
@@ -243,8 +241,7 @@ fn has_descendant_dependent_paint(arena: &LayoutNodeArena, node: NodeSlotId) -> 
     let layer_count = handle_value(&background.background_image).map_or(1, |value| comma_items(value).len());
     handle_value(&background.background_clip).is_some_and(|value| {
         comma_items(value).into_iter().take(layer_count).any(|clip| {
-            matches!(clip, StyleValueData::Keyword { keyword }
-                if css_enums::keyword_to_background_box(*keyword) == Some(css_enums::background_box::TEXT))
+            crate::css::background_clip::clips_to_text(crate::css::background_clip::from_computed_value(clip))
         })
     })
 }

@@ -7,6 +7,7 @@
 pub(crate) mod absolutize;
 pub mod animated_overlay;
 pub mod animation;
+pub(crate) mod background_clip;
 pub mod calc;
 pub(crate) mod calc_size;
 pub mod cascaded_properties;

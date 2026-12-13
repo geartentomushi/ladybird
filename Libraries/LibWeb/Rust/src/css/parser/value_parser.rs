@@ -2396,6 +2396,30 @@ fn parse_repeat_property(values: &[ComponentValue]) -> ParseOutcome {
     ParseOutcome::Parsed(shared_style_value(value_list(parsed, 1, true)))
 }
 
+fn parse_background_clip(values: &[ComponentValue]) -> ParseOutcome {
+    let parse_item = |item: &[ComponentValue]| match keyword_sequence(item)?.as_slice() {
+        &[
+            keyword @ (keyword::BORDER_BOX
+            | keyword::PADDING_BOX
+            | keyword::CONTENT_BOX
+            | keyword::TEXT
+            | keyword::BORDER_AREA),
+        ] => Some(StyleValueData::Keyword { keyword }),
+        [keyword::BORDER_AREA, keyword::TEXT] | [keyword::TEXT, keyword::BORDER_AREA] => {
+            Some(keyword_value_list(vec![keyword::BORDER_AREA, keyword::TEXT]))
+        }
+        _ => None,
+    };
+    let Some(items) = values
+        .split(ComponentValue::is_comma)
+        .map(parse_item)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return ParseOutcome::Invalid;
+    };
+    ParseOutcome::Parsed(shared_style_value(value_list(items, 1, true)))
+}
+
 fn parse_background_size_item(
     context: &ParseContext,
     property: u16,
@@ -5846,10 +5870,10 @@ fn parse_background_shorthand(context: &ParseContext, values: &[ComponentValue])
     };
     let properties = [
         property_id::BACKGROUND_ATTACHMENT,
-        property_id::BACKGROUND_CLIP,
+        property_id::BACKGROUND_ORIGIN,
         property_id::BACKGROUND_COLOR,
         property_id::BACKGROUND_IMAGE,
-        property_id::BACKGROUND_ORIGIN,
+        property_id::BACKGROUND_CLIP,
         property_id::BACKGROUND_POSITION,
         property_id::BACKGROUND_REPEAT,
     ];
@@ -5925,7 +5949,18 @@ fn parse_background_shorthand(context: &ParseContext, values: &[ComponentValue])
         let (origin, clip) = match (parsed[1].take(), parsed[4].take()) {
             (Some(first), Some(second)) => (Some(first), Some(second)),
             (Some(first), None) => (Some(first.clone()), Some(first)),
-            (None, Some(first)) => (Some(first.clone()), Some(first)),
+            (None, Some(clip @ StyleValueData::Keyword { keyword: keyword::TEXT })) => {
+                let Some(origin) = item_or_initial(None, property_id::BACKGROUND_ORIGIN) else {
+                    return ParseOutcome::Invalid;
+                };
+                (origin, Some(clip))
+            }
+            (None, Some(clip)) => (
+                Some(StyleValueData::Keyword {
+                    keyword: keyword::BORDER_BOX,
+                }),
+                Some(clip),
+            ),
             (None, None) => {
                 let Some(origin) = item_or_initial(None, property_id::BACKGROUND_ORIGIN) else {
                     return ParseOutcome::Invalid;
@@ -6711,6 +6746,9 @@ fn parse_css_value_after_substitution_scan(
     }
     if matches!(property_id, property_id::BACKGROUND_REPEAT | property_id::MASK_REPEAT) {
         return parse_repeat_property(values);
+    }
+    if property_id == property_id::BACKGROUND_CLIP {
+        return parse_background_clip(values);
     }
     if matches!(property_id, property_id::BACKGROUND_SIZE | property_id::MASK_SIZE) {
         return parse_background_size_property(context, property_id, values);
@@ -7601,6 +7639,59 @@ mod tests {
             (property_id::BACKGROUND, "center /"),
             (property_id::MASK, "center /"),
             (property_id::MASK, "none,"),
+        ] {
+            assert!(matches!(parse(property, source), ParseOutcome::Invalid), "{source}");
+        }
+    }
+
+    #[test]
+    fn parses_and_serializes_border_area_background_clips() {
+        use crate::css::serialize::serialize_style_value_to_utf16;
+
+        for (property, source, expected) in [
+            (property_id::BACKGROUND_CLIP, "border-area", "border-area"),
+            (property_id::BACKGROUND, "text", "text"),
+            (property_id::BACKGROUND, "border-box text", "border-box text"),
+            (
+                property_id::BACKGROUND_CLIP,
+                "text border-area, content-box",
+                "border-area text, content-box",
+            ),
+            (property_id::BACKGROUND, "border-area border-box", "border-area"),
+            (
+                property_id::BACKGROUND,
+                "0% 0% / contain border-area",
+                "0% 0% / contain border-area",
+            ),
+            (
+                property_id::BACKGROUND,
+                "border-area padding-box",
+                "padding-box border-area",
+            ),
+            (
+                property_id::BACKGROUND,
+                "text border-area, green content-box",
+                "border-area text, green content-box",
+            ),
+        ] {
+            let ParseOutcome::Parsed(value) = parse(property, source) else {
+                panic!("should parse: {source}");
+            };
+            let serialized = String::from_utf16(&serialize_style_value_to_utf16(&value)).unwrap();
+            assert_eq!(serialized, expected);
+            let ParseOutcome::Parsed(reparsed) = parse(property, &serialized) else {
+                panic!("should parse serialized value: {serialized}");
+            };
+            assert_eq!(
+                serialize_style_value_to_utf16(&reparsed),
+                serialize_style_value_to_utf16(&value)
+            );
+        }
+        for (property, source) in [
+            (property_id::BACKGROUND_CLIP, "border-area border-area"),
+            (property_id::BACKGROUND_CLIP, "padding-box text"),
+            (property_id::BACKGROUND_CLIP, "border-area,"),
+            (property_id::BACKGROUND_ORIGIN, "border-area"),
         ] {
             assert!(matches!(parse(property, source), ParseOutcome::Invalid), "{source}");
         }

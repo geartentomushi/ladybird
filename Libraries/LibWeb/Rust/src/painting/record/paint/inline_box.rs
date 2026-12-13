@@ -64,6 +64,7 @@ pub(crate) fn paint_mask_layers<O: Observer>(recorder: &mut PaintRecorder<'_, O>
             image_rendering: crate::css::css_enums::image_rendering::AUTO,
             is_root_element: false,
             visible_device_rect: Some(clip),
+            border_fragment: None,
         };
         recorder.record_with_inline_clips(&[PendingInlineClip::intersecting_device_rect(clip)], |recorder| {
             background::paint_resolved_background(recorder, paintable, &inputs);
@@ -280,6 +281,12 @@ fn paint_pieces<O: Observer>(
             let border_radii = recorder.piece_border_radii(paintable, piece);
             if !background_is_propagated_to_root {
                 let piece_background_rect = background_rect_of(piece);
+                let border_fragment = crate::painting::record::paint::background_resolution::BackgroundBorderFragment {
+                    rect: border_box_rect,
+                    radii: border_radii,
+                    border,
+                    present_edges: piece.present_edges,
+                };
                 if let Some(strip) = &background_strip {
                     let strip_rect = strip.rect_of_piece_at(*piece_index, piece_background_rect);
                     let piece_clip =
@@ -295,6 +302,7 @@ fn paint_pieces<O: Observer>(
                             crate::painting::border_radii::BorderRadii::default(),
                             None,
                             Some(piece_background_rect),
+                            border_fragment,
                         );
                     });
                 } else {
@@ -305,6 +313,7 @@ fn paint_pieces<O: Observer>(
                         border_radii,
                         None,
                         None,
+                        border_fragment,
                     );
                 }
             }

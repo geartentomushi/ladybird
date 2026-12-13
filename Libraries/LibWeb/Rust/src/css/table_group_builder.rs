@@ -1923,7 +1923,11 @@ fn build_effects_group(
 /// list's elements, or the single value itself.
 fn repeatable_items<'a>(values: &LonghandSource<'a>, property: u16) -> Vec<&'a RetainedStyleValueData> {
     match values.value(property) {
-        Some(StyleValueData::ValueList { values: list, .. }) => list.as_slice().iter().collect(),
+        Some(StyleValueData::ValueList {
+            values: list,
+            separator: SEPARATOR_COMMA,
+            ..
+        }) => list.as_slice().iter().collect(),
         _ => vec![values.handle(property)],
     }
 }
@@ -1969,9 +1973,7 @@ fn build_background_group(
     let image_items = repeatable_items(values, property_id::BACKGROUND_IMAGE);
     let clip_items = repeatable_items(values, property_id::BACKGROUND_CLIP);
     let final_clip = clip_items[(image_items.len() - 1) % clip_items.len()].data();
-    let background_color_clip = keyword_of(final_clip)
-        .and_then(crate::css::css_enums::keyword_to_background_box)
-        .expect("a computed background-clip keyword maps to its enum");
+    let background_color_clip = crate::css::background_clip::from_computed_value(final_clip);
 
     crate::css::computed_values::build_group_payload_with_rust_fill(
         group_index::BACKGROUND,

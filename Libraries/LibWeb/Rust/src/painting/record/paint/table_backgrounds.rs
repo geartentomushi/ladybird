@@ -63,6 +63,7 @@ pub(crate) fn paint_table_part_background<O: Observer>(recorder: &mut PaintRecor
         image_rendering: style.image_rendering(),
         is_root_element: false,
         visible_device_rect: None,
+        border_fragment: None,
     };
     for cell in originating_cells(layout_arena, paintable) {
         let cell_rect = paintable_geometry::absolute_border_box_rect(layout_arena, cell);
