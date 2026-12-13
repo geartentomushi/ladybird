@@ -614,6 +614,7 @@ impl CustomPropertyRegistry {
 /// for it, and the color scheme its colors resolve with. Only a registered name reads them.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct CustomPropertyFinalization<'a> {
+    pub(crate) cyclic_properties: &'a [usize],
     pub(crate) length: Option<&'a crate::css::style_compute::FfiLengthResolutionContext>,
     pub(crate) tree_counting: Option<(u64, u64)>,
     pub(crate) random_base_values: &'a [crate::css::style_compute::FfiRandomBaseValue],
@@ -1676,7 +1677,13 @@ fn compute_element_custom_property(
         _ => None,
     };
 
-    let value = if let Some(unresolved_payload) = substituted {
+    let value = if context
+        .custom_property_finalization
+        .cyclic_properties
+        .contains(&name_raw)
+    {
+        CustomPropertyValueToFinalize::StyleValue(RetainedStyleValueData::from_owned(StyleValueData::GuaranteedInvalid))
+    } else if let Some(unresolved_payload) = substituted {
         let tokens = tokens_for_unresolved_custom_property_value(unresolved_payload);
         let tainted = unresolved_payload.contains_attr_tainted_values;
         let guarded_contexts = GuardedSubstitutionContexts {

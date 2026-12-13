@@ -1440,12 +1440,13 @@ impl<'a> Scratch<'a> {
             .custom_winners
             .iter()
             .any(|(_, value, _)| value_reads_substitution_subject(value.data()));
-        let Some(custom_properties) = state.custom_property_store(
+        let Some((custom_properties, cycles)) = state.custom_property_store_with_font_unit_cycles(
             inherited.handed_down.as_ref(),
             inherited.held.as_ref(),
-            &self.cascade.custom_winners,
+            &self.cascade,
             &mut self.custom_property_stores,
             &subject,
+            false,
         ) else {
             return PseudoElementOutcome::Declined;
         };
@@ -1487,6 +1488,8 @@ impl<'a> Scratch<'a> {
                     inherited: inherited.held.as_ref(),
                     substitutions: &self.substitutions,
                     subject: &subject,
+                    font_size_is_cyclic: cycles.font_size_is_cyclic,
+                    line_height_is_cyclic: cycles.line_height_is_cyclic,
                 },
                 &mut self.groups,
                 &mut self.absolutized,
@@ -1525,6 +1528,8 @@ impl<'a> Scratch<'a> {
                         inherited: inherited.held.as_ref(),
                         substitutions: &self.substitutions,
                         subject: &subject,
+                        font_size_is_cyclic: cycles.font_size_is_cyclic,
+                        line_height_is_cyclic: cycles.line_height_is_cyclic,
                     },
                     &mut self.groups,
                     &mut self.absolutized,
@@ -1544,6 +1549,7 @@ impl<'a> Scratch<'a> {
                 &mut computed,
                 &subject,
                 &mut self.statistics.random_requests,
+                &cycles.cyclic_custom_properties,
             );
             if self.pseudo_element_waits(node, requested) {
                 return Err(PseudoElementOutcome::Waiting);
@@ -1868,12 +1874,13 @@ impl<'a> Scratch<'a> {
             .custom_winners
             .iter()
             .any(|(_, value, _)| value_reads_substitution_subject(value.data()));
-        let Some(custom_properties) = state.custom_property_store(
+        let Some((custom_properties, cycles)) = state.custom_property_store_with_font_unit_cycles(
             parent_store.as_deref(),
             parent_held.as_deref(),
-            &self.cascade.custom_winners,
+            &self.cascade,
             &mut self.custom_property_stores,
             &subject,
+            is_document_element(state, node),
         ) else {
             return Err(Outcome::ComputeDeclined);
         };
@@ -1932,6 +1939,8 @@ impl<'a> Scratch<'a> {
                     inherited: parent_held.as_deref(),
                     substitutions: &self.substitutions,
                     subject: &subject,
+                    font_size_is_cyclic: cycles.font_size_is_cyclic,
+                    line_height_is_cyclic: cycles.line_height_is_cyclic,
                 },
                 &mut self.groups,
                 &mut self.absolutized,
@@ -1973,6 +1982,8 @@ impl<'a> Scratch<'a> {
                         inherited: parent_held.as_deref(),
                         substitutions: &self.substitutions,
                         subject: &subject,
+                        font_size_is_cyclic: cycles.font_size_is_cyclic,
+                        line_height_is_cyclic: cycles.line_height_is_cyclic,
                     },
                     &mut self.groups,
                     &mut self.absolutized,
@@ -1992,6 +2003,7 @@ impl<'a> Scratch<'a> {
                 &mut computed,
                 &subject,
                 &mut self.statistics.random_requests,
+                &cycles.cyclic_custom_properties,
             );
             if self.waits(node, requested) {
                 return Err(Outcome::ComputeDeclined);

@@ -8,13 +8,14 @@
 //! what its other declarations substitute against them.
 
 use super::super::custom_property_cascade::{
-    PreparedCustomFunctions, SubstitutionAttributes, SubstitutionInputs, engine_resolution_context,
-    substitute_against_stores, value_calls_custom_functions, value_reads_attributes, value_reads_conditions,
-    value_reads_inherited_values, value_reads_substitution_subject,
+    PreparedCustomFunctions, SubstitutionAttributes, SubstitutionInputs, append_named_custom_property_reads,
+    engine_resolution_context, substitute_against_stores, value_calls_custom_functions, value_reads_attributes,
+    value_reads_conditions, value_reads_inherited_values, value_reads_substitution_subject,
 };
 use super::super::*;
 use crate::css::cascaded_properties::resolve_declared_custom_properties;
 use crate::css::custom_properties::{CustomPropertyFinalization, CustomPropertyStore};
+use crate::css::property_metadata::property_id as prop;
 use crate::css::style_value::RetainedStyleValueData;
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -92,6 +93,15 @@ pub(in crate::css::style) struct CustomPropertyStores<'a> {
     pub(in crate::css::style) inherited: Option<&'a Arc<CustomPropertyStore>>,
     pub(in crate::css::style) substitutions: &'a std::cell::RefCell<SubstitutionCache>,
     pub(in crate::css::style) subject: &'a dyn SubstitutingSubject,
+    pub(in crate::css::style) font_size_is_cyclic: bool,
+    pub(in crate::css::style) line_height_is_cyclic: bool,
+}
+
+#[derive(Default)]
+pub(super) struct FontUnitCycleResult {
+    pub(super) font_size_is_cyclic: bool,
+    pub(super) line_height_is_cyclic: bool,
+    pub(super) cyclic_custom_properties: smallvec::SmallVec<[usize; 4]>,
 }
 
 /// What a substitution reads of the element or pseudo-element it substitutes for,
@@ -149,6 +159,166 @@ pub(in crate::css::style) fn drive_with_registered_properties<E>(
 }
 
 impl RetainedState {
+    pub(super) fn custom_property_store_with_font_unit_cycles(
+        &self,
+        parent_store: Option<&Arc<CustomPropertyStore>>,
+        parent_held: Option<&Arc<CustomPropertyStore>>,
+        cascade: &super::cascade::Cascade,
+        stores: &mut StoreCache,
+        subject: &dyn SubstitutingSubject,
+        is_document_element: bool,
+    ) -> Option<(HeldCustomProperties, FontUnitCycleResult)> {
+        let mut store =
+            self.custom_property_store(parent_store, parent_held, &cascade.custom_winners, stores, subject)?;
+        let cycles = self.detect_font_unit_cycles(cascade, subject.target().0, store.as_deref(), is_document_element);
+        if !cycles.cyclic_custom_properties.is_empty() {
+            let values = self.declared_custom_properties(
+                parent_store,
+                &cascade.custom_winners,
+                &cycles.cyclic_custom_properties,
+            )?;
+            let subject = cascade
+                .custom_winners
+                .iter()
+                .any(|(_, value, _)| value_reads_substitution_subject(value.data()))
+                .then_some(subject);
+            (store, _) = self.resolve_custom_property_store(
+                parent_store,
+                parent_held,
+                values,
+                None,
+                subject,
+                &cycles.cyclic_custom_properties,
+            );
+        }
+        Some((store, cycles))
+    }
+
+    fn detect_font_unit_cycles(
+        &self,
+        cascade: &super::cascade::Cascade,
+        node: StyleNodeID,
+        custom_store: Option<&CustomPropertyStore>,
+        is_document_element: bool,
+    ) -> FontUnitCycleResult {
+        let registry = self.document_style_computation_inputs.custom_property_registry();
+        if !registry.has_registrations() || cascade.custom_winners.is_empty() {
+            return FontUnitCycleResult::default();
+        }
+
+        const FONT_SIZE: usize = 0;
+        const LINE_HEIGHT: usize = 1;
+        const FIRST_CUSTOM: usize = 2;
+        let mut font_values = [None; FIRST_CUSTOM];
+        for winner in &cascade.winners {
+            let index = match winner.property {
+                prop::FONT_SIZE => FONT_SIZE,
+                prop::LINE_HEIGHT => LINE_HEIGHT,
+                _ => continue,
+            };
+            let (written, checks) = match winner.source {
+                WinnerSource::Rule(rule) => (
+                    &self.rules.written_values_of(rule)[winner.index],
+                    self.rules.written_value_checks(rule, winner.index),
+                ),
+                WinnerSource::Element(kind) => {
+                    let declarations = match cascade.declared_only() {
+                        Some(own) => own.declarations.declarations(kind),
+                        None => self
+                            .element_declarations
+                            .declarations(node, kind)
+                            .expect("a winning declaration has a block"),
+                    };
+                    (declarations.written(winner.index), declarations.checks(winner.index))
+                }
+            };
+            if checks.waits_on_substitution() {
+                font_values[index] = Some(written);
+            }
+        }
+        if font_values.iter().all(Option::is_none) {
+            return FontUnitCycleResult::default();
+        }
+        let Some(custom_store) = custom_store else {
+            return FontUnitCycleResult::default();
+        };
+
+        let mut names = HashMap::default();
+        let mut custom = Vec::with_capacity(cascade.custom_winners.len());
+        for (declared, written, _) in &cascade.custom_winners {
+            if let Some(name) = self.declared_custom_property_name(declared.name) {
+                names.insert(name.to_utf16(), custom.len() + FIRST_CUSTOM);
+                custom.push((name, written));
+            }
+        }
+        let mut edges = vec![smallvec::SmallVec::<[usize; 4]>::new(); custom.len() + FIRST_CUSTOM];
+        let mut reverse = edges.clone();
+        let mut add_edge = |from: usize, to: usize| {
+            edges[from].push(to);
+            reverse[to].push(from);
+        };
+        let mut reads = Vec::new();
+        for (from, written) in font_values
+            .into_iter()
+            .chain(custom.iter().map(|&(_, written)| Some(written)))
+            .enumerate()
+        {
+            if let Some(written) = written {
+                append_named_custom_property_reads(written.data(), &mut reads);
+                for name in reads.drain(..) {
+                    if let Some(&to) = names.get(name.as_ref()) {
+                        add_edge(from, to);
+                    }
+                }
+            }
+        }
+        for (index, (name, _)) in custom.iter().enumerate() {
+            if let Some(entry) = custom_store.get(name.raw())
+                && registry.has_syntax(&entry.name)
+            {
+                let (font_size, line_height) = crate::css::style_compute::font_and_line_height_unit_dependencies(
+                    entry.value.data(),
+                    is_document_element,
+                );
+                if font_size {
+                    add_edge(index + FIRST_CUSTOM, FONT_SIZE);
+                }
+                if line_height {
+                    add_edge(index + FIRST_CUSTOM, LINE_HEIGHT);
+                }
+            }
+        }
+
+        fn reachable(start: usize, graph: &[smallvec::SmallVec<[usize; 4]>]) -> Vec<bool> {
+            let mut seen = vec![false; graph.len()];
+            let mut pending = graph[start].clone();
+            while let Some(next) = pending.pop() {
+                if !std::mem::replace(&mut seen[next], true) {
+                    pending.extend_from_slice(&graph[next]);
+                }
+            }
+            seen
+        }
+
+        let from_font_size = reachable(FONT_SIZE, &edges);
+        let from_line_height = reachable(LINE_HEIGHT, &edges);
+        let to_font_size = reachable(FONT_SIZE, &reverse);
+        let to_line_height = reachable(LINE_HEIGHT, &reverse);
+        let cyclic_custom_properties = custom
+            .iter()
+            .zip(FIRST_CUSTOM..)
+            .filter(|&(_, index)| {
+                (from_font_size[index] && to_font_size[index]) || (from_line_height[index] && to_line_height[index])
+            })
+            .map(|((name, _), _)| name.raw())
+            .collect();
+        FontUnitCycleResult {
+            font_size_is_cyclic: from_font_size[FONT_SIZE],
+            line_height_is_cyclic: from_line_height[LINE_HEIGHT],
+            cyclic_custom_properties,
+        }
+    }
+
     /// The engine: the custom-property store of an element whose custom declarations cascaded to
     /// `cascaded`, resolved over the store its parent hands down, with `inherit` reading the
     /// store the parent holds. The parent's store where the element declares nothing new. A
@@ -167,7 +337,7 @@ impl RetainedState {
         if cascaded.is_empty() {
             return Some(parent_store.cloned());
         }
-        let values = self.declared_custom_properties(parent_store, cascaded)?;
+        let values = self.declared_custom_properties(parent_store, cascaded, &[])?;
         if values.is_empty() {
             return Some(parent_store.cloned());
         }
@@ -184,7 +354,8 @@ impl RetainedState {
             .iter()
             .any(|(_, value, _)| value_reads_substitution_subject(value.data()))
         {
-            let (store, _) = self.resolve_custom_property_store(parent_store, parent_held, values, None, Some(subject));
+            let (store, _) =
+                self.resolve_custom_property_store(parent_store, parent_held, values, None, Some(subject), &[]);
             return Some(previous(store));
         }
         // What the store resolves to reads nothing of the element but these declarations and the
@@ -200,7 +371,7 @@ impl RetainedState {
         if let Some((_, store)) = stores.get(&key) {
             return Some(previous(store.clone()));
         }
-        let (resolved, _) = self.resolve_custom_property_store(parent_store, parent_held, values, None, None);
+        let (resolved, _) = self.resolve_custom_property_store(parent_store, parent_held, values, None, None, &[]);
         stores.insert(key, ([parent_store.cloned(), parent_held.cloned()], resolved.clone()));
         Some(previous(resolved))
     }
@@ -222,6 +393,7 @@ impl RetainedState {
         computed: &mut super::compute::ComputedElement,
         subject: &dyn SubstitutingSubject,
         random_requests: &mut Vec<super::random_bases::RandomBaseRequest>,
+        cyclic_properties: &[usize],
     ) -> Option<(Option<Arc<CustomPropertyStore>>, bool)> {
         let inputs = &self.document_style_computation_inputs;
         let registry = inputs.custom_property_registry();
@@ -233,7 +405,7 @@ impl RetainedState {
         {
             return None;
         }
-        let values = self.declared_custom_properties(parent_store, cascaded)?;
+        let values = self.declared_custom_properties(parent_store, cascaded, cyclic_properties)?;
         if values.is_empty() {
             return Some((parent_store.cloned(), false));
         }
@@ -264,6 +436,7 @@ impl RetainedState {
                 .iter()
                 .any(|(_, value, _)| value_reads_substitution_subject(value.data()))
                 .then_some(subject),
+            cyclic_properties,
         );
         // A value reading the element's place among its siblings or its containers is the
         // element's alone.
@@ -296,12 +469,15 @@ impl RetainedState {
         &self,
         parent_store: Option<&Arc<CustomPropertyStore>>,
         cascaded: &[super::CascadedCustomProperty],
+        cyclic_properties: &[usize],
     ) -> Option<Vec<DeclaredCustomProperty>> {
         let parent = parent_store.map(|store| &**store);
         let mut values = Vec::with_capacity(cascaded.len());
         for (declared, value, source) in cascaded {
             let name = self.declared_custom_property_name(declared.name)?;
-            if parent.is_some_and(|parent| parent.value_is_identical(name.raw(), value.pointer().cast())) {
+            if !cyclic_properties.contains(&name.raw())
+                && parent.is_some_and(|parent| parent.value_is_identical(name.raw(), value.pointer().cast()))
+            {
                 continue;
             }
             values.push((name.raw(), declared.important(), value.pointer().cast(), *source));
@@ -320,6 +496,7 @@ impl RetainedState {
         values: Vec<DeclaredCustomProperty>,
         computed: Option<RegisteredValueContext<'_, '_>>,
         subject: Option<&dyn SubstitutingSubject>,
+        cyclic_properties: &[usize],
     ) -> (
         Option<Arc<CustomPropertyStore>>,
         crate::css::custom_properties::RegisteredValueReads,
@@ -396,6 +573,7 @@ impl RetainedState {
                 })
         };
         let finalization = CustomPropertyFinalization {
+            cyclic_properties,
             length: computed.as_ref().map(|context| context.length),
             tree_counting: computed.as_ref().and_then(|context| context.tree_counting),
             random_base_values: &[],
