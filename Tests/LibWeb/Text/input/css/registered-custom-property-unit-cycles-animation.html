@@ -1,0 +1,60 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    @property --size {
+        syntax: "<length>";
+        inherits: false;
+        initial-value: 8px;
+    }
+
+    @keyframes absolute-size {
+        from, to { --size: 32px; }
+    }
+
+    @keyframes unrelated {
+        from, to { --other: 1; }
+    }
+
+    body {
+        font-size: 20px;
+        line-height: normal;
+    }
+
+    #target {
+        --size: 2em;
+        font-size: var(--size);
+    }
+
+    #target::before {
+        content: "";
+        --size: 2lh;
+        line-height: var(--size);
+    }
+
+    #target.animated, #target.animated::before {
+        animation: absolute-size 100s linear paused;
+    }
+
+    #target.unrelated, #target.unrelated::before {
+        animation: unrelated 100s linear paused;
+    }
+</style>
+<div id="target"></div>
+<script>
+    asyncTest(async done => {
+        const target = document.getElementById("target");
+        const printStyles = label => {
+            println(`${label}: ${getComputedStyle(target).fontSize}, ${getComputedStyle(target, "::before").lineHeight}`);
+        };
+        printStyles("base");
+        target.classList.add("unrelated");
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        printStyles("unrelated");
+        println(`samples: ${getComputedStyle(target).getPropertyValue("--other").trim()}, ${getComputedStyle(target, "::before").getPropertyValue("--other").trim()}`);
+        target.classList.remove("unrelated");
+        target.classList.add("animated");
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        printStyles("animated");
+        done();
+    });
+</script>

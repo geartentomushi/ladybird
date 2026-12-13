@@ -1,0 +1,64 @@
+<!doctype html>
+<style>
+    @property --size {
+        syntax: "<length>";
+        inherits: false;
+        initial-value: 8px;
+    }
+
+    #parent {
+        font-size: 20px;
+        line-height: normal;
+    }
+
+    #font-cycle, #font-control {
+        font-size: var(--size, 42px);
+    }
+
+    #font-cycle { --size: 2em; }
+    #font-control { --size: 32px; }
+
+    #line-cycle, #line-control {
+        line-height: var(--size, 42px);
+    }
+
+    #line-cycle { --size: 2lh; }
+    #line-control { --size: 2em; }
+
+    #fallback-cycle {
+        --size: 2em;
+        --alias: var(--size);
+        --line-size: var(--alias, 2lh);
+        font-size: var(--alias);
+        line-height: var(--line-size);
+    }
+
+    @property --line-size {
+        syntax: "<length>";
+        inherits: false;
+        initial-value: 12px;
+    }
+</style>
+<div id="parent">
+    <div id="font-cycle"></div>
+    <div id="font-control"></div>
+    <div id="line-cycle"></div>
+    <div id="line-control"></div>
+    <div id="fallback-cycle"></div>
+</div>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        for (const [id, property] of [
+            ["font-cycle", "font-size"],
+            ["font-control", "font-size"],
+            ["line-cycle", "line-height"],
+            ["line-control", "line-height"],
+        ]) {
+            const style = getComputedStyle(document.getElementById(id));
+            println(`${id}: ${style.getPropertyValue(property)}, ${style.getPropertyValue("--size")}`);
+        }
+        const fallback = getComputedStyle(document.getElementById("fallback-cycle"));
+        println(`fallback-cycle: ${fallback.fontSize}, ${fallback.lineHeight}, ${fallback.getPropertyValue("--line-size")}`);
+    });
+</script>

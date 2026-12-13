@@ -614,6 +614,7 @@ impl CustomPropertyRegistry {
 /// for it, and the color scheme its colors resolve with. Only a registered name reads them.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct CustomPropertyFinalization<'a> {
+    pub(crate) cyclic_properties: &'a [usize],
     pub(crate) length: Option<&'a crate::css::style_compute::FfiLengthResolutionContext>,
     pub(crate) tree_counting: Option<(u64, u64)>,
     pub(crate) random_base_values: &'a [crate::css::style_compute::FfiRandomBaseValue],
@@ -971,6 +972,19 @@ impl CustomPropertyStore {
         }
     }
 
+    fn animation_entry_overrides(&self, name_raw: usize, entry: &CustomPropertyEntry) -> bool {
+        !self
+            .animation_overlay_base
+            .as_ref()
+            .is_some_and(|base| base.value_is_identical(name_raw, entry.value.pointer().cast()))
+    }
+
+    pub(crate) fn animation_overrides(&self, name_raw: usize) -> bool {
+        self.own_values
+            .get(&name_raw)
+            .is_some_and(|entry| self.animation_entry_overrides(name_raw, entry))
+    }
+
     /// This animation overlay's animated values over `base`, the custom properties a pass resolved
     /// beneath the element's animations, which the host sampled over the ones before: the names the
     /// element inherits read what the pass resolved.
@@ -982,11 +996,7 @@ impl CustomPropertyStore {
         let animated: SmallVec<[(usize, CustomPropertyEntry); 8]> = self
             .own_values
             .iter()
-            .filter(|(name_raw, entry)| {
-                !sampled_over.is_some_and(|sampled_over| {
-                    sampled_over.value_is_identical(*name_raw, entry.value.pointer().cast())
-                })
-            })
+            .filter(|(name_raw, entry)| self.animation_entry_overrides(*name_raw, entry))
             .map(|(name_raw, entry)| (name_raw, entry.clone()))
             .collect();
         Arc::new(Self::animation_overlay(animated.into_iter(), base.cloned()))
@@ -1676,7 +1686,13 @@ fn compute_element_custom_property(
         _ => None,
     };
 
-    let value = if let Some(unresolved_payload) = substituted {
+    let value = if context
+        .custom_property_finalization
+        .cyclic_properties
+        .contains(&name_raw)
+    {
+        CustomPropertyValueToFinalize::StyleValue(RetainedStyleValueData::from_owned(StyleValueData::GuaranteedInvalid))
+    } else if let Some(unresolved_payload) = substituted {
         let tokens = tokens_for_unresolved_custom_property_value(unresolved_payload);
         let tainted = unresolved_payload.contains_attr_tainted_values;
         let guarded_contexts = GuardedSubstitutionContexts {

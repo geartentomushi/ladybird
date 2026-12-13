@@ -102,8 +102,8 @@ impl RetainedState {
         let initial = &live.initial;
         let subject = DeclaredOnlySubject { state: self, node };
         let substitutions = std::cell::RefCell::new(SubstitutionCache::default());
-        let custom_properties = self
-            .custom_property_store(None, None, &cascade.custom_winners, &mut HashMap::default(), &subject)
+        let (custom_properties, cycles) = self
+            .custom_property_store_with_font_unit_cycles(None, None, cascade, &mut HashMap::default(), &subject, false)
             .expect("the style engine answers every row");
         let mut groups = super::compute::GroupCache::default();
         let mut absolutized = crate::css::style_compute::AbsolutizedValues::default();
@@ -128,6 +128,8 @@ impl RetainedState {
                     inherited: None,
                     substitutions: &substitutions,
                     subject: &subject,
+                    font_size_is_cyclic: cycles.font_size_is_cyclic,
+                    line_height_is_cyclic: cycles.line_height_is_cyclic,
                 },
                 &mut groups,
                 &mut absolutized,
@@ -146,6 +148,7 @@ impl RetainedState {
                 &mut computed,
                 &subject,
                 random_requests,
+                &cycles.cyclic_custom_properties,
             );
             // NB: Where base values of random functions are still to be drawn, the caller draws them and asks again.
             Ok::<_, ()>(DrivenWithRegisteredProperties {

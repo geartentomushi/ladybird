@@ -1709,8 +1709,11 @@ impl RetainedState {
             };
         }
         if checks.waits_on_substitution() {
-            use crate::css::style_value::StyleValueData;
+            use crate::css::property_metadata::property_id as prop;
+            let cyclic = (property == prop::FONT_SIZE && custom_properties.font_size_is_cyclic)
+                || (property == prop::LINE_HEIGHT && custom_properties.line_height_is_cyclic);
             let value = match written.data() {
+                _ if cyclic => RetainedStyleValueData::from_owned(StyleValueData::GuaranteedInvalid),
                 // A longhand pending its shorthand's substitution takes its part of the substituted
                 // shorthand.
                 StyleValueData::PendingSubstitution {

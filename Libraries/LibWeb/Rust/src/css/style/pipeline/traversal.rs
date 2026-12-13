@@ -1440,12 +1440,13 @@ impl<'a> Scratch<'a> {
             .custom_winners
             .iter()
             .any(|(_, value, _)| value_reads_substitution_subject(value.data()));
-        let Some(custom_properties) = state.custom_property_store(
+        let Some((custom_properties, cycles)) = state.custom_property_store_with_font_unit_cycles(
             inherited.handed_down.as_ref(),
             inherited.held.as_ref(),
-            &self.cascade.custom_winners,
+            &self.cascade,
             &mut self.custom_property_stores,
             &subject,
+            false,
         ) else {
             return PseudoElementOutcome::Declined;
         };
@@ -1456,6 +1457,12 @@ impl<'a> Scratch<'a> {
         // The pseudo-element's other properties substitute the animated values of its custom
         // properties, which the host sampled over the environment it holds, as an element's do.
         let sampled_custom_properties = context.records.sampled_pseudo_element_custom_properties(node, kind);
+        let sampled_overrides_cycle = sampled_custom_properties.as_ref().is_some_and(|overlay| {
+            cycles
+                .cyclic_custom_properties
+                .iter()
+                .any(|&name| overlay.animation_overrides(name))
+        });
         let group_seeds = context
             .initial
             .group_seeds(context.records.get_shared(inherited.parent));
@@ -1469,6 +1476,11 @@ impl<'a> Scratch<'a> {
             let sampled = sampled_custom_properties
                 .as_ref()
                 .map(|sampled| sampled.animation_overlay_over(substituted.as_ref()));
+            let sampled_cycles = sampled
+                .as_deref()
+                .filter(|_| sampled_overrides_cycle)
+                .map(|store| state.detect_font_unit_cycles(&self.cascade, node, Some(store), false));
+            let active_cycles = sampled_cycles.as_ref().unwrap_or(&cycles);
             let driven = state.drive_element(
                 context.records,
                 node,
@@ -1487,6 +1499,8 @@ impl<'a> Scratch<'a> {
                     inherited: inherited.held.as_ref(),
                     substitutions: &self.substitutions,
                     subject: &subject,
+                    font_size_is_cyclic: active_cycles.font_size_is_cyclic,
+                    line_height_is_cyclic: active_cycles.line_height_is_cyclic,
                 },
                 &mut self.groups,
                 &mut self.absolutized,
@@ -1525,6 +1539,8 @@ impl<'a> Scratch<'a> {
                         inherited: inherited.held.as_ref(),
                         substitutions: &self.substitutions,
                         subject: &subject,
+                        font_size_is_cyclic: cycles.font_size_is_cyclic,
+                        line_height_is_cyclic: cycles.line_height_is_cyclic,
                     },
                     &mut self.groups,
                     &mut self.absolutized,
@@ -1544,6 +1560,7 @@ impl<'a> Scratch<'a> {
                 &mut computed,
                 &subject,
                 &mut self.statistics.random_requests,
+                &cycles.cyclic_custom_properties,
             );
             if self.pseudo_element_waits(node, requested) {
                 return Err(PseudoElementOutcome::Waiting);
@@ -1862,18 +1879,20 @@ impl<'a> Scratch<'a> {
             None => (None, None),
         };
         let subject = SubstitutionSubject::new(context, node, None);
+        let is_root = is_document_element(state, node);
         // A custom property substituting something of the element itself is the element's alone.
         let custom_properties_read_subject = self
             .cascade
             .custom_winners
             .iter()
             .any(|(_, value, _)| value_reads_substitution_subject(value.data()));
-        let Some(custom_properties) = state.custom_property_store(
+        let Some((custom_properties, cycles)) = state.custom_property_store_with_font_unit_cycles(
             parent_store.as_deref(),
             parent_held.as_deref(),
-            &self.cascade.custom_winners,
+            &self.cascade,
             &mut self.custom_property_stores,
             &subject,
+            is_root,
         ) else {
             return Err(Outcome::ComputeDeclined);
         };
@@ -1884,6 +1903,12 @@ impl<'a> Scratch<'a> {
         // the element's own custom properties, they lie over what it resolved, and the host
         // samples its animations over the record the pass installs.
         let sampled_custom_properties = context.records.sampled_custom_properties(node).flatten();
+        let sampled_overrides_cycle = sampled_custom_properties.as_ref().is_some_and(|overlay| {
+            cycles
+                .cyclic_custom_properties
+                .iter()
+                .any(|&name| overlay.animation_overrides(name))
+        });
 
         let quirks_color = if state.is_quirks_table(node) {
             let requested = self.requested();
@@ -1914,6 +1939,11 @@ impl<'a> Scratch<'a> {
             let sampled = sampled_custom_properties
                 .as_ref()
                 .map(|sampled| sampled.animation_overlay_over(substituted.as_ref()));
+            let sampled_cycles = sampled
+                .as_deref()
+                .filter(|_| sampled_overrides_cycle)
+                .map(|store| state.detect_font_unit_cycles(&self.cascade, node, Some(store), is_root));
+            let active_cycles = sampled_cycles.as_ref().unwrap_or(&cycles);
             let driven = state.drive_element(
                 context.records,
                 node,
@@ -1932,6 +1962,8 @@ impl<'a> Scratch<'a> {
                     inherited: parent_held.as_deref(),
                     substitutions: &self.substitutions,
                     subject: &subject,
+                    font_size_is_cyclic: active_cycles.font_size_is_cyclic,
+                    line_height_is_cyclic: active_cycles.line_height_is_cyclic,
                 },
                 &mut self.groups,
                 &mut self.absolutized,
@@ -1973,6 +2005,8 @@ impl<'a> Scratch<'a> {
                         inherited: parent_held.as_deref(),
                         substitutions: &self.substitutions,
                         subject: &subject,
+                        font_size_is_cyclic: cycles.font_size_is_cyclic,
+                        line_height_is_cyclic: cycles.line_height_is_cyclic,
                     },
                     &mut self.groups,
                     &mut self.absolutized,
@@ -1992,6 +2026,7 @@ impl<'a> Scratch<'a> {
                 &mut computed,
                 &subject,
                 &mut self.statistics.random_requests,
+                &cycles.cyclic_custom_properties,
             );
             if self.waits(node, requested) {
                 return Err(Outcome::ComputeDeclined);

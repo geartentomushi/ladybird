@@ -1272,6 +1272,36 @@ pub(crate) fn font_metric_length_reads(value: &StyleValueData) -> (bool, bool) {
     reads
 }
 
+pub(crate) fn font_and_line_height_unit_dependencies(value: &StyleValueData, is_root: bool) -> (bool, bool) {
+    use crate::css::calc::{CalcNode, CalcNumericValue};
+
+    fn read_unit(unit: u8, is_root: bool, deps: &mut (bool, bool)) {
+        if let Some(LengthUnitKind::FontRelative { metric, root }) = length_unit_kinds().get(usize::from(unit))
+            && (!root || is_root)
+        {
+            deps.0 = true;
+            deps.1 |= matches!(metric, FontMetricSelector::LineHeight);
+        }
+    }
+    fn read_calculation(node: &CalcNode, is_root: bool, deps: &mut (bool, bool)) {
+        if let CalcNode::Numeric(CalcNumericValue::Length { unit, .. }) = node {
+            read_unit(*unit, is_root, deps);
+        }
+        node.for_each_child(&mut |child| read_calculation(child, is_root, deps));
+    }
+    fn read(value: &StyleValueData, is_root: bool, deps: &mut (bool, bool)) {
+        match value {
+            StyleValueData::Length { unit, .. } => read_unit(*unit, is_root, deps),
+            StyleValueData::Calculated(payload) => read_calculation(payload.rust_calculation.node(), is_root, deps),
+            _ => {}
+        }
+        value.for_each_child(&mut |child| read(child, is_root, deps));
+    }
+    let mut deps = (false, false);
+    read(value, is_root, &mut deps);
+    deps
+}
+
 /// Whether `unit` is relative to a metric of the element's or its parent's first available font,
 /// rather than to its font size alone.
 pub(crate) fn is_font_metric_relative_length_unit(unit: u8) -> bool {
@@ -7868,6 +7898,7 @@ fn finish_animation_sample(
 
     let registry = engine.custom_property_registry();
     let finalization = crate::css::custom_properties::CustomPropertyFinalization {
+        cyclic_properties: &[],
         length: Some(&length_contexts.remaining),
         tree_counting: sibling_position.map(|(count, index)| (u64::from(count), u64::from(index))),
         random_base_values: &random_base_values,
