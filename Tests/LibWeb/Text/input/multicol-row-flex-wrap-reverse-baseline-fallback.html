@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<style>
+    .columns {
+        columns: 3;
+        column-fill: auto;
+        column-gap: 0;
+        width: 180px;
+        height: 20px;
+    }
+    .flex {
+        display: flex;
+        flex-wrap: wrap-reverse;
+        align-items: baseline;
+        width: 60px;
+    }
+    .flex > div {
+        flex: none;
+        width: 30px;
+        height: 10px;
+    }
+    .flex > .marker {
+        height: 40px;
+        break-inside: avoid;
+        align-self: flex-start;
+    }
+</style>
+<div class="columns">
+    <div class="flex">
+        <div></div><div class="marker"></div>
+        <div></div><div class="marker"></div>
+    </div>
+</div>
+<script>
+    test(() => {
+        for (const marker of document.querySelectorAll(".marker")) {
+            const item = marker.previousElementSibling;
+            println(item.getBoundingClientRect().bottom - marker.getBoundingClientRect().bottom);
+        }
+    });
+</script>

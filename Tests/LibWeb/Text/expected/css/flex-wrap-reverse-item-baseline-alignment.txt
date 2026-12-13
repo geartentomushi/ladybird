@@ -1,0 +1,6 @@
+horizontal-tb wrap: 0, 0, 20, 0, 5, 5 | 30, 30, 50, 30, 35, 35
+horizontal-tb wrap-reverse: 60, 80, 60, 60, 80, 80 | 30, 50, 30, 30, 50, 50
+vertical-rl wrap: 60, 80, 60, 80, 75, 75 | 30, 50, 30, 50, 45, 45
+vertical-rl wrap-reverse: 0, 0, 20, 20, 0, 0 | 30, 30, 50, 50, 30, 30
+vertical-lr wrap: 0, 0, 20, 0, 5, 5 | 30, 30, 50, 30, 35, 35
+vertical-lr wrap-reverse: 60, 80, 60, 60, 80, 80 | 30, 50, 30, 30, 50, 50
