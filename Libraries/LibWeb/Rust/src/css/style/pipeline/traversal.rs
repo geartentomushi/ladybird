@@ -1457,6 +1457,12 @@ impl<'a> Scratch<'a> {
         // The pseudo-element's other properties substitute the animated values of its custom
         // properties, which the host sampled over the environment it holds, as an element's do.
         let sampled_custom_properties = context.records.sampled_pseudo_element_custom_properties(node, kind);
+        let sampled_overrides_cycle = sampled_custom_properties.as_ref().is_some_and(|overlay| {
+            cycles
+                .cyclic_custom_properties
+                .iter()
+                .any(|&name| overlay.animation_overrides(name))
+        });
         let group_seeds = context
             .initial
             .group_seeds(context.records.get_shared(inherited.parent));
@@ -1472,6 +1478,7 @@ impl<'a> Scratch<'a> {
                 .map(|sampled| sampled.animation_overlay_over(substituted.as_ref()));
             let sampled_cycles = sampled
                 .as_deref()
+                .filter(|_| sampled_overrides_cycle)
                 .map(|store| state.detect_font_unit_cycles(&self.cascade, node, Some(store), false));
             let active_cycles = sampled_cycles.as_ref().unwrap_or(&cycles);
             let driven = state.drive_element(
@@ -1896,6 +1903,12 @@ impl<'a> Scratch<'a> {
         // the element's own custom properties, they lie over what it resolved, and the host
         // samples its animations over the record the pass installs.
         let sampled_custom_properties = context.records.sampled_custom_properties(node).flatten();
+        let sampled_overrides_cycle = sampled_custom_properties.as_ref().is_some_and(|overlay| {
+            cycles
+                .cyclic_custom_properties
+                .iter()
+                .any(|&name| overlay.animation_overrides(name))
+        });
 
         let quirks_color = if state.is_quirks_table(node) {
             let requested = self.requested();
@@ -1928,6 +1941,7 @@ impl<'a> Scratch<'a> {
                 .map(|sampled| sampled.animation_overlay_over(substituted.as_ref()));
             let sampled_cycles = sampled
                 .as_deref()
+                .filter(|_| sampled_overrides_cycle)
                 .map(|store| state.detect_font_unit_cycles(&self.cascade, node, Some(store), is_root));
             let active_cycles = sampled_cycles.as_ref().unwrap_or(&cycles);
             let driven = state.drive_element(
