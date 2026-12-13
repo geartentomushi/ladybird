@@ -517,7 +517,12 @@ pub(super) fn serialize(
                         || sink_is_ascii_str(&texts[8], "border-area text"));
                 let background_has_size = background && !initial_at(4);
                 let mut first = true;
-                for index in 0..ids.len() {
+                let order = if background {
+                    &[1, 2, 3, 4, 5, 6, 7, 8, 0][..]
+                } else {
+                    &[0, 1, 2, 3, 4, 5, 6, 7][..]
+                };
+                for &index in order {
                     if background {
                         let same_box = texts[7].content_equals(&texts[8]);
                         let omit = match index {

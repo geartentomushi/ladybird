@@ -7671,7 +7671,12 @@ mod tests {
             (
                 property_id::BACKGROUND,
                 "text border-area, green content-box",
-                "border-area text, green content-box",
+                "border-area text, content-box green",
+            ),
+            (
+                property_id::BACKGROUND,
+                "text border-area, green border-area padding-box",
+                "border-area text, padding-box border-area green",
             ),
         ] {
             let ParseOutcome::Parsed(value) = parse(property, source) else {
