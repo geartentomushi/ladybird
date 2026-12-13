@@ -93,6 +93,14 @@ fn static_position_rect_for_sizing(inputs: &abspos_inputs::AbsposLayoutInputs) -
     )
 }
 
+fn abspos_containing_block_for_writing_mode(inputs: &abspos_inputs::AbsposLayoutInputs) -> Node {
+    if inputs.inline_containing_block.is_invalid() {
+        inputs.containing_block
+    } else {
+        inputs.inline_containing_block
+    }
+}
+
 fn out_of_flow_root_space(inputs: &abspos_inputs::AbsposLayoutInputs) -> (AvailableSpace, ContainingBlockConstraints) {
     let containing_block_size = geometry::LogicalSize {
         inline_size: clamp_to_max_dimension_value(inputs.containing_block_info.rect.size.inline_size),
@@ -2886,9 +2894,8 @@ fn shift_into_containing_block(offset: CssPixels, maximum_offset: CssPixels) -> 
 
 type AutoPx = Option<CssPixels>;
 
-/// The start and end insets of the inset-modified containing block along an axis of a containing block of size
-/// `containing_block_size`, whose inset properties are `start` and `end`. An auto inset is zero, but where both are
-/// auto, `static_position_insets` gives the insets at the static position, if any.
+/// The insets before resolving an overconstrained axis of the inset-modified containing block. An auto inset is zero,
+/// but where both are auto, `static_position_insets` gives the insets at the static position, if any.
 /// https://drafts.csswg.org/css-position-3/#inset-modified-containing-block
 fn inset_modified_containing_block_insets(
     start: style_values::InsetValue<'_>,
@@ -3000,11 +3007,14 @@ impl AxisEquation {
         self.start.is_some() && self.end.is_some()
     }
 
+    /// https://drafts.csswg.org/css-position-3/#resolving-inset-overconstraint
+    fn inset_modified_containing_block_size(self) -> CssPixels {
+        (self.containing_block_size - auto_px_value(self.start) - auto_px_value(self.end)).max(CssPixels::default())
+    }
+
     /// The content size that fills the space between the insets and the margins, taking auto ones as zero.
     fn stretch_fit_size(self) -> CssPixels {
-        (self.containing_block_size
-            - auto_px_value(self.start)
-            - auto_px_value(self.end)
+        (self.inset_modified_containing_block_size()
             - auto_px_value(self.margin_start)
             - auto_px_value(self.margin_end)
             - self.borders_and_paddings)
@@ -3034,6 +3044,7 @@ impl AxisEquation {
             ..
         } = self;
         let available = self.containing_block_size - size - self.borders_and_paddings;
+        let remaining_for_margins = || self.inset_modified_containing_block_size() - size - self.borders_and_paddings;
         if start.is_none() && end.is_none() {
             start = Some(static_offset());
         }
@@ -3044,8 +3055,7 @@ impl AxisEquation {
             margin_end = Some(auto_px_value(margin_end));
         }
         if margin_start.is_none() && margin_end.is_none() {
-            let remainder = available - auto_px_value(start) - auto_px_value(end);
-            let (start_margin, end_margin) = self.auto_margin_overflow.distribute(remainder);
+            let (start_margin, end_margin) = self.auto_margin_overflow.distribute(remaining_for_margins());
             margin_start = Some(start_margin);
             margin_end = Some(end_margin);
         }
@@ -3055,9 +3065,9 @@ impl AxisEquation {
         } else if end.is_none() {
             end = Some(rest(start, margin_start, margin_end));
         } else if margin_start.is_none() {
-            margin_start = Some(rest(start, end, margin_end));
+            margin_start = Some(remaining_for_margins() - auto_px_value(margin_end));
         } else if margin_end.is_none() {
-            margin_end = Some(rest(start, margin_start, end));
+            margin_end = Some(remaining_for_margins() - auto_px_value(margin_start));
         }
         AxisSolution {
             start: auto_px_value(start),
@@ -3069,13 +3079,27 @@ impl AxisEquation {
 }
 
 impl AbsposEngine<'_> {
-    fn containing_block_inline_start_is_low_side(&self, containing_block: Node, axis: SizingAxis) -> Option<bool> {
-        let (writing_mode, direction) = if containing_block.is_invalid() {
+    fn containing_block_writing_mode_and_direction(&self, containing_block: Node) -> (u8, u8) {
+        if containing_block.is_invalid() {
             (writing_mode::HORIZONTAL_TB, direction::LTR)
         } else {
             let style = self.style(containing_block);
             (style.writing_mode(), style.direction())
-        };
+        }
+    }
+
+    fn containing_block_start_is_low_side(&self, containing_block: Node, axis: SizingAxis) -> bool {
+        let (writing_mode, direction) = self.containing_block_writing_mode_and_direction(containing_block);
+        geometry::start_is_low_side_in_frame(
+            self.pass.frame,
+            writing_mode,
+            direction,
+            matches!(axis, SizingAxis::Inline),
+        )
+    }
+
+    fn containing_block_inline_start_is_low_side(&self, containing_block: Node, axis: SizingAxis) -> Option<bool> {
+        let (writing_mode, direction) = self.containing_block_writing_mode_and_direction(containing_block);
         let frame_horizontal = matches!(axis, SizingAxis::Inline);
         let containing_inline_is_frame_horizontal =
             (writing_mode == writing_mode::HORIZONTAL_TB) != self.pass.frame.is_transposed();
@@ -3186,7 +3210,7 @@ impl AbsposEngine<'_> {
         let stretch_fit_size = sizing.stretch_fit_inner_size(
             sized.sized_box(),
             axis,
-            containing_block_size - start_offset - end_offset,
+            (containing_block_size - start_offset - end_offset).max(CssPixels::default()),
             constraints,
         );
         sizing.resolve_calc_size(sized.sized_box(), axis, size, stretch_fit_size, percentage_basis)
@@ -4228,17 +4252,38 @@ impl<'pass> AbsposEngine<'pass> {
                                        end: style_values::InsetValue<'_>,
                                        containing_block_size: CssPixels,
                                        margin_box_size: CssPixels,
-                                       inline_axis: bool| {
+                                       axis: SizingAxis,
+                                       has_auto_margin: bool| {
                 if start.is_auto() != end.is_auto() {
                     return None;
                 }
                 let (start_inset, end_inset) =
                     inset_modified_containing_block_insets(start, end, containing_block_size, None);
+                let imcb_size = containing_block_size - start_inset - end_inset;
+                // https://drafts.csswg.org/css-position-3/#resolving-inset-overconstraint
+                let overconstrained_start_is_low = (imcb_size < CssPixels::default() && placement.alignment.is_none())
+                    .then(|| {
+                        self.containing_block_start_is_low_side(abspos_containing_block_for_writing_mode(inputs), axis)
+                    });
+                // https://drafts.csswg.org/css-position-3/#abspos-alignment
+                if overconstrained_start_is_low.is_some() && has_auto_margin {
+                    return None;
+                }
+                let (start_inset, end_inset) = match overconstrained_start_is_low {
+                    Some(true) => (start_inset, end_inset + imcb_size),
+                    Some(false) => (start_inset + imcb_size, end_inset),
+                    None => (start_inset, end_inset),
+                };
                 let available = containing_block_size - start_inset - end_inset - margin_box_size;
                 match placement.alignment {
                     None if start.is_auto() => None,
                     None => Some(align_within_insets(
-                        self.own_self_alignment(sized, inputs.containing_block, inline_axis)?,
+                        self.own_self_alignment(
+                            sized,
+                            inputs.containing_block,
+                            matches!(axis, SizingAxis::Inline),
+                            overconstrained_start_is_low,
+                        )?,
                         start_inset,
                         end_inset,
                         containing_block_size,
@@ -4269,7 +4314,8 @@ impl<'pass> AbsposEngine<'pass> {
                 style.inset_right(),
                 inline_size,
                 margin_box_inline_size,
-                true,
+                SizingAxis::Inline,
+                style.margin_left().is_auto() || style.margin_right().is_auto(),
             ) {
                 Self::set_used_inline_insets(sized, inset, inline_size - inset - margin_box_inline_size);
             }
@@ -4280,43 +4326,37 @@ impl<'pass> AbsposEngine<'pass> {
                 style.inset_bottom(),
                 block_size,
                 margin_box_block_size,
-                false,
+                SizingAxis::Block,
+                style.margin_top().is_auto() || style.margin_bottom().is_auto(),
             ) {
                 Self::set_used_block_insets(sized, inset, block_size - inset - margin_box_block_size);
             }
         }
     }
 
-    /// The keyword and safety for ordinary self-alignment in an axis of the containing block's frame. Anchor-center falls
-    /// back to center when no anchor placement is supplied. Stretch sizing is handled separately from self-alignment.
+    /// The box's own self-alignment in an axis of its containing block's frame.
     /// https://drafts.csswg.org/css-align-3/#justify-abspos
     /// https://drafts.csswg.org/css-align-3/#align-abspos
-    fn own_self_alignment_keyword(
-        &self,
-        sized: OutOfFlowBox<'_>,
-        inline_axis: bool,
-    ) -> Option<(SelfKeyword, OverflowSafety)> {
-        let style = *self.style_of(sized);
-        let (keyword, safety) = if inline_axis {
-            SelfKeyword::justify_self_of(style, None)
-        } else {
-            SelfKeyword::align_self_of(style, None)
-        };
-        (!matches!(keyword, SelfKeyword::Normal | SelfKeyword::Stretch)).then_some((keyword, safety))
-    }
-
-    /// The box's own self-alignment in an axis of its containing block's frame, where it takes its fit-content size in
-    /// its inset-modified containing block.
     fn own_self_alignment(
         &self,
         sized: OutOfFlowBox<'_>,
         containing_block: Node,
         inline_axis: bool,
+        overconstrained_start_is_low: Option<bool>,
     ) -> Option<SelfAlignment> {
-        let (keyword, safety) = self.own_self_alignment_keyword(sized, inline_axis)?;
         let style = self.style_of(sized);
-        let container_start_is_low =
-            !inline_axis || containing_block.is_invalid() || !self.style(containing_block).inline_axis_is_reverse();
+        let (keyword, safety) = if inline_axis {
+            SelfKeyword::justify_self_of(*style, None)
+        } else {
+            SelfKeyword::align_self_of(*style, None)
+        };
+        if keyword == SelfKeyword::Normal || (keyword == SelfKeyword::Stretch && overconstrained_start_is_low.is_none())
+        {
+            return None;
+        }
+        let container_start_is_low = overconstrained_start_is_low.unwrap_or_else(|| {
+            !inline_axis || containing_block.is_invalid() || !self.style(containing_block).inline_axis_is_reverse()
+        });
         Some(keyword.resolve(
             safety,
             AxisDirections {
@@ -4346,21 +4386,13 @@ impl<'pass> AbsposEngine<'pass> {
             .with_anchor_resolved_values(anchor_resolved_values.as_ref())
             .with_resolved_insets(inputs.resolved_anchor_insets.as_ref());
         let info = &inputs.containing_block_info;
-        let containing_block = if inputs.inline_containing_block.is_invalid() {
-            inputs.containing_block
-        } else {
-            inputs.inline_containing_block
-        };
-        // In an overconstrained inline axis with normal alignment, the containing block's inline-start inset
-        // anchors the margin box. Keep the original insets for CSSOM.
-        // https://www.w3.org/TR/CSS22/visudet.html#abs-non-replaced-width
+        let containing_block = abspos_containing_block_for_writing_mode(inputs);
         let start_offset = |axis: SizingAxis, start, end| {
-            if self.containing_block_inline_start_is_low_side(containing_block, axis) != Some(false)
+            if self.containing_block_start_is_low_side(containing_block, axis)
                 || axis
                     .select(info.inline_placement, info.block_placement)
                     .alignment
                     .is_some()
-                || SelfKeyword::justify_self_of(*style, None).0 != SelfKeyword::Normal
             {
                 return start;
             }
@@ -4378,11 +4410,27 @@ impl<'pass> AbsposEngine<'pass> {
                     style.margin_bottom(),
                 ),
             );
-            if start_inset.is_auto() || end_inset.is_auto() || start_margin.is_auto() || end_margin.is_auto() {
+            if start_inset.is_auto() || end_inset.is_auto() {
                 return start;
             }
             let size = clamp_to_max_dimension_value(axis.select(info.rect.size.inline_size, info.rect.size.block_size));
-            size - end - axis.select(margin_box_size.inline_size, margin_box_size.block_size)
+            let has_auto_margin = start_margin.is_auto() || end_margin.is_auto();
+            let justify_keyword = SelfKeyword::justify_self_of(*style, None).0;
+            // Anchor the margin box at the stronger inset without changing the original insets for CSSOM.
+            let use_high_edge = if size - start_inset.to_px(size) - end_inset.to_px(size) < CssPixels::default() {
+                let keyword = axis.select(justify_keyword, SelfKeyword::align_self_of(*style, None).0);
+                has_auto_margin || keyword == SelfKeyword::Normal
+            } else {
+                // https://www.w3.org/TR/CSS22/visudet.html#abs-non-replaced-width
+                !has_auto_margin
+                    && justify_keyword == SelfKeyword::Normal
+                    && self.containing_block_inline_start_is_low_side(containing_block, axis) == Some(false)
+            };
+            if use_high_edge {
+                size - end - axis.select(margin_box_size.inline_size, margin_box_size.block_size)
+            } else {
+                start
+            }
         };
         geometry::LogicalOffset {
             inline_offset: start_offset(SizingAxis::Inline, insets.left, insets.right),
@@ -5312,7 +5360,8 @@ mod tests {
         ] {
             for (available, margin_start, margin_end) in [(-50, negative_start, negative_end), (50, 25, 25)] {
                 assert_eq!(
-                    equation(available, Some(0), Some(0), None, None, overflow).solve(CssPixels::default(), || px(17)),
+                    equation(available.max(0), Some(0), Some(0), None, None, overflow)
+                        .solve(px((-available).max(0)), || px(17)),
                     AxisSolution {
                         start: px(0),
                         end: px(0),
@@ -5322,5 +5371,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn negative_imcb_is_zero_before_resolving_sizes_and_margins() {
+        let negative_margins = equation(20, Some(18), Some(18), Some(-10), Some(-10), AutoMarginOverflow::Split);
+        assert_eq!(negative_margins.stretch_fit_size(), px(20));
+
+        let auto_margins = equation(20, Some(18), Some(18), None, None, AutoMarginOverflow::Split);
+        assert_eq!(
+            auto_margins.solve(px(12), || px(0)),
+            AxisSolution {
+                start: px(18),
+                end: px(18),
+                margin_start: px(-6),
+                margin_end: px(-6),
+            }
+        );
     }
 }
