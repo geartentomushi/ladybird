@@ -5,12 +5,15 @@
  */
 
 use super::*;
+use crate::css::css_enums;
 use crate::css::style::tree::StyleNodeID;
+use crate::css::style_value::StyleValueData;
 use crate::layout::node_data::DomPaintFact;
 use crate::painting::node_painting;
 use crate::painting::paint_read::PaintRead;
 use crate::painting::paintable_rows::PaintableRowReset;
 use crate::painting::record::change_ticks::RowPaintChange;
+use crate::painting::style_queries::{comma_items, handle_value};
 use crate::painting::visual_context::dirty::VisualContextBoxDirtyKind;
 
 /// What a commit message tells the document.
@@ -236,17 +239,14 @@ fn has_descendant_dependent_paint(arena: &LayoutNodeArena, node: NodeSlotId) -> 
         return true;
     }
     // A text-clipped background can collect glyphs from multiple descendant line roots.
-    fn clips_text(value: &crate::css::style_value::StyleValueData) -> bool {
-        use crate::css::{css_enums, style_value::StyleValueData};
-        match value {
-            StyleValueData::Keyword { keyword } => {
-                css_enums::keyword_to_background_box(*keyword) == Some(css_enums::background_box::TEXT)
-            }
-            StyleValueData::ValueList { values, .. } => values.as_slice().iter().any(|value| clips_text(value.data())),
-            _ => false,
-        }
-    }
-    crate::painting::style_queries::handle_value(&style.background().background_clip).is_some_and(clips_text)
+    let background = style.background();
+    let layer_count = handle_value(&background.background_image).map_or(1, |value| comma_items(value).len());
+    handle_value(&background.background_clip).is_some_and(|value| {
+        comma_items(value).into_iter().take(layer_count).any(|clip| {
+            matches!(clip, StyleValueData::Keyword { keyword }
+                if css_enums::keyword_to_background_box(*keyword) == Some(css_enums::background_box::TEXT))
+        })
+    })
 }
 
 fn line_root_changes_repaint_inline_box(

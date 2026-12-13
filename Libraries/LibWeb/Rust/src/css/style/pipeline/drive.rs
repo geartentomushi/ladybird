@@ -619,13 +619,13 @@ impl RetainedState {
         };
         // A tree-counting function on a pseudo-element counts its originating element's siblings.
         let sibling_position = self.sibling_position(subject.target.node());
+        let adjustment_target = if subject.target.pseudo_kind() == pseudo_kind::BACKDROP {
+            crate::css::style_compute::StyleAdjustmentTarget::Backdrop
+        } else {
+            crate::css::style_compute::StyleAdjustmentTarget::Element
+        };
         let environment = FfiStyleComputationEnvironment {
-            box_type_input: self.box_type_transformation_input_with(
-                records,
-                facts,
-                crate::css::style_compute::StyleAdjustmentTarget::Element,
-                parent,
-            ),
+            box_type_input: self.box_type_transformation_input_with(records, facts, adjustment_target, parent),
             color_scheme_input: FfiEffectiveColorSchemeInput {
                 preferred_color_scheme: inputs.preferred_color_scheme,
                 has_document_supported_schemes: inputs.has_document_supported_schemes,
@@ -706,7 +706,6 @@ impl RetainedState {
                 results,
                 effective_color_scheme,
                 true,
-                false,
                 None,
             );
             counters.add(

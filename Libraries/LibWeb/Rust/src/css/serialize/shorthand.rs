@@ -408,7 +408,10 @@ pub(super) fn serialize(
         property_id::BACKGROUND_POSITION => {
             let x = get(property_id::BACKGROUND_POSITION_X);
             let y = get(property_id::BACKGROUND_POSITION_Y);
-            let count = layer_count(x).max(layer_count(y));
+            let count = layer_count(x);
+            if layer_count(y) != count {
+                return;
+            }
             for index in 0..count {
                 if index != 0 {
                     sink.push_ascii(", ");
@@ -420,6 +423,7 @@ pub(super) fn serialize(
         }
         property_id::BACKGROUND | property_id::MASK => {
             let background = property == property_id::BACKGROUND;
+            let resolved_background = background && mode.is_resolved();
             // NB: The mask shorthand can only reset mask-border, so a mask-border of another value leaves it
             //     without a serialization.
             if !background
@@ -463,12 +467,16 @@ pub(super) fn serialize(
                     }
                 })
                 .collect::<Vec<_>>();
-            let count = values
-                .iter()
-                .skip(usize::from(background))
-                .map(|value| layer_count(value))
-                .max()
-                .unwrap_or(1);
+            let count = if resolved_background {
+                layer_count(get(property_id::BACKGROUND_IMAGE))
+            } else {
+                values
+                    .iter()
+                    .skip(usize::from(background))
+                    .map(|value| layer_count(value))
+                    .max()
+                    .unwrap_or(1)
+            };
             let initials = ids.iter().map(|id| text(&initial(*id), mode)).collect::<Vec<_>>();
             for entry in 0..count {
                 if entry != 0 {
@@ -476,9 +484,18 @@ pub(super) fn serialize(
                 }
                 let texts = values
                     .iter()
-                    .map(|value| text(if count == 1 { value } else { layer(value, entry) }, mode))
+                    .map(|value| {
+                        text(
+                            if count == 1 && !resolved_background {
+                                value
+                            } else {
+                                layer(value, entry)
+                            },
+                            mode,
+                        )
+                    })
                     .collect::<Vec<_>>();
-                if background && mode.is_resolved() {
+                if resolved_background {
                     // NB: Computed backgrounds include every component, with the color on the last layer, in the
                     //     order: color image repeat attachment position-x position-y / size origin clip.
                     let mut first = true;

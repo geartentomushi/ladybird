@@ -1040,6 +1040,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### [PR #311](https://github.com/geartentomushi/ladybird/pull/311) — Preserve computed CSS background longhand lists *(Active)*
+- **Issue**: `getComputedStyle()` reported extra or missing values for background settings when their lists were shorter or longer than the image list. Explicitly inheriting a list could also lose entries.
+- **Why it existed**: Ladybird matched those lists to the image count before storing the computed style.
+- **Fix**: Keep the original list lengths in computed style. When painting, continue to repeat short lists and ignore extra entries according to the image count.
+
 ### [PR #305](https://github.com/geartentomushi/ladybird/pull/305) — Support singular `position-visibility` keywords *(Active)*
 - **Issue**: CSS declarations and Typed OM rejected `anchor-valid` and `anchor-visible`, and computed style returned the obsolete plural default.
 - **Why it existed**: The property grammar and parser still used the old plural spellings.

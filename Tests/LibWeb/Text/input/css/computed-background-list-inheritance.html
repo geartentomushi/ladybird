@@ -1,0 +1,51 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    #parent {
+        font-size: 20px;
+        background-image: none;
+        background-attachment: local, fixed;
+        background-clip: content-box, padding-box;
+        background-origin: border-box, content-box;
+        background-position: 1em 2em, 50% 25%;
+        background-repeat: no-repeat, repeat-x;
+        background-size: 1em 2em, cover;
+    }
+    #child {
+        font-size: 40px;
+        background-image: none, none, none;
+        background-attachment: inherit;
+        background-clip: inherit;
+        background-origin: inherit;
+        background-position: inherit;
+        background-repeat: inherit;
+        background-size: inherit;
+    }
+</style>
+<div id="parent"><div id="child"></div></div>
+<script>
+    test(() => {
+        const child = document.getElementById("child");
+        const computed = getComputedStyle(child);
+        for (const property of [
+            "background-attachment", "background-clip", "background-origin",
+            "background-position", "background-position-x", "background-position-y",
+            "background-repeat", "background-size",
+        ]) {
+            println(`${property}: ${computed.getPropertyValue(property)}`);
+        }
+        child.style.backgroundImage = "none";
+        println(`After changing the image list: ${computed.backgroundSize}`);
+        child.style.backgroundSize = "contain";
+        child.style.backgroundImage = "none, none, none";
+        println(`Single value with three images: ${computed.backgroundSize}`);
+
+        child.style.backgroundImage = "none, none, none, none";
+        child.style.backgroundPositionX = "10px, 20px";
+        child.style.backgroundPositionY = "1px, 2px, 3px";
+        println(`Inline mismatched position: ${JSON.stringify(child.style.backgroundPosition)}`);
+        println(`Computed mismatched position: ${JSON.stringify(computed.backgroundPosition)}`);
+        println(`Computed position axes: ${computed.backgroundPositionX} / ${computed.backgroundPositionY}`);
+        println(`Computed background with four layers: ${computed.background}`);
+    });
+</script>
