@@ -1,0 +1,13 @@
+1
+true
+0
+true
+auto
+["from list","FROM","FROM","-uA-kept"]
+@view-transition { navigation: auto; types: from\ list FROM FROM -uA-kept; }
+true
+true
+["",[],"@view-transition { }"]
+@view-transition { types: sample; navigation: auto; }
+["none",[],"@view-transition { navigation: none; types: none; }"]
+SyntaxError

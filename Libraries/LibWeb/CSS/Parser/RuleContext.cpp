@@ -49,6 +49,8 @@ RuleContext rule_context_type_for_rule(CSSRule::Type rule_type)
         return RuleContext::AtProperty;
     case CSSRule::Type::StartingStyle:
         return RuleContext::AtStartingStyle;
+    case CSSRule::Type::ViewTransition:
+        return RuleContext::AtViewTransition;
         // Other types shouldn't be trying to create a context.
     case CSSRule::Type::Import:
     case CSSRule::Type::LayerStatement:

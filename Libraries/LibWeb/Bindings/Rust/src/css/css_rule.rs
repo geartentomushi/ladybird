@@ -42,6 +42,7 @@ use super::css_starting_style_rule::CSSStartingStyleRule;
 use super::css_style_rule::CSSStyleRule;
 use super::css_style_sheet::CSSStyleSheet;
 use super::css_supports_rule::CSSSupportsRule;
+use super::css_view_transition_rule::CSSViewTransitionRule;
 use crate::bindings::conversions::{CppInterface, ToJs};
 use crate::bindings::cpp_cell::CppCell;
 use crate::bindings::dom_node::wrap_wrappable;
@@ -248,6 +249,7 @@ pub(crate) enum AnyCSSRule {
     CSSNestedDeclarations(Ref<CSSNestedDeclarations>),
     CSSPageRule(Ref<CSSPageRule>),
     CSSPositionTryRule(Ref<CSSPositionTryRule>),
+    CSSViewTransitionRule(Ref<CSSViewTransitionRule>),
     CSSPropertyRule(Ref<CSSPropertyRule>),
     CSSScopeRule(Ref<CSSScopeRule>),
     CSSStartingStyleRule(Ref<CSSStartingStyleRule>),
@@ -277,6 +279,7 @@ macro_rules! for_each_rule {
             AnyCSSRule::CSSNestedDeclarations($object) => $expression,
             AnyCSSRule::CSSPageRule($object) => $expression,
             AnyCSSRule::CSSPositionTryRule($object) => $expression,
+            AnyCSSRule::CSSViewTransitionRule($object) => $expression,
             AnyCSSRule::CSSPropertyRule($object) => $expression,
             AnyCSSRule::CSSScopeRule($object) => $expression,
             AnyCSSRule::CSSStartingStyleRule($object) => $expression,
@@ -336,6 +339,7 @@ impl AnyCSSRule {
             NativeRuleType::Scope => Self::CSSScopeRule(CSSScopeRule::create(vm, rule)),
             NativeRuleType::StartingStyle => Self::CSSStartingStyleRule(CSSStartingStyleRule::create(vm, rule)),
             NativeRuleType::PositionTry => Self::CSSPositionTryRule(CSSPositionTryRule::create(vm, rule)),
+            NativeRuleType::ViewTransition => Self::CSSViewTransitionRule(CSSViewTransitionRule::create(vm, rule)),
         };
         if let Self::CSSImportRule(import) = object {
             return CSSImportRule::finish(import, vm);
