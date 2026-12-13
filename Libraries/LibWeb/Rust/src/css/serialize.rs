@@ -1237,6 +1237,7 @@ pub(crate) fn serialize_style_value(sink: &mut TextSink, value: &StyleValueData,
             }
             sink.push_ascii(")");
         }
+        StyleValueData::TransparentImage => sink.push_ascii("image(rgba(0, 0, 0, 0))"),
         StyleValueData::Unresolved(unresolved_payload) => {
             let unresolved_payload: &UnresolvedPayload = unresolved_payload;
             let source_text = unresolved_payload.source_text();

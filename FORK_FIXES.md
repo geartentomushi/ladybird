@@ -843,6 +843,11 @@ Status tags:
 - **Why it existed**: Every CSS image mask layer contributed its alpha channel, regardless of its mode.
 - **Fix**: Convert each luminance layer to coverage before combining it with the other mask layers; ordinary images using `alpha` or `match-source` still use alpha.
 
+### [PR #307](https://github.com/geartentomushi/ladybird/pull/307) — Allow `none` in either `light-dark()` image branch *(Active)*
+- **Issue**: Backgrounds and list markers could not use an image in one color scheme and a transparent image in the other.
+- **Why it existed**: The parser expected an image in both branches and rejected the `none` keyword.
+- **Fix**: Accept `none` in either branch and resolve it to a transparent image with no natural size when its color scheme is selected.
+
 ### Honor `image-orientation: none` for CSS images *(Active; PR pending)*
 - **Issue**: A CSS mask still appeared flipped with `image-orientation: none`. The luminance fix in PR #58 exposed this existing gap.
 - **Why it existed**: The CSS property was not implemented, so image decoders always applied the embedded orientation before CSS could use the image.

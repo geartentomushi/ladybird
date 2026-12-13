@@ -2638,6 +2638,9 @@ pub(crate) fn absolutize(value: &StyleValueData, context: &AbsolutizationContext
             } else {
                 light
             };
+            if crate::css::style_value::is_none_keyword(branch.data()) {
+                return Some(Absolutized::Changed(retain_new(StyleValueData::TransparentImage)));
+            }
             let mut changed = false;
             let absolutized = absolutize_child(branch, context, &mut changed)?;
             Some(Absolutized::Changed(absolutized))

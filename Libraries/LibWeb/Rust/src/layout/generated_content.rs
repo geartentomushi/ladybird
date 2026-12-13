@@ -416,7 +416,12 @@ pub(crate) fn content_is_white_space(style: ComputedValuesView<'_>) -> bool {
             Some(StyleValueData::Keyword { keyword }) => {
                 !matches!(*keyword, keyword::OPEN_QUOTE | keyword::CLOSE_QUOTE)
             }
-            Some(StyleValueData::Counter(_) | StyleValueData::Image { .. } | StyleValueData::ImageSet { .. }) => false,
+            Some(
+                StyleValueData::Counter(_)
+                | StyleValueData::Image { .. }
+                | StyleValueData::ImageSet { .. }
+                | StyleValueData::TransparentImage,
+            ) => false,
             _ => true,
         })
 }
@@ -579,7 +584,7 @@ pub(crate) fn resolve_content(
             // https://drafts.csswg.org/css-content-3/#typedef-content-list
             // https://drafts.csswg.org/css-images-4/#typedef-image
             // <content-list> accepts <image>, and image-set() is an <image>.
-            Some(StyleValueData::Image { .. } | StyleValueData::ImageSet { .. }) => {
+            Some(StyleValueData::Image { .. } | StyleValueData::ImageSet { .. } | StyleValueData::TransparentImage) => {
                 flush_pending_text(&mut items, &mut pending_text);
                 items.push(ContentItem::Image(index));
             }

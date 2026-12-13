@@ -1315,15 +1315,28 @@ fn parse_light_dark_image(
     allow_image_set: bool,
 ) -> Option<StyleValueData> {
     // <light-dark-image> = light-dark( [ <image> | none ] , [ <image> | none ] )
-    // FIXME: Support none, which computes to image(transparent).
+    let parse_branch = |tokens: &mut TokenStream<'_>| {
+        tokens.discard_whitespace();
+        if tokens
+            .next_token()
+            .ident()
+            .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"none"))
+        {
+            tokens.discard_a_token();
+            return Some(StyleValueData::Keyword {
+                keyword: crate::css::css_enums::keyword::NONE,
+            });
+        }
+        parse_image_value(context, property, tokens, allow_image_set)
+    };
     let mut tokens = TokenStream::new(arguments);
-    let light = parse_image_value(context, property, &mut tokens, allow_image_set)?;
+    let light = parse_branch(&mut tokens)?;
     tokens.discard_whitespace();
     if !tokens.next_token().is_comma() {
         return None;
     }
     tokens.discard_a_token();
-    let dark = parse_image_value(context, property, &mut tokens, allow_image_set)?;
+    let dark = parse_branch(&mut tokens)?;
     tokens.discard_whitespace();
     if tokens.has_next_token() {
         return None;
@@ -1463,6 +1476,33 @@ mod tests {
                 parse(property_id::BACKGROUND_IMAGE, source),
                 ParseOutcome::NotHandled
             ));
+        }
+    }
+
+    #[test]
+    fn parses_none_in_light_dark_image_branches() {
+        for source in [
+            "light-dark( none , url(dark.png) )",
+            "light-dark(linear-gradient(red, blue), NONE)",
+            "light-dark(none, none)",
+            "light-dark(url(light.png), url(dark.png))",
+        ] {
+            assert!(
+                matches!(parse(property_id::LIST_STYLE_IMAGE, source), ParseOutcome::Parsed(_)),
+                "{source}"
+            );
+        }
+        for source in [
+            "light-dark(none none)",
+            "light-dark(none, none, none)",
+            "light-dark(none, )",
+            "light-dark(, none)",
+            "light-dark(none, red)",
+        ] {
+            assert!(
+                matches!(parse(property_id::LIST_STYLE_IMAGE, source), ParseOutcome::NotHandled),
+                "{source}"
+            );
         }
     }
 

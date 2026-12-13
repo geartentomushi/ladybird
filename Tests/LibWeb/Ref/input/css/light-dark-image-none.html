@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/css/light-dark-image-none-ref.html">
+<style>
+    .light { color-scheme: light; }
+    .dark { color-scheme: dark; }
+    .swatch {
+        width: 80px;
+        height: 40px;
+        background-color: gray;
+        background-image: light-dark(linear-gradient(red, blue), none);
+    }
+    li { list-style-image: light-dark(none, none); }
+    .border {
+        width: 60px;
+        height: 20px;
+        border: 10px solid red;
+        border-image: light-dark(linear-gradient(green, green), none) 1;
+    }
+</style>
+<div class="swatch light"></div>
+<div class="swatch dark"></div>
+<ul>
+    <li class="light">Light marker</li>
+    <li class="dark">Dark marker</li>
+</ul>
+<div class="border light"></div>
+<div class="border dark"></div>

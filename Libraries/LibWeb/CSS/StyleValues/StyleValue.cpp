@@ -254,6 +254,8 @@ ValueComparingNonnullRefPtr<StyleValue const> StyleValue::adopt_rust_style_value
         return adopt_ref(*new (nothrow) StyleValue(Type::TextUnderlinePosition, data));
     case StyleValueFFI::StyleValueData::Tag::TreeCountingFunction:
         return adopt_ref(*new (nothrow) StyleValue(Type::TreeCountingFunction, data));
+    case StyleValueFFI::StyleValueData::Tag::TransparentImage:
+        return adopt_ref(*new (nothrow) AbstractImageStyleValue(Type::TransparentImage, data));
     case StyleValueFFI::StyleValueData::Tag::Transformation:
         return adopt_ref(*new (nothrow) TransformationStyleValue(data));
     case StyleValueFFI::StyleValueData::Tag::ValueList:

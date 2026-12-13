@@ -2013,6 +2013,8 @@ pub enum StyleValueData {
     Image(StyleValueBox<ImagePayload>),
     /// image-set() with its retained options.
     ImageSet(StyleValueBox<ImageSetPayload>),
+    /// A fully transparent image with no natural size.
+    TransparentImage,
     /// An easing function: linear() with its retained stops (kind 0), cubic-bezier() with four
     /// retained control values (kind 1), or steps() with a retained interval count and a step
     /// position (kind 2, the C++ `enum class StepPosition : u8`, opaque to Rust).
@@ -3230,6 +3232,7 @@ impl StyleValueData {
             | Self::CounterStyleSystem { .. }
             | Self::CounterStyle { .. }
             | Self::Image { .. }
+            | Self::TransparentImage
             | Self::GridTemplateArea { .. }
             | Self::ScrollbarGutter { .. }
             | Self::ColorInterpolationMethod { .. }
@@ -3387,12 +3390,13 @@ impl StyleValueData {
 }
 
 impl StyleValueData {
-    /// Whether this is an `<image>` value: a URL image, an `image-set()` or a gradient.
+    /// Whether this is an `<image>` value.
     pub(crate) fn is_image(&self) -> bool {
         matches!(
             self,
             Self::Image { .. }
                 | Self::ImageSet { .. }
+                | Self::TransparentImage
                 | Self::LinearGradient { .. }
                 | Self::RadialGradient { .. }
                 | Self::ConicGradient { .. }
@@ -3549,7 +3553,7 @@ impl StyleValueData {
                 hasher.write_u8(*edge);
                 write_value(hasher, offset);
             }
-            Self::GuaranteedInvalid | Self::EmptyOptional => {}
+            Self::GuaranteedInvalid | Self::EmptyOptional | Self::TransparentImage => {}
             Self::GridAutoFlow { row, dense } => {
                 write_bool(hasher, *row);
                 write_bool(hasher, *dense);
