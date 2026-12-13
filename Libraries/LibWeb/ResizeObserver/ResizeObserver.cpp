@@ -15,6 +15,7 @@
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
 #include <LibWeb/Painting/BoxViews.h>
+#include <LibWeb/SVG/SVGElement.h>
 
 // The hooks that the Rust implementation of ResizeObserver, in Bindings/Rust/src/resize_observer, calls for what it
 // reads from layout and the event loop, and for the cells that documents and elements hold for it.
@@ -61,22 +62,47 @@ void web_dom_element_set_resize_observer_registrations(DOM::Element*, GC::Foreig
 static RawSize compute_box_size(DOM::Element& target, ObservedBox observed_box)
 {
     Layout::ForcedReadScope read { target.document() };
-    RawSize size;
 
-    // FIXME: If target is an SVGGraphicsElement that does not have an associated CSS layout box:
-    // Otherwise:
     // NB: Layout was up to date when observations were gathered, but a previous
     //     observer's callback may have invalidated it before we get here.
     //     This matches the behavior of all major browsers.
     auto const* layout_node = target.unsafe_layout_node(read);
     // INTEROP: Non-replaced inline boxes have no content area to observe, so they are reported with a size of 0x0.
     if (layout_node && !layout_node->is_inline_node() && Painting::has_committed_box(*layout_node)) {
+        // NB: The inline and block lengths follow the writing mode of the target.
+        auto logical_size = [&](double width, double height) -> RawSize {
+            if (layout_node->writing_mode() == CSS::WritingMode::HorizontalTb)
+                return { width, height };
+            return { height, width };
+        };
+
         double width = 0;
         double height = 0;
         // https://drafts.csswg.org/css-viewport/#zoom-om
         // All other APIs related to element geometries must return unscaled lengths (except as detailed below).
         // NB: The device pixel content box is measured in device pixels, so it stays scaled.
         auto const zoom = CSS::effective_zoom(*layout_node);
+        auto uses_svg_geometry = target.is_svg_graphics_element()
+            && (!target.is_svg_svg_element() || static_cast<SVG::SVGElement&>(target).owner_svg_element());
+        if (uses_svg_geometry) {
+            // SVG object bounding boxes exclude stroke and are already in unzoomed SVG user units.
+            if (auto geometry = Painting::svg_geometry(*layout_node); geometry.has_value()) {
+                width = geometry->object_bounding_box.width();
+                height = geometry->object_bounding_box.height();
+            } else if (layout_node->kind() == Layout::RustFFI::NodeKind::SVGForeignObjectBox) {
+                // A foreignObject commits its bounds as a box in SVG user units, without SVG geometry.
+                auto bounds = Painting::content_size(*layout_node);
+                width = bounds.width().to_double();
+                height = bounds.height().to_double();
+            }
+            if (observed_box == ObservedBox::DevicePixelContentBox) {
+                auto scale = zoom * target.document().window()->device_pixel_ratio();
+                width = AK::round(width * scale);
+                height = AK::round(height * scale);
+            }
+            return logical_size(width, height);
+        }
+
         switch (observed_box) {
         // -> If observedBox is "border-box"
         case ObservedBox::BorderBox:
@@ -105,17 +131,10 @@ static RawSize compute_box_size(DOM::Element& target, ObservedBox observed_box)
         }
         }
 
-        // NB: The inline and block lengths follow the writing mode of the target.
-        if (layout_node->writing_mode() == CSS::WritingMode::HorizontalTb) {
-            size.inline_size = width;
-            size.block_size = height;
-        } else {
-            size.inline_size = height;
-            size.block_size = width;
-        }
+        return logical_size(width, height);
     }
 
-    return size;
+    return {};
 }
 
 void web_resize_observer_compute_box_size(DOM::Element* target, u8 observed_box, RawSize* size)

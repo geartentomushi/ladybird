@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<svg id="viewport" width="200" height="100" viewBox="0 0 100 50" style="border: 2px solid">
+    <g id="group" stroke="black" stroke-width="5" transform="scale(2)">
+        <ellipse id="shape" cx="20" cy="20" rx="10.25" ry="5" />
+        <rect x="0" y="15" width="5" height="5" transform="translate(40)" />
+    </g>
+</svg>
+<script>
+    promiseTest(async () => {
+        const shape = document.getElementById("shape");
+        const group = document.getElementById("group");
+        const viewport = document.getElementById("viewport");
+        const report = (label, entry) => {
+            const { x, y, width, height } = entry.contentRect;
+            const size = ({ inlineSize, blockSize }) => `${inlineSize} x ${blockSize}`;
+            println(`${label} ${entry.target.id}: rect (${x}, ${y}) ${width} x ${height}, content ${size(entry.contentBoxSize[0])}, border ${size(entry.borderBoxSize[0])}, device ${size(entry.devicePixelContentBoxSize[0])}`);
+        };
+
+        const contentEntries = [];
+        const deviceEntries = [];
+        const contentObserver = new ResizeObserver(entries => contentEntries.push(...entries));
+        const deviceObserver = new ResizeObserver(entries => deviceEntries.push(...entries));
+        contentObserver.observe(shape);
+        contentObserver.observe(group);
+        contentObserver.observe(viewport);
+        deviceObserver.observe(group, { box: "device-pixel-content-box" });
+
+        const nextDelivery = async () => {
+            await animationFrame();
+            await animationFrame();
+        };
+
+        await nextDelivery();
+        contentEntries.forEach(entry => report("initial", entry));
+        deviceEntries.forEach(entry => report("initial device observation", entry));
+        contentEntries.length = deviceEntries.length = 0;
+
+        group.setAttribute("stroke-width", 10);
+        await nextDelivery();
+        println(`stroke-only notifications: ${contentEntries.length} content, ${deviceEntries.length} device`);
+        contentEntries.length = deviceEntries.length = 0;
+
+        document.body.style.zoom = 2;
+        await nextDelivery();
+        println(`zoom-only notifications: ${contentEntries.length} content, ${deviceEntries.length} device`);
+        deviceEntries.forEach(entry => report("zoomed", entry));
+        contentEntries.length = deviceEntries.length = 0;
+
+        internals.setDevicePixelRatio(1.5);
+        await nextDelivery();
+        println(`DPR-only notifications: ${contentEntries.length} content, ${deviceEntries.length} device`);
+        deviceEntries.forEach(entry => report("zoomed at DPR 1.5", entry));
+        contentObserver.disconnect();
+        deviceObserver.disconnect();
+        internals.setDevicePixelRatio(1);
+    });
+</script>
