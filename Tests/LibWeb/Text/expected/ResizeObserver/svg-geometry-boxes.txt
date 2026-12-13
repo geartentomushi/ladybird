@@ -1,0 +1,9 @@
+initial shape: rect (0, 0) 20.5 x 10, content 20.5 x 10, border 20.5 x 10, device 21 x 10
+initial group: rect (0, 0) 35.25 x 10, content 35.25 x 10, border 35.25 x 10, device 35 x 10
+initial viewport: rect (0, 0) 200 x 100, content 200 x 100, border 204 x 104, device 200 x 100
+initial device observation group: rect (0, 0) 35.25 x 10, content 35.25 x 10, border 35.25 x 10, device 35 x 10
+stroke-only notifications: 0 content, 0 device
+zoom-only notifications: 0 content, 1 device
+zoomed group: rect (0, 0) 35.25 x 10, content 35.25 x 10, border 35.25 x 10, device 71 x 20
+DPR-only notifications: 0 content, 1 device
+zoomed at DPR 1.5 group: rect (0, 0) 35.25 x 10, content 35.25 x 10, border 35.25 x 10, device 106 x 30
