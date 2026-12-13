@@ -160,6 +160,34 @@ margin-left
 margin-right
 margin-top
 
+[marker-properties]
+# https://drafts.csswg.org/css-lists-3/#marker-properties
+# Includes the inheritable properties that style marker text.
+color
+content
+cursor
+direction
+hyphens
+letter-spacing
+line-break
+line-height
+overflow-wrap
+quotes
+tab-size
+text-combine-upright
+text-decoration-skip-ink
+text-shadow
+text-transform
+text-wrap
+text-wrap-mode
+text-wrap-style
+unicode-bidi
+white-space
+white-space-collapse
+white-space-trim
+word-break
+word-spacing
+
 [padding-properties]
 padding
 padding-block

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #animated::marker { color: red; position: absolute !important; }
+    #transitioned { list-style-type: disc; }
+    #transitioned::marker {
+        color: red;
+        transition: all 100s allow-discrete;
+    }
+    #transitioned.changed { list-style-type: square; }
+    #transitioned.changed::marker { color: green; }
+</style>
+<ul><li id="animated">animated</li><li id="transitioned">transitioned</li></ul>
+<script>
+    test(() => {
+        const marker = getComputedStyle(animated, "::marker");
+        println(`Declaration: ${marker.color}, ${marker.position}`);
+
+        const animation = animated.animate({
+            position: ["relative", "fixed"],
+            color: ["rgb(0, 128, 0)", "rgb(0, 128, 0)"],
+        }, { duration: 1000, pseudoElement: "::marker" });
+        animation.pause();
+        animation.currentTime = 500;
+        println(`Animation: ${marker.color}, ${marker.position}`);
+
+        const transitioningMarker = getComputedStyle(transitioned, "::marker");
+        println(`Before transition: ${transitioningMarker.listStyleType}`);
+        transitioned.classList.add("changed");
+        println(`After style change: ${transitioningMarker.listStyleType}`);
+        const properties = transitioned.getAnimations({ subtree: true })
+            .map(transition => transition.transitionProperty)
+            .sort();
+        println(`Started transitions: ${properties.join(", ")}`);
+    });
+</script>

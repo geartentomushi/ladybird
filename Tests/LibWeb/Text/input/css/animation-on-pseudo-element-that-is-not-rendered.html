@@ -5,6 +5,7 @@
         color: rgb(0, 128, 0);
         width: var(--length);
     }
+    .target::marker { letter-spacing: var(--length); }
 </style>
 <div id="before" class="target"></div>
 <div id="marker" class="target"></div>
@@ -16,7 +17,8 @@
         const dump = label => {
             for (const name of names) {
                 const style = getComputedStyle(document.getElementById(name), `::${name}`);
-                println(`${label}, ::${name}: ${style.color}, ${style.getPropertyValue("--length")}, ${style.width}`);
+                const length = name === "marker" ? style.letterSpacing : style.width;
+                println(`${label}, ::${name}: ${style.color}, ${style.getPropertyValue("--length")}, ${length}`);
             }
         };
         for (const name of names) {

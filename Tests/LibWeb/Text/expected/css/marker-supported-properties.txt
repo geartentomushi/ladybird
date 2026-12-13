@@ -1,0 +1,5 @@
+Declaration: rgb(255, 0, 0), static
+Animation: rgb(0, 128, 0), static
+Before transition: disc
+After style change: square
+Started transitions: color

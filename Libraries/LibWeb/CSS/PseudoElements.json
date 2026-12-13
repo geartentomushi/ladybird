@@ -112,6 +112,16 @@
   },
   "marker": {
     "spec": "https://drafts.csswg.org/css-pseudo-4/#selectordef-marker",
+    "property-whitelist": [
+      "#marker-properties",
+      "#font-properties",
+      "#text-emphasis-properties",
+      "text-emphasis-position",
+      "#custom-properties",
+      "animation-range",
+      "animation-range-start",
+      "animation-range-end"
+    ],
     "is-tree-abiding": true,
     "implementation": "synthetic"
   },
