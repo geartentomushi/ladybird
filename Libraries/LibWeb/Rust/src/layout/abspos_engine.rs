@@ -1346,7 +1346,7 @@ impl<'pass> AbsposEngine<'pass> {
             fragments: Some(&fragments),
             ..run.clone()
         };
-        child.facts_decided_by_parent.used_insets = used_insets;
+        child.facts_decided_by_parent.used_insets = self.restore_stretched_insets(node, inputs, used_insets);
         child.abspos_layout_inputs = Some(inputs.clone());
         formatting_context::place_child(&segment, node, child, offset, None, arrival);
         run.fragments
@@ -4445,6 +4445,48 @@ impl<'pass> AbsposEngine<'pass> {
         }
     }
 
+    fn restore_stretched_insets(
+        &self,
+        node: Node,
+        inputs: &abspos_inputs::AbsposLayoutInputs,
+        mut insets: run_state::UsedInsets,
+    ) -> run_state::UsedInsets {
+        let style = self
+            .style(node)
+            .with_resolved_insets(inputs.resolved_anchor_insets.as_ref());
+        let info = &inputs.containing_block_info;
+        let specified_insets = |axis: SizingAxis, keyword: SelfKeyword| {
+            if keyword != SelfKeyword::Stretch
+                || axis
+                    .select(info.inline_placement, info.block_placement)
+                    .alignment
+                    .is_some()
+            {
+                return None;
+            }
+            let (start, end) = axis.select(
+                (style.inset_left(), style.inset_right()),
+                (style.inset_top(), style.inset_bottom()),
+            );
+            if start.is_auto() || end.is_auto() {
+                return None;
+            }
+            let size = clamp_to_max_dimension_value(axis.select(info.rect.size.inline_size, info.rect.size.block_size));
+            let (start, end) = inset_modified_containing_block_insets(start, end, size, None);
+            (size - start - end < CssPixels::default()).then_some((start, end))
+        };
+        if let Some((left, right)) = specified_insets(SizingAxis::Inline, SelfKeyword::justify_self_of(*style, None).0)
+        {
+            insets.left = left;
+            insets.right = right;
+        }
+        if let Some((top, bottom)) = specified_insets(SizingAxis::Block, SelfKeyword::align_self_of(*style, None).0) {
+            insets.top = top;
+            insets.bottom = bottom;
+        }
+        insets
+    }
+
     fn used_abspos_content_offset(
         &self,
         node: Node,
@@ -4525,6 +4567,7 @@ impl<'pass> AbsposEngine<'pass> {
         let metrics = laid_out.cells();
         let collapsed = metrics.uses_collapsing_borders_model();
         let used_offset = self.used_abspos_content_offset(node, &inputs, &metrics, used_insets);
+        used_insets = self.restore_stretched_insets(node, &inputs, used_insets);
         // https://drafts.csswg.org/css-anchor-position-1/#position-area
         // The used value of any auto inset properties and auto margin properties resolves to 0.
         // https://drafts.csswg.org/css-anchor-position-1/#anchor-center

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<style>
+.container {
+    position: relative;
+    width: 100px;
+    height: 100px;
+}
+.child {
+    position: absolute;
+    inset: 80% 60% 40% 80%;
+    place-self: stretch;
+    min-width: 20px;
+    min-height: 20px;
+}
+</style>
+<div class="container"><div class="child"></div></div>
+<div class="container" dir="rtl"><div class="child"></div></div>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        for (const child of document.querySelectorAll(".child")) {
+            const style = getComputedStyle(child);
+            println(`offset: ${child.offsetLeft},${child.offsetTop}; insets: ${style.top} ${style.right} ${style.bottom} ${style.left}`);
+        }
+    });
+</script>
