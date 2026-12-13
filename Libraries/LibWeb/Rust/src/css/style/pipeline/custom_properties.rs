@@ -170,8 +170,21 @@ impl RetainedState {
     ) -> Option<(HeldCustomProperties, FontUnitCycleResult)> {
         let mut store =
             self.custom_property_store(parent_store, parent_held, &cascade.custom_winners, stores, subject)?;
-        let cycles = self.detect_font_unit_cycles(cascade, subject.target().0, store.as_deref(), is_document_element);
-        if !cycles.cyclic_custom_properties.is_empty() {
+        let node = subject.target().0;
+        let mut cycles = FontUnitCycleResult::default();
+        loop {
+            let detected = self.detect_font_unit_cycles(cascade, node, store.as_deref(), is_document_element);
+            cycles.font_size_is_cyclic |= detected.font_size_is_cyclic;
+            cycles.line_height_is_cyclic |= detected.line_height_is_cyclic;
+            let previous_count = cycles.cyclic_custom_properties.len();
+            for name in detected.cyclic_custom_properties {
+                if !cycles.cyclic_custom_properties.contains(&name) {
+                    cycles.cyclic_custom_properties.push(name);
+                }
+            }
+            if cycles.cyclic_custom_properties.len() == previous_count {
+                break;
+            }
             let values = self.declared_custom_properties(
                 parent_store,
                 &cascade.custom_winners,
