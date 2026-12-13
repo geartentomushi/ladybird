@@ -29,8 +29,8 @@ test_computed_value("background-clip", "border-box, padding-box, content-box");
 test_computed_value("background-clip", "content-box, border-box, padding-box, content-box");
 test_computed_value("background-clip", "content-box, border-box, padding-box", "content-box, border-box, padding-box");
 test_computed_value("background-clip", "content-box, border-box, border-area", "content-box, border-box, border-area");
-test_computed_value("background-clip", "border-area text", "border-area text, border-area text, border-area text");
-test_computed_value("background-clip", "border-area text, content-box", "border-area text, content-box, border-area text");
+test_computed_value("background-clip", "border-area text");
+test_computed_value("background-clip", "border-area text, content-box");
 
 // background-color always computes as a single color.
 test_computed_value("background-color", "rgb(255, 0, 0)");

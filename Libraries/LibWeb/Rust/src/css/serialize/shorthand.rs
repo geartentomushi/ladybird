@@ -512,10 +512,37 @@ pub(super) fn serialize(
                     continue;
                 }
                 let initial_at = |index: usize| texts[index].content_equals(&initials[index]);
+                let clip_is_border_area = background
+                    && (sink_is_ascii_str(&texts[8], "border-area")
+                        || sink_is_ascii_str(&texts[8], "border-area text"));
+                let background_has_size = background && !initial_at(4);
+                let emit_background_position = background && (background_has_size || !initial_at(2) || !initial_at(3));
+                let background_position_has_edge_offset = emit_background_position
+                    && [2, 3].into_iter().any(|index| {
+                        matches!(layer(values[index], entry), StyleValueData::Edge { has_edge: true, offset, .. }
+                            if offset.optional_data().is_some())
+                    });
                 let mut first = true;
-                for index in 0..ids.len() {
+                let order = if background {
+                    &[1, 2, 3, 4, 5, 6, 7, 8, 0][..]
+                } else {
+                    &[0, 1, 2, 3, 4, 5, 6, 7][..]
+                };
+                for &index in order {
                     if background {
-                        if (index == 0 && entry + 1 != count) || initial_at(index) {
+                        let same_box = texts[7].content_equals(&texts[8]);
+                        let omit = match index {
+                            0 => entry + 1 != count || initial_at(0),
+                            2 | 3 => !emit_background_position,
+                            7 => {
+                                (initial_at(7) && initial_at(8))
+                                    || (initial_at(7) && sink_is_ascii_str(&texts[8], "text"))
+                                    || (clip_is_border_area && sink_is_ascii_str(&texts[7], "border-box"))
+                            }
+                            8 => same_box || (initial_at(7) && initial_at(8)),
+                            _ => initial_at(index),
+                        };
+                        if omit {
                             continue;
                         }
                     } else {
@@ -532,9 +559,29 @@ pub(super) fn serialize(
                         }
                     }
                     if !first {
-                        sink.push_ascii(" ");
+                        sink.push_ascii(if background && index == 4 { " / " } else { " " });
                     }
-                    sink.push_sink(&texts[index]);
+                    if background_position_has_edge_offset && matches!(index, 2 | 3) {
+                        if let StyleValueData::Edge { has_edge, edge, offset } = layer(values[index], entry) {
+                            use crate::css::css_enums::position_edge;
+                            if *has_edge && *edge == position_edge::CENTER {
+                                sink.push_sink(&texts[index]);
+                            } else {
+                                if !has_edge {
+                                    sink.push_ascii(if index == 2 { "left " } else { "top " });
+                                }
+                                sink.push_sink(&texts[index]);
+                                if offset.optional_data().is_none() {
+                                    sink.push_ascii(" 0%");
+                                }
+                            }
+                        } else {
+                            sink.push_ascii(if index == 2 { "left " } else { "top " });
+                            sink.push_sink(&texts[index]);
+                        }
+                    } else {
+                        sink.push_sink(&texts[index]);
+                    }
                     if !background && index == 1 && !initial_at(2) {
                         sink.push_ascii(" / ");
                         sink.push_sink(&texts[2]);

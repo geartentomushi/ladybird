@@ -474,6 +474,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 image_rendering: crate::css::css_enums::image_rendering::AUTO,
                 is_root_element,
                 visible_device_rect: None,
+                border_fragment: None,
             };
             crate::painting::record::paint::background::paint_resolved_background(self, paintable, &inputs);
         }
@@ -590,6 +591,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 image_rendering: crate::css::css_enums::image_rendering::AUTO,
                 is_root_element: false,
                 visible_device_rect: Some(clip),
+                border_fragment: None,
             };
             self.record_with_inline_clips(&[PendingInlineClip::intersecting_device_rect(clip)], |this| {
                 let group = isolate.then(|| this.recorder.begin_isolated_group());

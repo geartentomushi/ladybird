@@ -18,8 +18,8 @@ use crate::painting::paintable_data::BorderEdge;
 use crate::painting::record::paint::border::{BordersDataDevicePixels, border_color};
 use crate::painting::visual_context::basic_shapes::basic_shape_device_path;
 use crate::painting::{paintable_geometry, style_queries};
-use libgfx_rust::path::Path;
-use libgfx_rust::{Color, WindingRule};
+use libgfx_rust::path::{Path, StrokeStyle};
+use libgfx_rust::{CapStyle, Color, FloatRect, JoinStyle, WindingRule};
 
 /// A border drawn along a shape, in device space.
 pub(crate) enum BorderShape {
@@ -57,6 +57,24 @@ fn combined_path(paths: [&Path; 2]) -> Option<Path> {
 }
 
 impl BorderShape {
+    pub(crate) fn stroke_style(width: f32) -> StrokeStyle {
+        StrokeStyle {
+            thickness: width,
+            cap_style: CapStyle::Butt,
+            join_style: JoinStyle::Miter,
+            miter_limit: 1000.0,
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn border_area_bounds(&self) -> FloatRect {
+        let [x, y, width, height] = match self {
+            Self::Stroke { path, width, .. } => path.stroke_to_fill(&Self::stroke_style(*width)).bounding_box(),
+            Self::Fill { outer, .. } => outer.bounding_box(),
+        };
+        FloatRect::new(x, y, width, height)
+    }
+
     /// The area the border covers, filled with the even-odd rule, when it is not a stroke.
     pub(crate) fn fill_area(&self) -> Option<Path> {
         match self {

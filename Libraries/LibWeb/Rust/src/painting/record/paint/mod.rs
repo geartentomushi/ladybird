@@ -336,6 +336,12 @@ fn paint_background_of_fragments<O: Observer>(
     let mut block_offset_in_unbroken_box = CssPixels::default();
     for index in 0..fragment_count {
         let (border_box_rect, border_radii) = recorder.fragment_border_box(paintable, index);
+        let border_fragment = background_resolution::BackgroundBorderFragment {
+            rect: border_box_rect,
+            radii: border_radii,
+            border: paintable_geometry::committed_fragment_border(source, paintable, index),
+            present_edges: paintable_geometry::committed_fragment_present_edges(source, paintable, index),
+        };
         if paints_background && let Some(unbroken_block_size) = unbroken_block_size {
             let unbroken_border_box_rect = CssPixelRect::new(
                 border_box_rect.x,
@@ -356,6 +362,7 @@ fn paint_background_of_fragments<O: Observer>(
                     crate::painting::border_radii::BorderRadii::default(),
                     Some(unbroken_edges),
                     Some(border_box_rect),
+                    border_fragment,
                 );
             });
         } else if paints_background {
@@ -363,7 +370,15 @@ fn paint_background_of_fragments<O: Observer>(
                 paintable_geometry::committed_fragment_padding(source, paintable, index),
                 paintable_geometry::committed_fragment_border(source, paintable, index),
             );
-            background::paint_background_within(recorder, paintable, border_box_rect, border_radii, Some(edges), None);
+            background::paint_background_within(
+                recorder,
+                paintable,
+                border_box_rect,
+                border_radii,
+                Some(edges),
+                None,
+                border_fragment,
+            );
         }
         if facts.has_box_shadow {
             let padding_box_rect = paintable_geometry::absolute_fragment_padding_box_rect(source, paintable, index);
