@@ -1,2 +1,4 @@
 a: offset=75,75 margin-left=75px margin-right=75px
 b: offset=125,0 margin-left=15px margin-right=15px
+ltr: offset=80,70 margin-left=0px margin-right=-20px
+rtl: offset=20,70 margin-left=-20px margin-right=0px

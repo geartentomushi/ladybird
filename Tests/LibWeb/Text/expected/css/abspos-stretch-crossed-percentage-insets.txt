@@ -1,0 +1,2 @@
+offset: 80,80; insets: 80px 60px 40px 80px
+offset: 20,80; insets: 80px 60px 40px 80px
