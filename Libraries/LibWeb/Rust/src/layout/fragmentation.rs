@@ -189,6 +189,8 @@ pub(crate) struct RowFlexItemBreak {
 pub(crate) struct ColumnFlexLineBreak {
     pub(crate) next_item: usize,
     pub(super) child_breaks: Vec<ColumnFlexItemBreak>,
+    pub(super) item_stream_growth: CssPixels,
+    pub(super) after_forced_break: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,6 +214,7 @@ pub(crate) enum BlockResume {
     InColumnFlex {
         lines: Vec<ColumnFlexLineBreak>,
         unused_fragment_space: CssPixels,
+        painted_block_size: Option<CssPixels>,
         padding_top: CssPixels,
         border_top: CssPixels,
         box_ended: bool,
@@ -272,12 +275,10 @@ impl BlockBreakToken {
         match &self.resume {
             BlockResume::BeforeChild { after_forced_break, .. } => *after_forced_break,
             BlockResume::InRowFlex { after_forced_break, .. } => *after_forced_break,
+            BlockResume::InColumnFlex { lines, .. } => lines.iter().any(|line| line.after_forced_break),
             BlockResume::InsideChild(token) => token.follows_forced_break(),
             BlockResume::AtLine { child, .. } => child.as_ref().is_some_and(|token| token.follows_forced_break()),
-            BlockResume::AfterChildren
-            | BlockResume::InEmptyFlexContainer { .. }
-            | BlockResume::InColumnFlex { .. }
-            | BlockResume::InMulticol(_) => false,
+            BlockResume::AfterChildren | BlockResume::InEmptyFlexContainer { .. } | BlockResume::InMulticol(_) => false,
         }
     }
 }

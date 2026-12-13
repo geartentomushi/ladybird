@@ -1,0 +1,22 @@
+horizontal-tb forced uncapped: [100,100,20] at [0,100,200]
+horizontal-tb forced max-block-size: 150px: [100,50] at [0,100,200]
+horizontal-tb forced max-block-size: 0: [] at [0,100,200]
+horizontal-tb forced block-size: 150px: [100,50] at [0,100,200]
+horizontal-tb unforced uncapped: [100,100,100,100,60] at [0,100,200,300,400]
+vertical-lr forced uncapped: [100,100,20] at [0,100,200]
+vertical-lr forced max-block-size: 150px: [100,50] at [0,100,200]
+vertical-lr forced max-block-size: 0: [] at [0,100,200]
+vertical-lr forced block-size: 150px: [100,50] at [0,100,200]
+vertical-lr unforced uncapped: [100,100,100,100,60] at [0,100,200,300,400]
+vertical-rl forced uncapped: [100,100,20] at [0,100,200]
+vertical-rl forced max-block-size: 150px: [100,50] at [0,100,200]
+vertical-rl forced max-block-size: 0: [] at [0,100,200]
+vertical-rl forced block-size: 150px: [100,50] at [0,100,200]
+vertical-rl unforced uncapped: [100,100,100,100,60] at [0,100,200,300,400]
+fixed-size item overflow: [100,20] at [100,200,300]
+balanced zero max: 20 at [0,100,200]
+unresolved percentage with max: [100,50]
+balanced fixed-size item overflow: 180 at [100,100,100]
+fixed clipped item (overflow: clip): fragments 1, hit inside true, hit outside false
+fixed clipped item (contain: paint): fragments 1, hit inside true, hit outside false
+fixed clipped item (overflow: hidden): fragments 1, hit inside true, hit outside false

@@ -1,0 +1,88 @@
+<!doctype html>
+<script src="include.js"></script>
+<style>
+    .columns { columns: 1; column-gap: 0; column-fill: auto; inline-size: 100px; block-size: 100px; }
+    .flex { display: flex; flex-flow: column nowrap; align-items: start; }
+    .flex > div { flex: none; inline-size: 100px; }
+    .forced > div { block-size: 20px; }
+    .forced > div:not(:last-child) { break-after: column; }
+    .unforced > div > div { block-size: 60px; break-inside: avoid; }
+</style>
+<script>
+    test(() => {
+        for (const writingMode of ["horizontal-tb", "vertical-lr", "vertical-rl"]) {
+            for (const [mode, size] of [
+                ["forced", ""],
+                ["forced", "max-block-size: 150px"],
+                ["forced", "max-block-size: 0"],
+                ["forced", "block-size: 150px"],
+                ["unforced", ""],
+            ]) {
+                const columns = document.createElement("div");
+                columns.className = "columns";
+                columns.style.writingMode = writingMode;
+                const flex = document.createElement("div");
+                flex.className = "flex " + mode;
+                flex.style = size;
+                flex.innerHTML = mode === "forced" ? "<div></div>".repeat(3) : "<div>" + "<div></div>".repeat(5) + "</div>";
+                columns.append(flex);
+                document.body.append(columns);
+                const horizontal = writingMode === "horizontal-tb";
+                const extent = horizontal ? "height" : "width";
+                const axis = horizontal ? "left" : "top";
+                const children = mode === "forced" ? [...flex.children] : [...flex.firstChild.children];
+                const start = columns.getBoundingClientRect()[axis];
+                const sizes = [...flex.getClientRects()].map(rect => rect[extent]).filter(Boolean);
+                const offsets = children.map(child => child.getBoundingClientRect()[axis] - start);
+                println(`${writingMode} ${mode} ${size || "uncapped"}: [${sizes}] at [${offsets}]`);
+            }
+        }
+        const columns = document.createElement("div");
+        columns.className = "columns";
+        columns.innerHTML = '<div class="flex"><div style="block-size: 20px; break-after: column"></div><div style="block-size: 20px"><div style="block-size: 60px"></div><div style="block-size: 60px; break-inside: avoid"></div><div style="block-size: 60px; break-inside: avoid"></div></div></div>';
+        document.body.append(columns);
+        const flex = columns.firstChild;
+        const sizes = [...flex.getClientRects()].map(rect => rect.height).filter(Boolean);
+        const start = columns.getBoundingClientRect().left;
+        const offsets = [...flex.lastChild.children].map(child => child.getBoundingClientRect().left - start);
+        println(`fixed-size item overflow: [${sizes}] at [${offsets}]`);
+
+        const balanced = document.createElement("div");
+        balanced.className = "columns";
+        balanced.style = "columns: 3; column-fill: balance; inline-size: 300px; block-size: auto";
+        balanced.innerHTML = '<div class="flex forced" style="max-block-size: 0"><div></div><div></div><div></div></div>';
+        document.body.append(balanced);
+        const balancedStart = balanced.getBoundingClientRect().left;
+        const balancedOffsets = [...balanced.firstChild.children].map(child => child.getBoundingClientRect().left - balancedStart);
+        println(`balanced zero max: ${balanced.getBoundingClientRect().height} at [${balancedOffsets}]`);
+
+        const percent = document.createElement("div");
+        percent.className = "columns";
+        percent.innerHTML = '<div><div class="flex forced" style="block-size: 50%; max-block-size: 150px"><div></div><div></div><div></div></div></div>';
+        document.body.append(percent);
+        const percentSizes = [...percent.querySelector(".flex").getClientRects()].map(rect => rect.height).filter(Boolean);
+        println(`unresolved percentage with max: [${percentSizes}]`);
+
+        const balancedOverflow = document.createElement("div");
+        balancedOverflow.className = "columns";
+        balancedOverflow.style = "columns: 2; column-fill: balance; inline-size: 200px; block-size: auto";
+        balancedOverflow.innerHTML = '<div class="flex forced unforced"><div></div><div><div></div><div></div><div></div></div></div>';
+        document.body.append(balancedOverflow);
+        const overflowStart = balancedOverflow.getBoundingClientRect().left;
+        const balancedOverflowOffsets = [...balancedOverflow.firstChild.lastChild.children].map(child => child.getBoundingClientRect().left - overflowStart);
+        println(`balanced fixed-size item overflow: ${balancedOverflow.getBoundingClientRect().height} at [${balancedOverflowOffsets}]`);
+
+        for (const style of ["overflow: clip", "contain: paint", "overflow: hidden"]) {
+            const clipped = document.createElement("div");
+            clipped.className = "columns";
+            clipped.innerHTML = `<div class="flex forced"><div></div><div style="${style}; block-size: 40px"><div style="block-size: 30px"></div><div style="block-size: 120px; break-inside: avoid; background: lime"></div></div></div>`;
+            document.body.prepend(clipped);
+            const item = clipped.firstChild.lastChild;
+            const child = item.lastChild;
+            const rect = item.getBoundingClientRect();
+            const hitInside = document.elementFromPoint(rect.left + 5, rect.top + 35) === child;
+            const hitOutside = document.elementFromPoint(rect.left + 5, rect.top + 45) === child;
+            println(`fixed clipped item (${style}): fragments ${item.getClientRects().length}, hit inside ${hitInside}, hit outside ${hitOutside}`);
+        }
+    });
+</script>

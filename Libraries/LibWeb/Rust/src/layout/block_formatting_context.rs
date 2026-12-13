@@ -6259,8 +6259,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                     );
                     space.has_content_before_root =
                         self.fragmentainer_has_content.get() && fragmentainer.allows_early_break_requests;
-                    space.honors_forced_breaks =
-                        fragmentainer.honors_forced_breaks && self.row_flex_can_break_inside(node);
+                    space.honors_forced_breaks = fragmentainer.honors_forced_breaks
+                        && (self.row_flex_can_break_inside(node) || self.column_flex_can_break_inside(node));
                     space.row_flex_forced_breaks_only = row_avoid_break_inside.is_some();
                     space.allows_early_break_requests =
                         space.row_flex_forced_breaks_only && fragmentainer.allows_early_break_requests;
@@ -6317,7 +6317,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     }
                     let detached = if outcome.flow_root_box_ended {
                         outcome.outgoing.take()
-                    } else if block_container.node == self.run.box_ {
+                    } else if block_container.node == self.run.box_ && fragmentainer.block_size.is_some() {
                         outcome
                             .outgoing
                             .as_ref()
@@ -6352,6 +6352,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                     }
                     if outcome.tallest_unbreakable_block_size > CssPixels::default() {
                         fragmentainer.note_unbreakable_block_size(outcome.tallest_unbreakable_block_size);
+                    }
+                    if available.is_none() && self.column_flex_can_break_inside(node) {
+                        fragmentainer.note_content_block_end(block_start + outcome.content_block_end);
                     }
                     if outcome.overflows {
                         fragmentainer.outcome_mut().overflows = true;
@@ -6989,8 +6992,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             child.geometry.cells = laid_out.cells;
             fragment_facts.breaks.decoration_frame = self.run.pass.frame;
             fragment_facts.breaks.continues_in_next = independent_child_break.is_some();
-            broken_token_of_box = independent_child_break
-                .filter(|_| block_container.node != self.run.box_ || !fragment_facts.breaks.only_contents_continue);
+            broken_token_of_box = independent_child_break.filter(|_| {
+                block_container.node != self.run.box_
+                    || !fragment_facts.breaks.only_contents_continue
+                    || run.fragmentainer.is_some_and(|space| space.block_size.is_none())
+            });
         }
 
         self.break_mode.set(break_mode_outside);
@@ -9436,6 +9442,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             return false;
         };
         let style = self.style(node);
+        let clips_block_overflow = if geometry::Frame::of(style.writing_mode()).is_transposed() {
+            style.overflow_x() == overflow::CLIP
+        } else {
+            style.overflow_y() == overflow::CLIP
+        };
         let mut items = self
             .children(node)
             .filter(|&item| !self.facts(item).is_absolutely_positioned())
@@ -9446,7 +9457,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 style.effective_flex_direction(),
                 flex_direction::COLUMN | flex_direction::COLUMN_REVERSE
             )
-            && style.writing_mode() == writing_mode::HORIZONTAL_TB
+            && (style.flex_wrap() == flex_wrap::NOWRAP || style.writing_mode() == writing_mode::HORIZONTAL_TB)
             && !self
                 .run
                 .pass
@@ -9492,13 +9503,17 @@ impl<'pass> BlockFormattingContext<'pass> {
                             && !fragmentation::effects_need_unbroken_box(style, has_children)
                     })
                     && {
-                        let style = self.style(item);
-                        style.writing_mode() == writing_mode::HORIZONTAL_TB
-                            && !fragmentation::avoids_column_break_inside(style.break_inside())
-                            && !fragmentation::is_forced_column_break(style.break_before())
-                            && !fragmentation::is_forced_column_break(style.break_after())
-                            && !fragmentation::avoids_column_break_between(style.break_before())
-                            && !fragmentation::avoids_column_break_between(style.break_after())
+                        let item_style = self.style(item);
+                        let nowrap = style.flex_wrap() == flex_wrap::NOWRAP;
+                        !geometry::Frame::of(style.writing_mode())
+                            .is_orthogonal_to(geometry::Frame::of(item_style.writing_mode()))
+                            && (nowrap || item_style.writing_mode() == writing_mode::HORIZONTAL_TB)
+                            && !fragmentation::avoids_column_break_inside(item_style.break_inside())
+                            && ((nowrap && !clips_block_overflow)
+                                || (!fragmentation::is_forced_column_break(item_style.break_before())
+                                    && !fragmentation::is_forced_column_break(item_style.break_after())))
+                            && !fragmentation::avoids_column_break_between(item_style.break_before())
+                            && !fragmentation::avoids_column_break_between(item_style.break_after())
                     }
             })
     }
@@ -10485,7 +10500,8 @@ impl<'pass> BlockFormattingContext<'pass> {
         for pending in &fragmentainer.flow_root_overflow {
             let node = pending.token.node;
             let is_column_flex = matches!(pending.token.resume, fragmentation::BlockResume::InColumnFlex { .. });
-            let space = fragmentainer.for_child(fragmentainer.block_size, Some(pending.token.clone()));
+            let mut space = fragmentainer.for_child(fragmentainer.block_size, Some(pending.token.clone()));
+            space.honors_forced_breaks = fragmentainer.honors_forced_breaks && is_column_flex;
             let (layout, outcome) = formatting_context::layout_fragmented_child(
                 run,
                 node,
