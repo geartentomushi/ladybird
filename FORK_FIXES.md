@@ -246,7 +246,7 @@ Status tags:
 - **Why it existed**: The row layout only recognized direct-child spanners and could not resume a spanner's own fragments.
 - **Fix**: End the current inner row at the descendant spanner, lay it out across the inner multicol, and resume the row after the spanner even across an outer column break.
 
-### PR pending — Stop table rows growing past cells whose baseline sits below them *(Active)*
+### [PR #315](https://github.com/geartentomushi/ladybird/pull/315) — Stop table rows growing past cells whose baseline sits below them *(Active)*
 - **Issue**: A table cell whose baseline came from content hanging out below it (for example a size-contained container query box holding a nested table) made its row, and so the cell and table, taller than the cell itself. Nested `table` and `table-cell` query containers in `nested-query-containers.html` came out 1-2px too tall, failing 16 assertions.
 - **Why it existed**: When sizing a row, the distance a baseline-aligned cell reaches below the row baseline was never allowed to go negative, so a cell whose baseline was below its bottom edge still stretched the row down to that baseline.
 - **Fix**: The row now grows only as far as its baseline-aligned cells' bottom edges actually reach once aligned, which matches Chrome and Firefox. All 32 assertions in the WPT now pass.
