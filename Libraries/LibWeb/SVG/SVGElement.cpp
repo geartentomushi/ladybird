@@ -773,6 +773,8 @@ void SVGElement::publish_svg_attribute_facts()
     // publication is keyed by.
     if (style_node_id() != 0)
         Layout::publish_svg_attribute_facts(*this);
+    if (id().has_value())
+        document().note_offset_path_shape_may_have_changed(*this);
 }
 
 // https://svgwg.org/svg2-draft/types.html#__svg__SVGElement__ownerSVGElement

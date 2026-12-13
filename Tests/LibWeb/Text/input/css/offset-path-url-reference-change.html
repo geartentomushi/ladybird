@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<style>
+#scroller { position: relative; width: 100px; height: 100px; overflow: scroll; }
+#box { position: absolute; left: 0; top: 0; width: 10px; height: 10px; offset-path: url(#line); offset-distance: 100%; offset-rotate: 0deg; }
+</style>
+<svg width="0" height="0"><path id="line" d="M 5 5 H 50"/></svg>
+<div id="scroller"><div id="box"></div></div>
+<script src="../include.js"></script>
+<script>
+    function print(label) {
+        const rect = box.getBoundingClientRect();
+        const scrollerRect = scroller.getBoundingClientRect();
+        println(`${label}: ${rect.x - scrollerRect.x},${rect.y - scrollerRect.y} scrollWidth=${scroller.scrollWidth}`);
+    }
+
+    function nextFrame() {
+        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+
+    asyncTest(async done => {
+        await nextFrame();
+        print("Initial");
+
+        line.setAttribute("d", "M 5 5 H 300");
+        await nextFrame();
+        print("After lengthening the path");
+
+        const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        group.id = "line";
+        line.before(group);
+        await nextFrame();
+        print("After an earlier non-shape takes the ID");
+
+        group.removeAttribute("id");
+        await nextFrame();
+        print("After the non-shape gives up the ID");
+        done();
+    });
+</script>

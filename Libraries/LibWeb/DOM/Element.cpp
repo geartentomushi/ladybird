@@ -1689,6 +1689,8 @@ void Element::apply_style_main_effects(Layout::BegunRead const& read, CSS::MainE
         if (auto* svg_element = as_if<SVG::SVGElement>(*this)) {
             svg_element->note_svg_paint_resource_description_may_have_changed();
             svg_element->update_boxes_clipped_by_enclosing_clip_path_after_style_change(read, old_style, m_installed_style);
+            if (id().has_value())
+                document().note_offset_path_shape_may_have_changed(*this);
         }
     }
 
@@ -4862,8 +4864,11 @@ void Element::replace_installed_style(Layout::BegunRead const& read, CSS::Instal
         if (held_before && Layout::svg_style_references_differ(*this, held_before, m_installed_style))
             set_needs_layout_tree_rebuild(read, SetNeedsLayoutTreeUpdateReason::SVGResourceReferenceChange, CSS::LayoutTreeRebuildRoot::Self);
     }
-    if (auto* svg_element = as_if<SVG::SVGElement>(*this))
+    if (auto* svg_element = as_if<SVG::SVGElement>(*this)) {
         svg_element->update_boxes_clipped_by_enclosing_clip_path_after_style_change(read, held_before, m_installed_style);
+        if (id().has_value())
+            document().note_offset_path_shape_may_have_changed(*this);
+    }
     if (timeline_declarations_changed)
         document().did_change_timeline_declarations();
 }

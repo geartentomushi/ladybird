@@ -315,6 +315,28 @@ impl LayoutNodeArena {
         if !transform_changed && !overflow_changed {
             return;
         }
+        self.invalidate_fragment_overflow_after_change(slot, transform_changed, overflow_changed);
+    }
+
+    /// Recalculates the overflow a change of the transform of the box at `slot` made stale, for a change of what its
+    /// style refers to rather than of its style.
+    pub(crate) fn invalidate_overflow_after_transform_change(&mut self, slot: NodeSlotId) {
+        if !self.paintable_row_is_populated(slot) {
+            return;
+        }
+        self.request_ink_overflow_recalculation(slot);
+        self.request_inline_ink_overflow_recalculation(slot);
+        self.note_hit_test_items_changed();
+        self.request_containing_block_ink_overflow_recalculation(slot);
+        self.invalidate_fragment_overflow_after_change(slot, true, false);
+    }
+
+    fn invalidate_fragment_overflow_after_change(
+        &mut self,
+        slot: NodeSlotId,
+        transform_changed: bool,
+        overflow_changed: bool,
+    ) {
         if self.node_kind_if_live(slot).is_some_and(node_facts::kind_is_svg_box) {
             // SVG consumes transforms during layout, unlike CSS box overflow measurement.
             if transform_changed {

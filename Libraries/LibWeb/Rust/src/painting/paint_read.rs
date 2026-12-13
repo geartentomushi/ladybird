@@ -227,6 +227,14 @@ pub(crate) trait PaintRead: GeometryRead {
         slot: NodeSlotId,
         kind: SvgPaintResourceKind,
     ) -> Option<Arc<PublishedSvgPaintServer>>;
+    /// The equivalent path of the SVG geometry element the `offset-path: url()` of the box `id` references, and whether
+    /// it is a closed loop, with percentages resolved against a viewport of `viewport_size`.
+    fn offset_path_url_shape(
+        &self,
+        id: NodeSlotId,
+        url: &crate::css::style_value::UrlPayload,
+        viewport_size: (crate::css::css_pixels::CssPixels, crate::css::css_pixels::CssPixels),
+    ) -> Option<(libgfx_rust::path::Path, bool)>;
 
     fn node_has_dom_paint_fact(&self, id: NodeSlotId, fact: DomPaintFact) -> bool {
         self.node(id)
@@ -515,6 +523,15 @@ impl<Live: AsRef<LayoutNodeArena> + LiveAbsoluteRects> PaintRead for Live {
         self.as_ref().svg_paint_resources().published_paint_server(slot, kind)
     }
 
+    fn offset_path_url_shape(
+        &self,
+        id: NodeSlotId,
+        url: &crate::css::style_value::UrlPayload,
+        viewport_size: (crate::css::css_pixels::CssPixels, crate::css::css_pixels::CssPixels),
+    ) -> Option<(libgfx_rust::path::Path, bool)> {
+        crate::painting::visual_context::offset_transform::referenced_shape_path(self.as_ref(), id, url, viewport_size)
+    }
+
     fn replaced_paint_facts(&self, id: NodeSlotId) -> Option<ReplacedPaintFacts> {
         self.as_ref().replaced_paint_facts(id)
     }
@@ -718,6 +735,17 @@ impl PaintRead for PaintSource<'_> {
         kind: SvgPaintResourceKind,
     ) -> Option<Arc<PublishedSvgPaintServer>> {
         published_paint_server_in(&self.rows().paint_facts.svg_paint_resources, slot, kind)
+    }
+
+    fn offset_path_url_shape(
+        &self,
+        _id: NodeSlotId,
+        _url: &crate::css::style_value::UrlPayload,
+        _viewport_size: (crate::css::css_pixels::CssPixels, crate::css::css_pixels::CssPixels),
+    ) -> Option<(libgfx_rust::path::Path, bool)> {
+        // NB: The published rows carry no SVG element's geometry. The visual contexts that place a box along its
+        //     offset path are built from the live arena, which reads the referenced shape.
+        None
     }
 
     fn replaced_paint_facts(&self, id: NodeSlotId) -> Option<ReplacedPaintFacts> {

@@ -13,7 +13,8 @@ use crate::css::css_pixels::{CssPixelRect, CssPixels};
 use crate::css::style_value::{
     BasicShapeData, OwnedBasicShapeData, RetainedStyleValueData, StyleValueBox, StyleValueData,
 };
-use crate::css::style_value::{BorderRadiusPayload, BorderRadiusRectPayload, PositionPayload, RayPayload};
+use crate::css::style_value::{BorderRadiusPayload, BorderRadiusRectPayload, PositionPayload, RayPayload, UrlPayload};
+use crate::layout::LayoutNodeArena;
 use crate::layout::node_data::NodeSlotId;
 use crate::painting::paint_read::PaintRead;
 use crate::painting::style_queries;
@@ -103,6 +104,94 @@ fn containing_block_inset_shape(arena: &impl PaintRead, node: NodeSlotId) -> Own
         path: crate::css::css_path::CssPath::none(),
         commands: crate::css::style_value::ShapeCommands::default(),
     })
+}
+
+/// The fragment of `url`, percent-decoded, which names an element of this document.
+// FIXME: Complete and use the entire URL, not just the fragment.
+fn url_fragment(url: &UrlPayload) -> Option<Vec<u16>> {
+    let mut units = Vec::new();
+    url.url.units().append_to(&mut units);
+    let fragment = &units[units.iter().position(|&unit| unit == u16::from(b'#'))? + 1..];
+    // `#` alone names no element, as no element answers to an empty id.
+    if fragment.is_empty() {
+        return None;
+    }
+    if !fragment.contains(&u16::from(b'%')) {
+        return Some(fragment.to_vec());
+    }
+    let decoded = liburl_rust::url::percent_decode_bytes(String::from_utf16_lossy(fragment).as_bytes());
+    Some(String::from_utf8_lossy(&decoded).encode_utf16().collect())
+}
+
+/// The equivalent path of the SVG geometry element the `offset-path: url()` of `node` references, and whether it is a
+/// closed loop, with percentages resolved against a viewport of `viewport_size`.
+pub(crate) fn referenced_shape_path(
+    arena: &LayoutNodeArena,
+    node: NodeSlotId,
+    url: &UrlPayload,
+    viewport_size: (CssPixels, CssPixels),
+) -> Option<(libgfx_rust::path::Path, bool)> {
+    if !arena.has_style_engine() {
+        return None;
+    }
+    let referrer = arena.node_style_node(node)?;
+    let name = crate::css::style::process_atoms().intern(&url_fragment(url)?);
+    let shape = arena.element_by_svg_reference(referrer, name.atom().0)?;
+    crate::layout::svg_formatting_context::svg_geometry_element_equivalent_path(
+        arena,
+        shape,
+        viewport_size.0,
+        viewport_size.1,
+    )
+}
+
+/// The user coordinate system an `offset-path: url()` places the referenced geometry in.
+struct UrlUserSpace {
+    /// Where the origin of the user coordinate system is.
+    origin: (f64, f64),
+    /// The size of the viewport that percentages in the referenced geometry resolve against.
+    viewport_size: (CssPixels, CssPixels),
+}
+
+fn url_user_space(
+    geometry: &impl crate::layout::used_transform::TransformGeometry,
+    containing_box: CssPixelRect,
+) -> UrlUserSpace {
+    // NB: An SVG element's box is its stroke bounding box, so its content box maps its own user units into the
+    //     coordinate space of the box.
+    if let Some(svg_geometry) = geometry.svg_geometry() {
+        let content_box = geometry.content_box();
+        let viewport = svg_geometry.viewport_user_rect;
+        return UrlUserSpace {
+            origin: (
+                content_box.x.to_double() - f64::from(svg_geometry.stroke_bounding_box.x),
+                content_box.y.to_double() - f64::from(svg_geometry.stroke_bounding_box.y),
+            ),
+            viewport_size: (
+                CssPixels::nearest_value_for_f32(viewport.width),
+                CssPixels::nearest_value_for_f32(viewport.height),
+            ),
+        };
+    }
+    // In CSS contexts, the coord-box of the containing block establishes the user coordinate system.
+    UrlUserSpace {
+        origin: (containing_box.x.to_double(), containing_box.y.to_double()),
+        viewport_size: (containing_box.width, containing_box.height),
+    }
+}
+
+/// Whether the offset path of a box with `style` is a URL, which reads the geometry of the element it references.
+pub(crate) fn offset_path_is_url(style: ComputedValuesView<'_>) -> bool {
+    match style_queries::handle_value(&style.transform().offset_path) {
+        Some(StyleValueData::Url(_)) => true,
+        Some(StyleValueData::ValueList { values, .. }) => {
+            matches!(
+                values.as_slice().first().map(|value| value.data()),
+                Some(StyleValueData::Url(_))
+            )
+        }
+        _ => false,
+    }
 }
 
 // https://drafts.csswg.org/motion-1/#ray-function
@@ -296,13 +385,25 @@ pub(crate) fn compute_offset_transform(
                         super::basic_shapes::basic_shape_device_path(shape.as_ref(), containing_box, 1.0);
                     (shape_path, true, (0.0, 0.0))
                 }
-                // <url>: If the URL does not reference a shape element this behaves as path("m 0 0") instead.
-                // FIXME: Use the equivalent path of a referenced SVG shape element.
-                Some(_) => {
-                    let mut builder = libgfx_rust::path::Path::new();
-                    builder.move_to(FloatPoint { x: 0.0, y: 0.0 });
-                    let start = starting_position.unwrap_or((border_box.x.to_double(), border_box.y.to_double()));
-                    (builder, false, start)
+                // <url>: References an SVG shape element and uses its geometry as the path. The coord-box is the user
+                //        coordinate system of that geometry.
+                // If the URL does not reference a shape element this behaves as path("m 0 0") instead.
+                Some(value) => {
+                    let user_space = url_user_space(geometry, containing_box);
+                    let referenced = match value {
+                        StyleValueData::Url(url) => arena.offset_path_url_shape(node, url, user_space.viewport_size),
+                        _ => None,
+                    };
+                    match referenced {
+                        Some((shape_path, closed)) => (shape_path, closed, user_space.origin),
+                        None => {
+                            let mut builder = libgfx_rust::path::Path::new();
+                            builder.move_to(FloatPoint { x: 0.0, y: 0.0 });
+                            let start =
+                                starting_position.unwrap_or((border_box.x.to_double(), border_box.y.to_double()));
+                            (builder, false, start)
+                        }
+                    }
                 }
             };
             is_closed_loop = closed;

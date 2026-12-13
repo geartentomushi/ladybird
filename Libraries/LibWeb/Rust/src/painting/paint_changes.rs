@@ -210,6 +210,8 @@ pub(crate) enum PaintChange {
         node: NodeSlotId,
         kind: VisualContextBoxDirtyKind,
     },
+    /// An SVG shape an offset path may reference changed.
+    OffsetPathShapesChanged,
     /// The visual context tree is built again whole before it is published next.
     RequestFullVisualContextRebuild(super::visual_context::dirty::VisualContextUpdateScope),
     /// The SVG paint resources the rows enrolled may have changed: they are synced again before they are painted next.
@@ -241,9 +243,9 @@ impl PaintChange {
     /// the rows answer before the tree is updated.
     pub(crate) fn row_write(&self) -> crate::render_state::RowWrite {
         match self {
-            Self::NoteVisualContextBoxDirty { .. } | Self::RequestFullVisualContextRebuild(_) => {
-                crate::render_state::RowWrite::None
-            }
+            Self::NoteVisualContextBoxDirty { .. }
+            | Self::OffsetPathShapesChanged
+            | Self::RequestFullVisualContextRebuild(_) => crate::render_state::RowWrite::None,
             _ => crate::render_state::RowWrite::Rows,
         }
     }
@@ -342,6 +344,7 @@ impl PaintChange {
                     arena.note_visual_context_box_dirty(node, kind);
                 }
             }
+            Self::OffsetPathShapesChanged => arena.note_offset_path_shapes_changed(),
             Self::RequestFullVisualContextRebuild(scope) => arena.request_full_visual_context_rebuild(scope),
             Self::SvgPaintResourcesChanged => {
                 arena.svg_paint_resources_mut().note_changed();
@@ -873,6 +876,13 @@ pub extern "C" fn render_state_note_visual_context_style_change(
         VisualContextBoxDirtyKind::StyleValueChange
     };
     queue(host, PaintChange::NoteVisualContextBoxDirty { node, kind });
+}
+
+/// Notes that an SVG shape an `offset-path: url()` may reference changed, so the boxes whose offset path is a URL are
+/// placed along it again.
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_note_offset_path_shapes_changed(host: &DocumentHost) {
+    queue(host, PaintChange::OffsetPathShapesChanged);
 }
 
 #[unsafe(no_mangle)]
