@@ -108,6 +108,7 @@ pub(super) struct FontUnitCycleResult {
     pub(super) line_height_is_cyclic: bool,
     pub(super) cyclic_custom_properties: smallvec::SmallVec<[usize; 4]>,
     pub(super) parent_font_custom_properties: smallvec::SmallVec<[usize; 4]>,
+    pub(super) has_parent_font_candidates: bool,
 }
 
 /// What a substitution reads of the element or pseudo-element it substitutes for,
@@ -194,6 +195,7 @@ impl RetainedState {
                 }
             }
             if cycles.cyclic_custom_properties.len() == previous_count {
+                cycles.has_parent_font_candidates = detected.has_parent_font_candidates;
                 if !cycles.font_size_is_cyclic {
                     cycles.parent_font_custom_properties = detected.parent_font_custom_properties;
                 }
@@ -333,7 +335,8 @@ impl RetainedState {
         }
 
         let mut parent_font_custom_properties = smallvec::SmallVec::new();
-        if !parent_font_candidates.is_empty() {
+        let has_parent_font_candidates = !parent_font_candidates.is_empty();
+        if has_parent_font_candidates {
             // Fallbacks are edges for cycle detection, but an unused fallback does not
             // make a custom property compute against the parent font.
             let random_function_index = crate::css::parser::value_parser::RandomFunctionIndex::default();
@@ -419,6 +422,7 @@ impl RetainedState {
             line_height_is_cyclic: from_line_height[LINE_HEIGHT],
             cyclic_custom_properties,
             parent_font_custom_properties,
+            has_parent_font_candidates,
         }
     }
 

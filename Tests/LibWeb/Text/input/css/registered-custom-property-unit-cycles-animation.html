@@ -15,6 +15,10 @@
         from, to { --other: 1; }
     }
 
+    @keyframes switch-font-size {
+        from, to { --switch: yes; }
+    }
+
     body {
         font-size: 20px;
         line-height: normal;
@@ -38,8 +42,20 @@
     #target.unrelated, #target.unrelated::before {
         animation: unrelated 100s linear paused;
     }
+
+    #branch {
+        --size: calc(2px * tan(atan2(1em, 1px)));
+        --switch: no;
+        font-size: if(style(--switch: yes): var(--size); else: 12px);
+        width: var(--size);
+    }
+
+    #branch.animated {
+        animation: switch-font-size 100s linear paused;
+    }
 </style>
 <div id="target"></div>
+<div id="branch"></div>
 <script>
     asyncTest(async done => {
         const target = document.getElementById("target");
@@ -55,6 +71,18 @@
         target.classList.add("animated");
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         printStyles("animated");
+        const branch = document.getElementById("branch");
+        const printBranch = label => {
+            const style = getComputedStyle(branch);
+            println(`${label}: ${style.fontSize}, ${style.width}, ${style.getPropertyValue("--size")}`);
+        };
+        printBranch("branch base");
+        branch.classList.add("animated");
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        printBranch("branch animated");
+        branch.classList.remove("animated");
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        printBranch("branch restored");
         done();
     });
 </script>
