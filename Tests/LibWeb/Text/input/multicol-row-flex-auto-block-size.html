@@ -67,5 +67,14 @@
         const tallRowLeft = columnsWithTallRow.getBoundingClientRect().left;
         const tallRowOffsets = [...flexWithTallRow.children].map(item => item.getBoundingClientRect().left - tallRowLeft);
         println(`forced break after a row that does not fit: [${sizes(flexWithTallRow)}] at [${tallRowOffsets}]`);
+
+        const columnsWithWrapper = columnsWithAvoid.cloneNode(true);
+        columnsWithWrapper.lastChild.outerHTML = '<div style="break-inside: avoid"><div style="height: 10px"></div><div class="flex forced" style="break-inside: avoid"><div style="height: 65px"></div><div></div></div></div>';
+        document.body.append(columnsWithWrapper);
+        const wrapper = columnsWithWrapper.lastChild;
+        const wrappedFlex = wrapper.lastChild;
+        const wrapperLeft = columnsWithWrapper.getBoundingClientRect().left;
+        const wrapperOffsets = [wrapper.firstChild, ...wrappedFlex.children].map(item => item.getBoundingClientRect().left - wrapperLeft);
+        println(`forced break inside an avoided wrapper: wrapper [${sizes(wrapper)}], flex [${sizes(wrappedFlex)}] at [${wrapperOffsets}]`);
     });
 </script>

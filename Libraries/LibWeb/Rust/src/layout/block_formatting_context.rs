@@ -1752,7 +1752,7 @@ impl LineWrapBands {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BreakMode {
     AllBreaks,
-    ForcedBreaksOnly,
+    ForcedBreaksOnly { avoid_break_inside: Node },
     NoBreaks,
 }
 
@@ -6189,9 +6189,15 @@ impl<'pass> BlockFormattingContext<'pass> {
                 && formatting_context::formatting_context_type_created_by_box(self.facts(node))
                     == Some(formatting_context::FormattingContextType::Block);
             let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
-            let row_forced_breaks_only = self.break_mode.get() == BreakMode::ForcedBreaksOnly
-                && self.run.fragmentainer.is_some_and(|space| space.honors_forced_breaks)
-                && self.row_flex_can_break_inside(node);
+            let row_avoid_break_inside = match self.break_mode.get() {
+                BreakMode::ForcedBreaksOnly { avoid_break_inside }
+                    if self.run.fragmentainer.is_some_and(|space| space.honors_forced_breaks)
+                        && self.row_flex_can_break_inside(node) =>
+                {
+                    Some(avoid_break_inside)
+                }
+                _ => None,
+            };
             if (!avoids_floats
                 || resuming_multicol
                 || breaks_spanner
@@ -6202,7 +6208,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                             <= block_start - self.metrics_of(sized_child).border_box_top(false)
                     })))
                 && flow_places_box
-                && (self.allows_unforced_breaks() || row_forced_breaks_only)
+                && (self.allows_unforced_breaks() || row_avoid_break_inside.is_some())
                 && let Some(fragmentainer) = self.run.fragmentainer.as_ref()
                 && (self.column_flex_can_break_inside(node)
                     || self.row_flex_can_break_inside(node)
@@ -6255,9 +6261,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                         self.fragmentainer_has_content.get() && fragmentainer.allows_early_break_requests;
                     space.honors_forced_breaks =
                         fragmentainer.honors_forced_breaks && self.row_flex_can_break_inside(node);
-                    space.row_flex_forced_breaks_only = row_forced_breaks_only;
+                    space.row_flex_forced_breaks_only = row_avoid_break_inside.is_some();
                     space.allows_early_break_requests =
-                        row_forced_breaks_only && fragmentainer.allows_early_break_requests;
+                        space.row_flex_forced_breaks_only && fragmentainer.allows_early_break_requests;
                     space.is_multicol_child = multicol;
                     let mut cells = cells;
                     if let Some(
@@ -6304,8 +6310,10 @@ impl<'pass> BlockFormattingContext<'pass> {
                         block_container.percentage_block_insets_have_definite_basis,
                         kind,
                     );
-                    if row_forced_breaks_only && outcome.needs_early_break_before == Some(node) {
-                        fragmentainer.request_early_break_before(node);
+                    if let Some(avoid_break_inside) = row_avoid_break_inside
+                        && outcome.needs_early_break_before == Some(node)
+                    {
+                        fragmentainer.request_early_break_before(avoid_break_inside);
                     }
                     let detached = if outcome.flow_root_box_ended {
                         outcome.outgoing.take()
@@ -6572,7 +6580,9 @@ impl<'pass> BlockFormattingContext<'pass> {
         if suppresses_fragmentation_inside {
             self.break_mode.set(BreakMode::NoBreaks);
         } else if suppresses_unforced_breaks_inside {
-            self.break_mode.set(BreakMode::ForcedBreaksOnly);
+            self.break_mode.set(BreakMode::ForcedBreaksOnly {
+                avoid_break_inside: node,
+            });
         }
         let mut baselines_of_contents_laid_out_in_this_flow = None;
         let mut summary_of_children_laid_out_in_this_flow = None;

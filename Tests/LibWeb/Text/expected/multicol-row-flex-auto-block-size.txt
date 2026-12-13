@@ -11,3 +11,4 @@ border-box maximum with top padding: container [100,100,100,50], item [100,100,1
 bottom margin after item growth: container [100,100,100,100,90], item [100,100,100,100,60]
 forced break inside break-inside avoid: [70,20] at [0,100]
 forced break after a row that does not fit: [100,20] at [100,200]
+forced break inside an avoided wrapper: wrapper [100,20], flex [90,20] at [100,100,200]
