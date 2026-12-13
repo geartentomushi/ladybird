@@ -1060,7 +1060,7 @@ Status tags:
 - **Why it existed**: The Rust selector parser allowed any pseudo-class after `::part()` without checking CSS Shadow Parts Level 1 restrictions on structural and tree-information pseudo-classes or propagating `::part()` context into nested `:not()`, `:is()`, and `:where()` arguments.
 - **Fix**: Reject tree-structural and tree-information pseudo-classes (`:empty`, `:first-child`, `:first-of-type`, `:last-child`, `:last-of-type`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:root`, `:host`, `:has()`, `:scope`) and non-pseudo-class simple selectors after `::part()` and inside nested `:not()`, `:is()`, and `:where()` arguments, while keeping local state pseudo-classes (`:hover`, `:focus`, `:dir()`, `:lang()`, `:state()`, etc.) valid and preserving forgiving `:is()`/`:where()` parsing.
 
-### Expose the CSS view-transition rule *(Active; PR pending)*
+### [PR #313](https://github.com/geartentomushi/ladybird/pull/313) — Expose the CSS view-transition rule *(Active)*
 - **Issue**: Scripts could not read the `@view-transition` rule or its descriptors from a stylesheet.
 - **Why it existed**: The CSS parser treated the rule as unknown and the browser had no corresponding CSSOM interface.
 - **Fix**: Parse the rule and expose its read-only `navigation` and `types` values. This does not start transitions between documents.
