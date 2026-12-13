@@ -1306,11 +1306,21 @@ pub fn paint_all_borders(
     corner_radii: CornerRadii,
     borders_data: &BordersDataDevicePixels,
 ) {
+    paint_borders(painter, border_rect, corner_radii, borders_data, true);
+}
+
+fn paint_borders(
+    painter: &mut DisplayListRecorder,
+    border_rect: IntRect,
+    corner_radii: CornerRadii,
+    borders_data: &BordersDataDevicePixels,
+    allow_uniform_pattern: bool,
+) {
     if has_no_border(borders_data) {
         return;
     }
 
-    if paints_uniform_patterned_border(border_rect, borders_data) {
+    if allow_uniform_pattern && paints_uniform_patterned_border(border_rect, borders_data) {
         paint_uniform_patterned_border(painter, border_rect, corner_radii, borders_data);
         return;
     }
@@ -1511,7 +1521,7 @@ pub(crate) fn paint_box_borders<O: Observer>(
     {
         return;
     }
-    paint_box_border_geometry(recorder, paintable, border_box_rect, border_radii, borders_data, false);
+    paint_box_border_geometry(recorder, paintable, border_box_rect, border_radii, borders_data, None);
 }
 
 pub(crate) fn paint_border_area_mask<O: Observer>(
@@ -1526,6 +1536,7 @@ pub(crate) fn paint_border_area_mask<O: Observer>(
         return;
     };
     let mut data = style_borders_data(style, border, present_edges, &recorder.converter);
+    let allow_uniform_pattern = data.all_are_equal();
     data.force_dark_role = ForceDarkRole::None;
     for side in [&mut data.top, &mut data.right, &mut data.bottom, &mut data.left] {
         if side.width > 0 {
@@ -1540,7 +1551,14 @@ pub(crate) fn paint_border_area_mask<O: Observer>(
         }
     }
     // Use the CSS border's geometry, not the border image painted over it.
-    paint_box_border_geometry(recorder, paintable, border_box_rect, border_radii, &data, true);
+    paint_box_border_geometry(
+        recorder,
+        paintable,
+        border_box_rect,
+        border_radii,
+        &data,
+        Some(allow_uniform_pattern),
+    );
 }
 
 fn paint_box_border_geometry<O: Observer>(
@@ -1549,7 +1567,7 @@ fn paint_box_border_geometry<O: Observer>(
     border_box_rect: CssPixelRect,
     border_radii: crate::painting::border_radii::BorderRadii,
     borders_data: &BordersDataDevicePixels,
-    is_mask: bool,
+    mask_allows_uniform_pattern: Option<bool>,
 ) {
     let converter = recorder.converter;
     if let Some(border_shape) = crate::painting::border_shape::BorderShape::of(
@@ -1562,7 +1580,7 @@ fn paint_box_border_geometry<O: Observer>(
             &mut recorder.recorder,
             &border_shape,
             borders_data.force_dark_role,
-            is_mask,
+            mask_allows_uniform_pattern.is_some(),
         );
         return;
     }
@@ -1581,7 +1599,13 @@ fn paint_box_border_geometry<O: Observer>(
             return;
         }
     }
-    paint_all_borders(&mut recorder.recorder, device_border_rect, corner_radii, borders_data);
+    paint_borders(
+        &mut recorder.recorder,
+        device_border_rect,
+        corner_radii,
+        borders_data,
+        mask_allows_uniform_pattern.unwrap_or(true),
+    );
 }
 
 // https://drafts.csswg.org/css-borders-4/#border-shape-syntax
