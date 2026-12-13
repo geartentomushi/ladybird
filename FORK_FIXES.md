@@ -229,6 +229,11 @@ Status tags:
 - **Fix**: Keep each fragment's mask in its own box space and record the image in viewport space, so the compositor can position both using the current scroll offset.
 - **PR**: [#322](https://github.com/geartentomushi/ladybird/pull/322)
 
+### PR TBD — Grow auto block-size flex columns during fragmentation *(Active)*
+- **Issue**: Column-nowrap flexboxes could ignore forced breaks or stop painting while a fragmented auto-sized item still had content.
+- **Why it existed**: The column fragmenter advanced the item stream and the container box together, and only handled horizontal writing modes.
+- **Fix**: Track the visible box separately from the item stream, respect size limits, and resume column flexboxes in the fragmentainer's writing mode.
+
 ### [PR #321](https://github.com/geartentomushi/ladybird/pull/321) — Grow auto block-size flex rows during fragmentation *(Active)*
 - **Issue**: Fragmented row flexboxes could ignore forced breaks between rows and stop painting their box before the last fragment of an auto-sized item.
 - **Why it existed**: The row fragmenter did not apply breaks between flex lines, and used the unfragmented block size as a cap.

@@ -504,7 +504,15 @@ pub(super) fn layout_fragmented_child(
             cells.padding_bottom = CssPixels::default();
             cells.border_bottom = CssPixels::default();
             cells.margin_bottom = CssPixels::default();
-            if let Some(token) = &mut outcome.outgoing {
+            if let Some(token) = &mut outcome.outgoing
+                && !matches!(
+                    token.resume,
+                    fragmentation::BlockResume::InColumnFlex {
+                        painted_block_size: Some(_),
+                        ..
+                    }
+                )
+            {
                 std::rc::Rc::make_mut(token).consumed_block_size = consumed;
             }
         } else if let Some(capacity) = fragmentainer.block_size
