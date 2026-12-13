@@ -177,6 +177,7 @@ quotes
 tab-size
 text-combine-upright
 text-decoration-skip-ink
+text-orientation
 text-shadow
 text-transform
 text-wrap
