@@ -35,7 +35,9 @@ use crate::css::parser::component_value::{
 use crate::css::parser::fonts_parser::parse_font_property;
 use crate::css::parser::gap_decorations_parser::{parse_gap_decorations_longhand, parse_gap_decorations_shorthand};
 use crate::css::parser::grid_parser::parse_grid_property;
-use crate::css::parser::images_gradients_parser::{is_image_function_name, parse_image_property, parse_image_value};
+use crate::css::parser::images_gradients_parser::{
+    is_image_function_name, parse_cursor_image_value, parse_image_property, parse_image_value,
+};
 use crate::css::parser::positions_shapes_parser::{
     is_position_shape_function_name, parse_anchor_fit_property, parse_geometry_property, parse_position_property,
 };
@@ -3488,7 +3490,7 @@ fn parse_cursor_property(context: &ParseContext, values: &[ComponentValue]) -> P
             cursors.push(StyleValueData::Keyword { keyword });
             continue;
         }
-        let Some(image) = parse_image_value(context, property_id::CURSOR, &mut tokens, true) else {
+        let Some(image) = parse_cursor_image_value(context, property_id::CURSOR, &mut tokens) else {
             return ParseOutcome::Invalid;
         };
         tokens.discard_whitespace();
@@ -7836,6 +7838,34 @@ mod tests {
             parse(property_id::CURSOR, "url(cursor.svg), unknown-cursor"),
             ParseOutcome::Invalid
         ));
+    }
+
+    #[test]
+    fn rejects_light_dark_none_in_cursor() {
+        for source in [
+            "light-dark(url(light.svg), url(dark.svg)), pointer",
+            "light-dark(image-set(\"light.png\" 1x), url(dark.png)) 5 6, grab",
+            "image-set(light-dark(url(light.png), url(dark.png)) 1x), pointer",
+            "linear-gradient(blue, green), help",
+        ] {
+            assert!(
+                matches!(parse(property_id::CURSOR, source), ParseOutcome::Parsed(_)),
+                "{source}"
+            );
+        }
+
+        for source in [
+            "light-dark(linear-gradient(red), none), pointer",
+            "light-dark(url(light.svg), none), pointer",
+            "light-dark(none, url(dark.svg)), pointer",
+            "light-dark(none, none), pointer",
+            "image-set(light-dark(url(light.svg), none) 1x), pointer",
+        ] {
+            assert!(
+                matches!(parse(property_id::CURSOR, source), ParseOutcome::Invalid),
+                "{source}"
+            );
+        }
     }
 
     #[test]
