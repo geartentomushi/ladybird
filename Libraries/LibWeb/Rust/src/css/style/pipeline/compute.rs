@@ -1256,6 +1256,19 @@ impl RetainedState {
             }
         }
         let style_bits = values.style_bits();
+        let parent_font_metrics = custom_properties.resolves_parent_font_units.then(|| {
+            let length = match &parent_view {
+                Some(parent) => {
+                    Self::length_from_parent_font(&inputs, parent).expect("the style engine answers every row")
+                }
+                None => Self::length_from_initial_font(&inputs),
+            };
+            let zoom = parent_longhands.map_or(1.0, |values| f64::from(values.effective_zoom()));
+            (
+                crate::css::style_compute::scale_font_metrics(length.font_metrics, zoom.recip()),
+                length.font_metrics_depend_on_viewport_metrics,
+            )
+        });
         let position_try_scope = if flags.is_inherited(prop::POSITION_TRY_FALLBACKS) {
             parent_view.and_then(super::super::position_try::position_try_declaration_scope)
         } else {
@@ -1290,6 +1303,7 @@ impl RetainedState {
                 resolved_viewport_relative_length: std::ptr::null_mut(),
                 ..length
             },
+            parent_font_metrics,
             substitution_reads,
             position_try_scope,
         })
@@ -2393,6 +2407,8 @@ pub(in crate::css::style) struct ComputedElement {
     pub(in crate::css::style) reads: super::records::ComputationReads,
     /// What the element's lengths resolve against.
     pub(in crate::css::style) length: crate::css::style_compute::FfiLengthResolutionContext,
+    /// Unzoomed metrics for registered calculations feeding the element's font-size.
+    pub(super) parent_font_metrics: Option<(crate::css::style_compute::FfiFontMetrics, bool)>,
     /// What the winners' substitutions read beyond the element's custom properties, as
     /// `FfiNodeRecordReads` bits.
     pub(in crate::css::style) substitution_reads: u8,

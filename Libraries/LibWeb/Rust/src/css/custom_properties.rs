@@ -616,6 +616,7 @@ impl CustomPropertyRegistry {
 pub(crate) struct CustomPropertyFinalization<'a> {
     pub(crate) cyclic_properties: &'a [usize],
     pub(crate) length: Option<&'a crate::css::style_compute::FfiLengthResolutionContext>,
+    pub(crate) parent_font_lengths: Option<(&'a [usize], &'a crate::css::style_compute::FfiLengthResolutionContext)>,
     pub(crate) tree_counting: Option<(u64, u64)>,
     pub(crate) random_base_values: &'a [crate::css::style_compute::FfiRandomBaseValue],
     /// A PreferredColorScheme code.
@@ -853,6 +854,10 @@ impl CustomPropertyRegistry {
         };
         let dependencies = crate::css::style_compute::collect_external_value_dependencies(parsed.data());
         let random_base_values = random_base_values_for_registered_value(parsed.data(), finalization);
+        let length = finalization
+            .parent_font_lengths
+            .filter(|(names, _)| names.contains(&name_raw))
+            .map_or(length, |(_, parent_font_length)| parent_font_length);
         let context = crate::css::absolutize::AbsolutizationContext {
             length,
             scheme: Some(finalization.color_scheme),
@@ -1421,6 +1426,7 @@ struct ASFResolutionContext<'a> {
     token_cache: Option<&'a mut CustomPropertyTokenCache>,
     /// Where the custom properties of the element the substitution under way looks up are noted, if anywhere.
     element_property_reads: Option<&'a mut HashSet<Utf16FlyString>>,
+    skip_if_condition_property_reads: bool,
 }
 
 impl ASFResolutionContext<'_> {
@@ -3439,16 +3445,16 @@ fn replace_if_function(
         let Some(colon) = branch.iter().position(ComponentValue::is_colon) else {
             return TokenResolution::Invalid;
         };
-        let condition = if contains_arbitrary_substitution_function(&branch[..colon]) {
-            match substitute_tokens(store, registry, &branch[..colon], context, recursion_depth + 1) {
-                TokenResolution::Resolved(tokens) => Cow::Owned(tokens.into_vec()),
-                TokenResolution::Invalid | TokenResolution::Cyclic => Cow::Borrowed(&branch[..colon]),
-                TokenResolution::NotHandled => return TokenResolution::NotHandled,
-            }
+        let condition_reads = if context.skip_if_condition_property_reads {
+            context.element_property_reads.take()
         } else {
-            Cow::Borrowed(&branch[..colon])
+            None
         };
-        match evaluate_if_condition(store, registry, &condition, context, recursion_depth + 1) {
+        let condition = evaluate_if_branch_condition(store, registry, &branch[..colon], context, recursion_depth);
+        if context.skip_if_condition_property_reads {
+            context.element_property_reads = condition_reads;
+        }
+        match condition {
             ConditionEvaluation::Match(true) => {
                 return substitute_tokens(store, registry, &branch[colon + 1..], context, recursion_depth + 1);
             }
@@ -3459,6 +3465,25 @@ fn replace_if_function(
         branch_start = branch_end + 1;
     }
     TokenResolution::Resolved(ComponentValueList::default())
+}
+
+fn evaluate_if_branch_condition(
+    store: Option<&CustomPropertyStore>,
+    registry: Option<&CustomPropertyRegistry>,
+    tokens: &[ComponentValue],
+    context: &mut ASFResolutionContext,
+    recursion_depth: u32,
+) -> ConditionEvaluation {
+    let condition = if contains_arbitrary_substitution_function(tokens) {
+        match substitute_tokens(store, registry, tokens, context, recursion_depth + 1) {
+            TokenResolution::Resolved(tokens) => Cow::Owned(tokens.into_vec()),
+            TokenResolution::Invalid | TokenResolution::Cyclic => Cow::Borrowed(tokens),
+            TokenResolution::NotHandled => return ConditionEvaluation::NotHandled,
+        }
+    } else {
+        Cow::Borrowed(tokens)
+    };
+    evaluate_if_condition(store, registry, &condition, context, recursion_depth + 1)
 }
 
 enum AttrSyntax {
@@ -3933,6 +3958,7 @@ pub(crate) fn custom_properties_a_substitution_reads(
     name: &Utf16FlyString,
     value: &UnresolvedPayload,
     environment: &mut VarResolutionEnvironment<'_>,
+    skip_if_condition_property_reads: bool,
 ) -> HashSet<Utf16FlyString> {
     let VarResolutionEnvironment {
         attributes,
@@ -3953,6 +3979,7 @@ pub(crate) fn custom_properties_a_substitution_reads(
         style_query_base_url: inputs.style_query_base_url,
         token_cache: Some(token_cache),
         element_property_reads: Some(&mut reads),
+        skip_if_condition_property_reads,
         ..Default::default()
     };
     let tokens = value.components();

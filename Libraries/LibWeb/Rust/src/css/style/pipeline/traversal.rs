@@ -1476,10 +1476,9 @@ impl<'a> Scratch<'a> {
             let sampled = sampled_custom_properties
                 .as_ref()
                 .map(|sampled| sampled.animation_overlay_over(substituted.as_ref()));
-            let sampled_cycles = sampled
-                .as_deref()
-                .filter(|_| sampled_overrides_cycle)
-                .map(|store| state.detect_font_unit_cycles(&self.cascade, node, Some(store), false));
+            let sampled_cycles = sampled.as_deref().filter(|_| sampled_overrides_cycle).map(|store| {
+                state.detect_font_unit_cycles(&self.cascade, &subject, Some(store), inherited.held.as_deref(), false)
+            });
             let active_cycles = sampled_cycles.as_ref().unwrap_or(&cycles);
             let driven = state.drive_element(
                 context.records,
@@ -1501,6 +1500,7 @@ impl<'a> Scratch<'a> {
                     subject: &subject,
                     font_size_is_cyclic: active_cycles.font_size_is_cyclic,
                     line_height_is_cyclic: active_cycles.line_height_is_cyclic,
+                    resolves_parent_font_units: !cycles.parent_font_custom_properties.is_empty(),
                 },
                 &mut self.groups,
                 &mut self.absolutized,
@@ -1541,6 +1541,7 @@ impl<'a> Scratch<'a> {
                         subject: &subject,
                         font_size_is_cyclic: cycles.font_size_is_cyclic,
                         line_height_is_cyclic: cycles.line_height_is_cyclic,
+                        resolves_parent_font_units: false,
                     },
                     &mut self.groups,
                     &mut self.absolutized,
@@ -1560,7 +1561,7 @@ impl<'a> Scratch<'a> {
                 &mut computed,
                 &subject,
                 &mut self.statistics.random_requests,
-                &cycles.cyclic_custom_properties,
+                &cycles,
             );
             if self.pseudo_element_waits(node, requested) {
                 return Err(PseudoElementOutcome::Waiting);
@@ -1939,10 +1940,15 @@ impl<'a> Scratch<'a> {
             let sampled = sampled_custom_properties
                 .as_ref()
                 .map(|sampled| sampled.animation_overlay_over(substituted.as_ref()));
-            let sampled_cycles = sampled
-                .as_deref()
-                .filter(|_| sampled_overrides_cycle)
-                .map(|store| state.detect_font_unit_cycles(&self.cascade, node, Some(store), is_root));
+            let sampled_cycles = sampled.as_deref().filter(|_| sampled_overrides_cycle).map(|store| {
+                state.detect_font_unit_cycles(
+                    &self.cascade,
+                    &subject,
+                    Some(store),
+                    parent_held.as_deref().or(parent_store.as_deref()).map(Arc::as_ref),
+                    is_root,
+                )
+            });
             let active_cycles = sampled_cycles.as_ref().unwrap_or(&cycles);
             let driven = state.drive_element(
                 context.records,
@@ -1964,6 +1970,7 @@ impl<'a> Scratch<'a> {
                     subject: &subject,
                     font_size_is_cyclic: active_cycles.font_size_is_cyclic,
                     line_height_is_cyclic: active_cycles.line_height_is_cyclic,
+                    resolves_parent_font_units: !cycles.parent_font_custom_properties.is_empty(),
                 },
                 &mut self.groups,
                 &mut self.absolutized,
@@ -2007,6 +2014,7 @@ impl<'a> Scratch<'a> {
                         subject: &subject,
                         font_size_is_cyclic: cycles.font_size_is_cyclic,
                         line_height_is_cyclic: cycles.line_height_is_cyclic,
+                        resolves_parent_font_units: false,
                     },
                     &mut self.groups,
                     &mut self.absolutized,
@@ -2026,7 +2034,7 @@ impl<'a> Scratch<'a> {
                 &mut computed,
                 &subject,
                 &mut self.statistics.random_requests,
-                &cycles.cyclic_custom_properties,
+                &cycles,
             );
             if self.waits(node, requested) {
                 return Err(Outcome::ComputeDeclined);
