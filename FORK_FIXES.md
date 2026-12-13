@@ -1070,6 +1070,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### [PR #314](https://github.com/geartentomushi/ladybird/pull/314) — Restrict styles and animations on list markers *(Active)*
+- **Issue**: List markers could pick up unsupported settings, such as positioning and list-style changes, both from style rules and from animations.
+- **Why it existed**: The style engine had no list of applicable properties for `::marker`.
+- **Fix**: Use the same allowlist for marker declarations, transitions, and animation effects. List styles still belong on the list item.
+
 ### [PR #312](https://github.com/geartentomushi/ladybird/pull/312) — Detect font-relative cycles in registered custom properties *(Active)*
 - **Issue**: A registered length could supply `font-size` or `line-height` while depending on the same property, returning a length instead of falling back.
 - **Why it existed**: The custom-property resolver detected substitution cycles but did not track registered lengths' dependencies on font size and line height.

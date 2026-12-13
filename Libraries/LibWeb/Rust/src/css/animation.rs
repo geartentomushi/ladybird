@@ -9351,6 +9351,12 @@ fn select_contributing_custom_property_intervals(
     intervals_by_effect
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AnimationDeclarationPurpose {
+    Sampling,
+    KeyframeReflection,
+}
+
 /// Resolve the declarations of the effects an element samples from their descriptions: each
 /// keyframe's easing and each value written as a token stream substituted against the element, a
 /// keyframe holding the element's own value given it, and every custom property minted into a
@@ -9360,6 +9366,7 @@ pub(crate) fn resolve_published_animation_declarations(
     engine: &crate::css::style::StyleEngine,
     node: crate::css::style::tree::StyleNodeID,
     pseudo: Option<u8>,
+    purpose: AnimationDeclarationPurpose,
     selected: &[SelectedEffect<'_>],
     longhands: crate::css::style::ViewLonghands<'_>,
     stores: KeyframeStores,
@@ -9622,6 +9629,9 @@ pub(crate) fn resolve_published_animation_declarations(
         .map(|((key, composite), easing)| AnimationKeyframePlan { key, easing, composite })
         .collect();
     let first_line = crate::css::selector::PseudoElementType::FirstLine as u8;
+    let marker = crate::css::selector::PseudoElementType::Marker as u8;
+    let restricted_pseudo = pseudo
+        .filter(|&kind| kind == first_line || (kind == marker && purpose == AnimationDeclarationPurpose::Sampling));
     let mut resolved = resolve_animation_declarations(
         &declarations,
         &effects,
@@ -9630,8 +9640,8 @@ pub(crate) fn resolve_published_animation_declarations(
         direction,
         important_property_bitmap,
         |property| {
-            pseudo != Some(first_line)
-                || crate::css::property_metadata::pseudo_element_supports_property(first_line, property)
+            restricted_pseudo
+                .is_none_or(|kind| crate::css::property_metadata::pseudo_element_supports_property(kind, property))
         },
     );
     resolved.uses_tree_counting_function |= style_query_references

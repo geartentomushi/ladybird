@@ -491,6 +491,7 @@ impl TransitionDecision {
         &self,
         engine: &crate::css::style::StyleEngine,
         reference_box: Option<crate::css::css_pixels::CssPixelRect>,
+        pseudo_kind: u8,
         existing: &[FfiExistingTransition],
     ) -> Vec<FfiTransitionAction> {
         let after_longhands = crate::css::style::StyleRecordView::of_host_record(&self.after).longhands();
@@ -501,7 +502,12 @@ impl TransitionDecision {
         {
             return Vec::new();
         }
-        let entries = crate::css::style_compute::transition_entries(after_longhands);
+        let mut entries = crate::css::style_compute::transition_entries(after_longhands);
+        if pseudo_kind == crate::css::selector::PseudoElementType::Marker as u8 {
+            entries.retain(|entry| {
+                crate::css::property_metadata::pseudo_element_supports_property(pseudo_kind, entry.property_id)
+            });
+        }
         self.decide_entries(engine, reference_box, &entries, existing)
     }
 

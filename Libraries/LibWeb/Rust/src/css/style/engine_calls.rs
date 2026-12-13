@@ -1593,7 +1593,7 @@ pub(crate) unsafe fn decide_transitions(
         let reference_box =
             crate::painting::ffi::committed_transform_reference_box(&arena.paintable_rows(), element_box);
         (
-            decision.decide(engine, reference_box, existing),
+            decision.decide(engine, reference_box, input.target_pseudo_kind, existing),
             decision.decide_custom_properties(engine, existing),
         )
     });

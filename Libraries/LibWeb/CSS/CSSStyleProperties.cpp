@@ -353,6 +353,19 @@ Utf16String CSSStyleProperties::get_property_value(Utf16FlyString const& propert
 {
     if (auto property = PropertyNameAndID::from_name(property_name); property.has_value()) {
         if (is_computed() && !property->is_custom_property()) {
+            if (property->id() == PropertyID::ListStyle && owner_node().has_value() && owner_node()->pseudo_element() == PseudoElement::Marker) {
+                Utf16StringBuilder result;
+                for (auto longhand : longhands_for_shorthand(PropertyID::ListStyle)) {
+                    auto value = get_direct_property(PropertyNameAndID::from_id(longhand));
+                    if (!value.has_value())
+                        return {};
+                    if (!result.is_empty())
+                        result.append_ascii(' ');
+                    auto serialized = value->value->to_utf16_string(SerializationMode::ResolvedValue);
+                    result.append(serialized.utf16_view());
+                }
+                return result.to_string();
+            }
             if (auto serialized = serialized_computed_value_from_stored_handle(property->id()); serialized.has_value())
                 return serialized.release_value();
         }
