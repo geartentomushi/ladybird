@@ -5415,6 +5415,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             && self.flex_lines.iter().any(|line| {
                 (1..line.items.len()).any(|position| self.forced_break_between_column_items(line.items, position))
             });
+        let extends_item_stream = has_forced_break || painted_block_size.is_some();
         let reverse_wrap = self.flex_lines.len() > 1 && self.is_direction_reverse();
         let mut has_item_contents = false;
         let mut tallest_padding = zero;
@@ -5445,7 +5446,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 items_block_end =
                     item.main_offset + cells.content_block_size + cells.padding_bottom + item.margins.main_after;
                 tallest_padding = tallest_padding.max(cells.padding_top).max(cells.padding_bottom);
-                if self.column_flex_item_is_monolithic(item.box_) {
+                if self.column_flex_item_is_monolithic(item.box_, extends_item_stream) {
                     tallest_monolithic_item = tallest_monolithic_item
                         .max(cells.padding_top + cells.content_block_size + cells.padding_bottom);
                 }
@@ -5491,7 +5492,6 @@ impl<'pass> FlexFormattingContext<'pass> {
             return false;
         }
 
-        let extends_item_stream = has_forced_break || painted_block_size.is_some();
         let mut fragment_end = if extends_item_stream {
             fragmentainer.block_size.map_or_else(
                 || {
@@ -5655,14 +5655,15 @@ impl<'pass> FlexFormattingContext<'pass> {
             || fragmentation::is_forced_column_break(next.break_before())
     }
 
-    fn column_flex_item_is_monolithic(&self, node: Node) -> bool {
+    fn column_flex_item_is_monolithic(&self, node: Node, extends_item_stream: bool) -> bool {
         let facts = self.facts(node);
         facts.node_has_size_containment()
-            || facts.computed_values_view_if_styled().is_some_and(|style| {
-                let (x, y) =
-                    crate::painting::visual_context::node_values::used_overflow(self.run.pass.arena(), node, style);
-                (if self.run.pass.frame.is_transposed() { x } else { y }) != overflow::VISIBLE
-            })
+            || (extends_item_stream
+                && facts.computed_values_view_if_styled().is_some_and(|style| {
+                    let (x, y) =
+                        crate::painting::visual_context::node_values::used_overflow(self.run.pass.arena(), node, style);
+                    (if self.run.pass.frame.is_transposed() { x } else { y }) != overflow::VISIBLE
+                }))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5717,7 +5718,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             {
                 break;
             }
-            let is_monolithic = self.column_flex_item_is_monolithic(node);
+            let is_monolithic = self.column_flex_item_is_monolithic(node, extends_item_stream);
             let monolithic_overflow = is_monolithic && item_end > fragment_end;
             if monolithic_overflow {
                 fragmentainer.note_space_shortage(item_end - consumed);
