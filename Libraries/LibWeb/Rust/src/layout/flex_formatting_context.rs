@@ -5755,15 +5755,8 @@ impl<'pass> FlexFormattingContext<'pass> {
             offset.y = if contents_only { zero } else { content_start - consumed };
             let mut box_continues = !contents_only && fragment_end < item_end;
             let child_resume = resumes.next_if(|resume| resume.item_index == item_index);
-            let has_fragmentable_contents = !is_monolithic && !run.pass.first_child(node).is_invalid();
-            let block_overflow_is_visible = !extends_item_stream
-                || self.facts(node).computed_values_view_if_styled().is_none_or(|style| {
-                    let (x, y) =
-                        crate::painting::visual_context::node_values::used_overflow(run.pass.arena(), node, style);
-                    (if run.pass.frame.is_transposed() { x } else { y }) == overflow::VISIBLE
-                });
-            let (layout, child_break) = if has_fragmentable_contents
-                && (block_overflow_is_visible || box_continues || child_resume.is_some())
+            let (layout, child_break) = if !is_monolithic
+                && !run.pass.first_child(node).is_invalid()
                 && let Some(available) = fragmentainer.block_size
             {
                 let mut item_space = fragmentainer.for_child(
@@ -5782,9 +5775,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                     percentage_basis_is_definite,
                 );
                 fragmentainer.note_unbreakable_block_size(outcome.tallest_unbreakable_block_size);
-                if block_overflow_is_visible {
-                    fragmentainer.note_content_block_end(offset.y + outcome.content_block_end);
-                }
+                fragmentainer.note_content_block_end(offset.y + outcome.content_block_end);
                 if let Some(shortage) = outcome.minimal_space_shortage {
                     fragmentainer.note_space_shortage(available + shortage);
                 }
@@ -5816,20 +5807,16 @@ impl<'pass> FlexFormattingContext<'pass> {
                         }
                     }
                 }
-                let token = if box_continues || block_overflow_is_visible {
-                    outcome.outgoing.or_else(|| {
-                        (box_continues || !outcome.flow_root_overflow.is_empty()).then(|| {
-                            std::rc::Rc::new(fragmentation::BlockBreakToken {
-                                node,
-                                consumed_block_size: zero,
-                                resume: fragmentation::BlockResume::AfterChildren,
-                                deferred_floats: Vec::new(),
-                            })
+                let token = outcome.outgoing.or_else(|| {
+                    (box_continues || !outcome.flow_root_overflow.is_empty()).then(|| {
+                        std::rc::Rc::new(fragmentation::BlockBreakToken {
+                            node,
+                            consumed_block_size: zero,
+                            resume: fragmentation::BlockResume::AfterChildren,
+                            deferred_floats: Vec::new(),
                         })
                     })
-                } else {
-                    None
-                };
+                });
                 (
                     layout,
                     token.map(|token| fragmentation::ColumnFlexItemBreak {
@@ -5838,18 +5825,6 @@ impl<'pass> FlexFormattingContext<'pass> {
                         flow_root_overflow: outcome.flow_root_overflow,
                     }),
                 )
-            } else if has_fragmentable_contents && !block_overflow_is_visible && fragmentainer.block_size.is_none() {
-                let item_space = fragmentainer.for_child(None, None);
-                let (layout, outcome) = Self::layout_fragmented_flex_item(
-                    run,
-                    item_space,
-                    node,
-                    input,
-                    cells,
-                    percentage_basis_is_definite,
-                );
-                fragmentainer.note_unbreakable_block_size(outcome.tallest_unbreakable_block_size);
-                (layout, None)
             } else {
                 let layout = formatting_context::layout_inside_child_with_input_cells(
                     run,
@@ -5867,7 +5842,15 @@ impl<'pass> FlexFormattingContext<'pass> {
                     && !is_monolithic
                     && let Some(result) = layout.result()
                 {
-                    fragmentainer.note_content_block_end(offset.y + result.automatic_content_block_size);
+                    let style = self.style(node);
+                    let block_overflow = if run.pass.frame.is_transposed() {
+                        style.overflow_x()
+                    } else {
+                        style.overflow_y()
+                    };
+                    if block_overflow == overflow::VISIBLE {
+                        fragmentainer.note_content_block_end(offset.y + result.automatic_content_block_size);
+                    }
                 }
                 (layout, None)
             };
