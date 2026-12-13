@@ -23,12 +23,30 @@
     width: 50px;
     height: 50px;
 }
+.crossed {
+    display: grid;
+    position: relative;
+    width: 100px;
+    height: 100px;
+    grid-template: 100px / 100px;
+}
+.crossed > div {
+    position: absolute;
+    grid-area: 1 / 1 / 2 / 2;
+    inset: 80px 60px 40px 80px;
+    place-self: center;
+    margin: auto;
+    width: 20px;
+    height: 20px;
+}
 </style>
 <div id="grid"><div id="a"></div><div id="b"></div></div>
+<div class="crossed"><div id="ltr"></div></div>
+<div class="crossed" dir="rtl"><div id="rtl"></div></div>
 <script src="../include.js"></script>
 <script>
     test(() => {
-        for (const element of [a, b]) {
+        for (const element of [a, b, ltr, rtl]) {
             const style = getComputedStyle(element);
             println(`${element.id}: offset=${element.offsetLeft},${element.offsetTop} margin-left=${style.marginLeft} margin-right=${style.marginRight}`);
         }

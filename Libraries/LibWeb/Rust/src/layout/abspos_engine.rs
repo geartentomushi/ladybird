@@ -4247,6 +4247,7 @@ impl<'pass> AbsposEngine<'pass> {
             //     where its insets in the axis are both auto or both specified, and its own self-alignment does where
             //     they are both specified.
             // https://drafts.csswg.org/css-anchor-position-1/#position-area-alignment
+            let (anchor_aligns_inline, anchor_aligns_block) = inputs.containing_block_info.anchor_aligned_axes();
             let aligned_start_inset = |placement: abspos_inputs::AxisPlacement,
                                        start: style_values::InsetValue<'_>,
                                        end: style_values::InsetValue<'_>,
@@ -4260,15 +4261,18 @@ impl<'pass> AbsposEngine<'pass> {
                 let (start_inset, end_inset) =
                     inset_modified_containing_block_insets(start, end, containing_block_size, None);
                 let imcb_size = containing_block_size - start_inset - end_inset;
+                // https://drafts.csswg.org/css-position-3/#abspos-alignment
+                if imcb_size < CssPixels::default()
+                    && has_auto_margin
+                    && !axis.select(anchor_aligns_inline, anchor_aligns_block)
+                {
+                    return None;
+                }
                 // https://drafts.csswg.org/css-position-3/#resolving-inset-overconstraint
                 let overconstrained_start_is_low = (imcb_size < CssPixels::default() && placement.alignment.is_none())
                     .then(|| {
                         self.containing_block_start_is_low_side(abspos_containing_block_for_writing_mode(inputs), axis)
                     });
-                // https://drafts.csswg.org/css-position-3/#abspos-alignment
-                if overconstrained_start_is_low.is_some() && has_auto_margin {
-                    return None;
-                }
                 let (start_inset, end_inset) = match overconstrained_start_is_low {
                     Some(true) => (start_inset, end_inset + imcb_size),
                     Some(false) => (start_inset + imcb_size, end_inset),
@@ -4387,12 +4391,10 @@ impl<'pass> AbsposEngine<'pass> {
             .with_resolved_insets(inputs.resolved_anchor_insets.as_ref());
         let info = &inputs.containing_block_info;
         let containing_block = abspos_containing_block_for_writing_mode(inputs);
+        let (anchor_aligns_inline, anchor_aligns_block) = info.anchor_aligned_axes();
         let start_offset = |axis: SizingAxis, start, end| {
             if self.containing_block_start_is_low_side(containing_block, axis)
-                || axis
-                    .select(info.inline_placement, info.block_placement)
-                    .alignment
-                    .is_some()
+                || axis.select(anchor_aligns_inline, anchor_aligns_block)
             {
                 return start;
             }
@@ -4415,14 +4417,19 @@ impl<'pass> AbsposEngine<'pass> {
             }
             let size = clamp_to_max_dimension_value(axis.select(info.rect.size.inline_size, info.rect.size.block_size));
             let has_auto_margin = start_margin.is_auto() || end_margin.is_auto();
+            let uses_own_alignment = axis
+                .select(info.inline_placement, info.block_placement)
+                .alignment
+                .is_none();
             let justify_keyword = SelfKeyword::justify_self_of(*style, None).0;
             // Anchor the margin box at the stronger inset without changing the original insets for CSSOM.
             let use_high_edge = if size - start_inset.to_px(size) - end_inset.to_px(size) < CssPixels::default() {
                 let keyword = axis.select(justify_keyword, SelfKeyword::align_self_of(*style, None).0);
-                has_auto_margin || keyword == SelfKeyword::Normal
+                has_auto_margin || (uses_own_alignment && keyword == SelfKeyword::Normal)
             } else {
                 // https://www.w3.org/TR/CSS22/visudet.html#abs-non-replaced-width
-                !has_auto_margin
+                uses_own_alignment
+                    && !has_auto_margin
                     && justify_keyword == SelfKeyword::Normal
                     && self.containing_block_inline_start_is_low_side(containing_block, axis) == Some(false)
             };
