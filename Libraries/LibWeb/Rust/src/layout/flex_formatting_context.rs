@@ -5445,7 +5445,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 items_block_end =
                     item.main_offset + cells.content_block_size + cells.padding_bottom + item.margins.main_after;
                 tallest_padding = tallest_padding.max(cells.padding_top).max(cells.padding_bottom);
-                if self.facts(item.box_).node_has_size_containment() {
+                if self.column_flex_item_is_monolithic(item.box_) {
                     tallest_monolithic_item = tallest_monolithic_item
                         .max(cells.padding_top + cells.content_block_size + cells.padding_bottom);
                 }
@@ -5655,6 +5655,16 @@ impl<'pass> FlexFormattingContext<'pass> {
             || fragmentation::is_forced_column_break(next.break_before())
     }
 
+    fn column_flex_item_is_monolithic(&self, node: Node) -> bool {
+        let facts = self.facts(node);
+        facts.node_has_size_containment()
+            || facts.computed_values_view_if_styled().is_some_and(|style| {
+                let (x, y) =
+                    crate::painting::visual_context::node_values::used_overflow(self.run.pass.arena(), node, style);
+                (if self.run.pass.frame.is_transposed() { x } else { y }) != overflow::VISIBLE
+            })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn layout_column_flex_line_fragment(
         &mut self,
@@ -5707,7 +5717,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             {
                 break;
             }
-            let is_monolithic = self.facts(node).node_has_size_containment();
+            let is_monolithic = self.column_flex_item_is_monolithic(node);
             let monolithic_overflow = is_monolithic && item_end > fragment_end;
             if monolithic_overflow {
                 fragmentainer.note_space_shortage(item_end - consumed);
@@ -5842,15 +5852,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                     && !is_monolithic
                     && let Some(result) = layout.result()
                 {
-                    let style = self.style(node);
-                    let block_overflow = if run.pass.frame.is_transposed() {
-                        style.overflow_x()
-                    } else {
-                        style.overflow_y()
-                    };
-                    if block_overflow == overflow::VISIBLE {
-                        fragmentainer.note_content_block_end(offset.y + result.automatic_content_block_size);
-                    }
+                    fragmentainer.note_content_block_end(offset.y + result.automatic_content_block_size);
                 }
                 (layout, None)
             };
