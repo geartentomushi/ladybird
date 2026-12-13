@@ -9,8 +9,21 @@
     }
     #transitioned.changed { list-style-type: square; }
     #transitioned.changed::marker { color: green; }
+    #reflected::marker { animation: marker-effect 100s paused; }
+    @keyframes marker-effect {
+        from { color: red; opacity: 0.25; position: relative; }
+        to { color: blue; opacity: 0.75; position: absolute; }
+    }
+    ol { counter-reset: x; font: 20px monospace; list-style-position: inside; }
+    ol li::marker { counter-increment: x 5; content: counter(x); }
+    #counter-reference::marker { content: "10"; }
 </style>
-<ul><li id="animated">animated</li><li id="transitioned">transitioned</li></ul>
+<ul><li id="animated">animated</li><li id="transitioned">transitioned</li><li id="reflected">reflected</li></ul>
+<ol>
+    <li><span>first</span></li>
+    <li id="counter-marker"><span>second</span></li>
+    <li id="counter-reference"><span>reference</span></li>
+</ol>
 <script>
     test(() => {
         const marker = getComputedStyle(animated, "::marker");
@@ -33,5 +46,17 @@
             .map(transition => transition.transitionProperty)
             .sort();
         println(`Started transitions: ${properties.join(", ")}`);
+
+        const [cssAnimation] = reflected.getAnimations({ subtree: true });
+        cssAnimation.currentTime = 0;
+        for (const frame of cssAnimation.effect.getKeyframes())
+            println(`Reflected keyframe: ${frame.opacity}, ${frame.position}`);
+        const reflectedMarker = getComputedStyle(reflected, "::marker");
+        println(`Sampled keyframe: ${reflectedMarker.color}, ${reflectedMarker.opacity}, ${reflectedMarker.position}`);
+
+        const markerWidth = li => li.firstElementChild.getBoundingClientRect().left - li.getBoundingClientRect().left;
+        const counterWidth = markerWidth(document.querySelector("#counter-marker"));
+        const referenceWidth = markerWidth(document.querySelector("#counter-reference"));
+        println(`Counter marker renders 10: ${counterWidth === referenceWidth}`);
     });
 </script>

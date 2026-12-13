@@ -162,9 +162,13 @@ margin-top
 
 [marker-properties]
 # https://drafts.csswg.org/css-lists-3/#marker-properties
+# https://github.com/w3c/csswg-drafts/issues/5265#issuecomment-3531669680
 # Includes the inheritable properties that style marker text.
 color
 content
+counter-increment
+counter-reset
+counter-set
 cursor
 direction
 font-synthesis-position

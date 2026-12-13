@@ -4,3 +4,7 @@ Before transition: disc
 Marker list-style: outside none disc
 After style change: square
 Started transitions: color
+Reflected keyframe: 0.25, relative
+Reflected keyframe: 0.75, absolute
+Sampled keyframe: rgb(255, 0, 0), 1, static
+Counter marker renders 10: true

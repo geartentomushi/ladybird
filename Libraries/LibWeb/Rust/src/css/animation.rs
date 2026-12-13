@@ -9351,6 +9351,12 @@ fn select_contributing_custom_property_intervals(
     intervals_by_effect
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AnimationDeclarationPurpose {
+    Sampling,
+    KeyframeReflection,
+}
+
 /// Resolve the declarations of the effects an element samples from their descriptions: each
 /// keyframe's easing and each value written as a token stream substituted against the element, a
 /// keyframe holding the element's own value given it, and every custom property minted into a
@@ -9360,6 +9366,7 @@ pub(crate) fn resolve_published_animation_declarations(
     engine: &crate::css::style::StyleEngine,
     node: crate::css::style::tree::StyleNodeID,
     pseudo: Option<u8>,
+    purpose: AnimationDeclarationPurpose,
     selected: &[SelectedEffect<'_>],
     longhands: crate::css::style::ViewLonghands<'_>,
     stores: KeyframeStores,
@@ -9623,7 +9630,8 @@ pub(crate) fn resolve_published_animation_declarations(
         .collect();
     let first_line = crate::css::selector::PseudoElementType::FirstLine as u8;
     let marker = crate::css::selector::PseudoElementType::Marker as u8;
-    let restricted_pseudo = pseudo.filter(|&kind| kind == first_line || kind == marker);
+    let restricted_pseudo = pseudo
+        .filter(|&kind| kind == first_line || (kind == marker && purpose == AnimationDeclarationPurpose::Sampling));
     let mut resolved = resolve_animation_declarations(
         &declarations,
         &effects,

@@ -7302,6 +7302,7 @@ pub unsafe extern "C" fn rust_compute_css_keyframe_values(
             engine,
             node,
             sample.pseudo(),
+            anim::AnimationDeclarationPurpose::KeyframeReflection,
             &[anim::SelectedEffect {
                 effect: &effect,
                 current_key: 0.0,
@@ -7793,6 +7794,7 @@ fn begin_animation_sample(
             engine,
             node,
             pseudo,
+            anim::AnimationDeclarationPurpose::Sampling,
             &selected,
             input.longhands,
             stores,
