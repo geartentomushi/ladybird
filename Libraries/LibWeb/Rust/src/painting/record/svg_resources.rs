@@ -139,7 +139,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
         self.source
             .with_paintable_visual_context_node_handles(paintable, |handles| {
                 handles
-                    .effects
+                    .shared_effects()
                     .iter()
                     .filter_map(|effect| match &tree.effect_nodes[effect.0 as usize].data {
                         EffectNodeData::Mask(mask)
@@ -475,6 +475,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 is_root_element,
                 visible_device_rect: None,
                 border_fragment: None,
+                fragment: None,
             };
             crate::painting::record::paint::background::paint_resolved_background(self, paintable, &inputs);
         }
@@ -592,6 +593,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 is_root_element: false,
                 visible_device_rect: Some(clip),
                 border_fragment: None,
+                fragment: None,
             };
             self.record_with_inline_clips(&[PendingInlineClip::intersecting_device_rect(clip)], |this| {
                 let group = isolate.then(|| this.recorder.begin_isolated_group());

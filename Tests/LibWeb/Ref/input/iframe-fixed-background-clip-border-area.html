@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<link rel="match" href="../expected/iframe-fixed-background-clip-border-area-ref.html">
+<style>
+    body { margin: 0; }
+    iframe { display: block; width: 240px; height: 240px; border: 0; }
+</style>
+<iframe></iframe>
+<script>
+    const iframe = document.querySelector("iframe");
+    iframe.srcdoc = `<!DOCTYPE html>
+        <style>
+            html { scrollbar-width: none; }
+            body { margin: 0; padding-top: 160px; height: 600px; }
+            div {
+                width: 200px;
+                height: 100px;
+                border: 20px solid transparent;
+                background: linear-gradient(blue 110px, red 110px) fixed border-area;
+            }
+        </style>
+        <div></div>`;
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    window.onload = async () => {
+        await frame();
+        await frame();
+        iframe.contentWindow.scrollTo(0, 100);
+        await frame();
+        await frame();
+        if (window.internals)
+            internals.signalTestIsDone("PASS");
+        else
+            document.documentElement.classList.remove("reftest-wait");
+    };
+</script>

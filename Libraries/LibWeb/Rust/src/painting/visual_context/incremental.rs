@@ -507,6 +507,7 @@ fn box_keeps_no_node_whatever_its_geometry(layout_arena: &impl PaintableRowsRead
         || effects.clip_is_rect
         || style_queries::clip_path_has_value(style.mask())
         || style_queries::has_css_mask_image(style.mask())
+        || crate::painting::record::paint::background_resolution::has_fixed_border_area_layer(style)
         || super::node_values::may_have_clip(layout_arena, slot)
         || crate::painting::paintable_geometry::has_scrollable_overflow(layout_arena, slot)
     {
@@ -758,6 +759,9 @@ pub(crate) fn update_visual_context_tree<Arena: PaintableRowsWrite>(
                 },
             );
             let (handles, reconcile) = writer.finish();
+            let background_contexts_changed = existing_handles
+                .map_or(&[][..], |handles| handles.background_effects.as_slice())
+                != handles.background_effects;
             if keeps_no_node {
                 let record = layout_arena
                     .paintable_visual_context_record(slot)
@@ -830,8 +834,8 @@ pub(crate) fn update_visual_context_tree<Arena: PaintableRowsWrite>(
                 ));
             // A box can select different inherited nodes without owning any nodes itself.
             // Its recorded contexts must still be replaced in the next display list.
-            delta.requires_display_list_recording |= contexts_changed;
-            if reconcile.shape_changed || !record_existed || contexts_changed {
+            delta.requires_display_list_recording |= contexts_changed || background_contexts_changed;
+            if reconcile.shape_changed || !record_existed || contexts_changed || background_contexts_changed {
                 layout_arena.note_paint_change(slot, RowPaintChange::EVERYTHING_IT_PAINTS);
             }
             if assignment.record.owns_geometry_dependent_nodes && !subtree_may_own_geometry_dependent_nodes {

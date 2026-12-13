@@ -131,6 +131,7 @@ impl ResolvedBackground<'_> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct BackgroundBorderFragment {
+    pub fragment: crate::painting::visual_context::BackgroundFragment,
     pub rect: CssPixelRect,
     pub radii: BorderRadii,
     pub border: FfiPixelBox,
@@ -144,6 +145,7 @@ pub(crate) struct BackgroundPaintInputs<'a> {
     pub is_root_element: bool,
     pub visible_device_rect: Option<libgfx_rust::IntRect>,
     pub border_fragment: Option<BackgroundBorderFragment>,
+    pub fragment: Option<crate::painting::visual_context::BackgroundFragment>,
 }
 
 fn mask_composite_to_compositing_and_blending_operator(compositing_operator: u8) -> CompositingAndBlendingOperator {
@@ -404,6 +406,35 @@ fn layer_image_source(
         computed_index,
         selected_image_value: None,
     })
+}
+
+pub(crate) fn fixed_border_area_layers(
+    style: ComputedValuesView<'_>,
+    owner: NodeSlotId,
+) -> impl Iterator<Item = (u32, CompositingAndBlendingOperator)> + '_ {
+    computed_background_layers(style, owner)
+        .into_iter()
+        .filter_map(|layer| {
+            if layer.attachment != css_enums::background_attachment::FIXED
+                || !crate::css::background_clip::clips_to_border_area(layer.clip)
+            {
+                return None;
+            }
+            Some((
+                layer.image?.computed_index,
+                mix_blend_mode_to_compositing_and_blending_operator(layer.blend_mode),
+            ))
+        })
+}
+
+pub(crate) fn has_fixed_border_area_layer(style: ComputedValuesView<'_>) -> bool {
+    fixed_border_area_layers(style, NodeSlotId::INVALID).next().is_some()
+}
+
+pub(crate) fn background_layers_blend(style: ComputedValuesView<'_>, owner: NodeSlotId) -> bool {
+    computed_background_layers(style, owner)
+        .into_iter()
+        .any(|layer| layer.image.is_some() && layer.blend_mode != css_enums::mix_blend_mode::NORMAL)
 }
 
 fn computed_background_layers(style: ComputedValuesView<'_>, facts_owner: NodeSlotId) -> Vec<ComputedLayer<'_>> {
@@ -1190,5 +1221,6 @@ pub(crate) fn resolve_background_for_paint<'a, O: Observer>(
         is_root_element: source.is_root_element,
         visible_device_rect: None,
         border_fragment: None,
+        fragment: Some(crate::painting::visual_context::BackgroundFragment::Box(0)),
     })
 }

@@ -65,6 +65,7 @@ pub(crate) fn paint_mask_layers<O: Observer>(recorder: &mut PaintRecorder<'_, O>
             is_root_element: false,
             visible_device_rect: Some(clip),
             border_fragment: None,
+            fragment: None,
         };
         recorder.record_with_inline_clips(&[PendingInlineClip::intersecting_device_rect(clip)], |recorder| {
             background::paint_resolved_background(recorder, paintable, &inputs);
@@ -282,6 +283,7 @@ fn paint_pieces<O: Observer>(
             if !background_is_propagated_to_root {
                 let piece_background_rect = background_rect_of(piece);
                 let border_fragment = crate::painting::record::paint::background_resolution::BackgroundBorderFragment {
+                    fragment: crate::painting::visual_context::BackgroundFragment::Inline(*piece_index),
                     rect: border_box_rect,
                     radii: border_radii,
                     border,

@@ -595,6 +595,12 @@ impl PaintableRowStore {
                             + crate::heap_size::vec_bytes(&handles.chain_clips)
                             + crate::heap_size::vec_bytes(&handles.descendant_clips)
                             + crate::heap_size::vec_bytes(&handles.effects)
+                            + crate::heap_size::vec_bytes(&handles.background_effects)
+                            + handles
+                                .background_effects
+                                .iter()
+                                .map(|fragment| crate::heap_size::vec_bytes(&fragment.masks))
+                                .sum::<usize>()
                     })
                 });
         report.add(LayoutMemoryOwner::VisualContexts, visual_contexts);
@@ -1069,7 +1075,7 @@ impl LayoutNodeArena {
     /// The effect and spatial nodes of the box `id`, which compositor animations of their kinds drive.
     pub(crate) fn box_animation_nodes(&self, id: NodeSlotId) -> BoxAnimationNodes {
         self.with_paintable_visual_context_node_handles(id, |handles| BoxAnimationNodes {
-            effects: handles.effects.iter().map(|index| index.0).collect(),
+            effects: handles.shared_effects().iter().map(|index| index.0).collect(),
             spatial: handles.spatial.iter().map(|index| index.0).collect(),
         })
     }
@@ -1101,7 +1107,7 @@ impl LayoutNodeArena {
         };
         self.with_paintable_visual_context_node_handles(id, |handles| {
             let is_valid_target = |index: &u32| tree.visual_animation_target_is_valid(target_kind, *index);
-            let effects = handles.effects.iter().map(|index| index.0);
+            let effects = handles.shared_effects().iter().map(|index| index.0);
             match target_kind {
                 FfiVisualAnimationTargetKind::Opacity | FfiVisualAnimationTargetKind::Filter => {
                     effects.rev().find(is_valid_target).into_iter().collect()
