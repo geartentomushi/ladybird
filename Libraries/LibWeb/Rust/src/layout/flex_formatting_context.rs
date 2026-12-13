@@ -5826,20 +5826,33 @@ impl<'pass> FlexFormattingContext<'pass> {
                     }),
                 )
             } else {
-                (
-                    formatting_context::layout_inside_child_with_input_cells(
-                        run,
-                        None,
-                        None,
-                        node,
-                        input,
-                        cells,
-                        None,
-                        false,
-                        percentage_basis_is_definite,
-                    ),
+                let layout = formatting_context::layout_inside_child_with_input_cells(
+                    run,
                     None,
-                )
+                    None,
+                    node,
+                    input,
+                    cells,
+                    None,
+                    false,
+                    percentage_basis_is_definite,
+                );
+                if extends_item_stream
+                    && fragmentainer.block_size.is_none()
+                    && !is_monolithic
+                    && let Some(result) = layout.result()
+                {
+                    let style = self.style(node);
+                    let block_overflow = if run.pass.frame.is_transposed() {
+                        style.overflow_x()
+                    } else {
+                        style.overflow_y()
+                    };
+                    if block_overflow == overflow::VISIBLE {
+                        fragmentainer.note_content_block_end(offset.y + result.automatic_content_block_size);
+                    }
+                }
+                (layout, None)
             };
             let size = (item_content_end.min(fragment_end) - content_start).max(zero);
             if !contents_only {

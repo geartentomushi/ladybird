@@ -62,5 +62,14 @@
         document.body.append(percent);
         const percentSizes = [...percent.querySelector(".flex").getClientRects()].map(rect => rect.height).filter(Boolean);
         println(`unresolved percentage with max: [${percentSizes}]`);
+
+        const balancedOverflow = document.createElement("div");
+        balancedOverflow.className = "columns";
+        balancedOverflow.style = "columns: 2; column-fill: balance; inline-size: 200px; block-size: auto";
+        balancedOverflow.innerHTML = '<div class="flex forced unforced"><div></div><div><div></div><div></div><div></div></div></div>';
+        document.body.append(balancedOverflow);
+        const overflowStart = balancedOverflow.getBoundingClientRect().left;
+        const balancedOverflowOffsets = [...balancedOverflow.firstChild.lastChild.children].map(child => child.getBoundingClientRect().left - overflowStart);
+        println(`balanced fixed-size item overflow: ${balancedOverflow.getBoundingClientRect().height} at [${balancedOverflowOffsets}]`);
     });
 </script>
