@@ -1,0 +1,2 @@
+Before removing the SVG root: 100x80
+After removing the SVG root: 300x150

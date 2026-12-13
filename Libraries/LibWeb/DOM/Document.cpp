@@ -2745,10 +2745,10 @@ void Document::update_intrinsically_sized_child_documents()
             continue;
         auto* navigable = as_if<HTML::LocalNavigable>(container->content_navigable().ptr());
         auto child = navigable ? navigable->active_document() : nullptr;
-        if (!child || !child->root_element() || child->is_running_update_layout())
+        if (!child || (!child->root_element() && child->content_type() != u"image/svg+xml"sv) || child->is_running_update_layout())
             continue;
-        // The child's layout publishes the SVG root's natural size to its container. Do that before a parent
-        // layout read can reuse the container's old geometry.
+        // The child's layout publishes the SVG root's natural size, or clears it if the root was removed,
+        // before a parent layout read can reuse the container's old geometry.
         Layout::ForcedReadScope read { *child };
         if (child->pending_work_concerns(read) != GeometryReadConcern::None)
             child->update_layout(UpdateLayoutReason::ChildDocumentStyleUpdate);

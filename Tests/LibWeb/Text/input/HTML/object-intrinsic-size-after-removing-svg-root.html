@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const object = document.createElement("object");
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"/>';
+        const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+        object.data = url;
+        const loaded = new Promise(resolve => object.onload = resolve);
+        document.body.appendChild(object);
+        await loaded;
+
+        const before = object.getBoundingClientRect();
+        println(`Before removing the SVG root: ${before.width}x${before.height}`);
+        object.contentDocument.documentElement.remove();
+        const after = object.getBoundingClientRect();
+        println(`After removing the SVG root: ${after.width}x${after.height}`);
+        URL.revokeObjectURL(url);
+    });
+</script>
