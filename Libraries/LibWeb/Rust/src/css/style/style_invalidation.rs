@@ -767,6 +767,18 @@ fn property_invalidation_impl(
         result.ensure_level(INVALIDATION_RELAYOUT);
     }
     let mut needs_repaint = true;
+    if matches!(
+        property,
+        property_id::BACKGROUND_ATTACHMENT
+            | property_id::BACKGROUND_BLEND_MODE
+            | property_id::BACKGROUND_CLIP
+            | property_id::BACKGROUND_IMAGE
+    ) && [old, new]
+        .into_iter()
+        .any(crate::painting::record::paint::background_resolution::has_fixed_border_area_layer)
+    {
+        result.ensure_visual_context(VISUAL_CONTEXT_REBUILD);
+    }
     if property_metadata::property_affects_accumulated_visual_contexts(property) {
         let value_only = matches!(
             property,

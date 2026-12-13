@@ -223,6 +223,12 @@ Status tags:
 - **Fix**: Accept and serialize the new clip in CSSOM and Typed OM, and use the border's geometry without its color transparency to mask each affected layer. When both keywords are present, the mask includes the text too.
 - **PR**: [#320](https://github.com/geartentomushi/ladybird/pull/320)
 
+### Keep border-clipped fixed backgrounds stationary during iframe scrolling *(Active)*
+- **Issue**: A fixed background clipped to the border area moved with its element when an iframe scrolled without repainting.
+- **Why it existed**: The image and its border mask shared a group in the element's coordinate space, so the fixed position was converted using the scroll offset at recording time.
+- **Fix**: Keep each fragment's mask in its own box space and record the image in viewport space, so the compositor can position both using the current scroll offset.
+- **PR**: Pending
+
 ### [PR #316](https://github.com/geartentomushi/ladybird/pull/316) — Position absolutely positioned boxes when opposing insets cross *(Active)*
 - **Issue**: A box could shrink too far or move to the wrong spot when its opposing insets left less than zero space.
 - **Why it existed**: Layout used the negative space to size the box and resolve margins, and aligned the box against edges that had crossed.

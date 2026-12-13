@@ -64,11 +64,13 @@ pub(crate) fn paint_table_part_background<O: Observer>(recorder: &mut PaintRecor
         is_root_element: false,
         visible_device_rect: None,
         border_fragment: None,
+        fragment: None,
     };
     for cell in originating_cells(layout_arena, paintable) {
         let cell_rect = paintable_geometry::absolute_border_box_rect(layout_arena, cell);
         let cell_device_rect = recorder.converter.rounded_device_rect(cell_rect);
         inputs.visible_device_rect = Some(cell_device_rect);
+        inputs.fragment = Some(crate::painting::visual_context::BackgroundFragment::TableCell(cell));
         let clip_rect = cell_device_rect.to_float();
         recorder.record_with_inline_clips(&[PendingInlineClip::intersecting_float_rect(clip_rect)], |recorder| {
             paint_resolved_background(recorder, paintable, &inputs);

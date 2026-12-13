@@ -34,7 +34,9 @@ use crate::painting::record::paint::gradient_resolution::{
 use crate::painting::record::paint::table_backgrounds;
 use crate::painting::record::paint::{text, text_decoration};
 use crate::painting::visual_context::world_transforms::WorldTransforms;
-use crate::painting::visual_context::{IncludeVisualViewportTransform, SpatialData};
+use crate::painting::visual_context::{
+    BackgroundFragment, BackgroundFragmentEffects, IncludeVisualViewportTransform, SpatialData,
+};
 use libgfx_rust::{
     AffineTransform, CompositingAndBlendingOperator, FloatRect, FloatSize, IntRect, IntSize, MaskKind, ScalingMode,
     WindingRule, multiply_affine,
@@ -127,6 +129,7 @@ pub(crate) fn paint_background_within<O: Observer>(
         is_root_element: false,
         visible_device_rect: visible_rect.map(|rect| recorder.converter.rounded_device_rect(rect)),
         border_fragment: Some(border_fragment),
+        fragment: Some(border_fragment.fragment),
     };
     paint_resolved_background(recorder, paintable, &inputs);
 }
@@ -145,6 +148,7 @@ pub(crate) fn paint_resolved_background<O: Observer>(
     let layers = &resolved.layers;
     let border_area = (!inputs.is_root_element && resolved.clips_any_part_to_border_area()).then(|| {
         let fragment = inputs.border_fragment.unwrap_or(BackgroundBorderFragment {
+            fragment: BackgroundFragment::Box(0),
             rect: background_rect,
             radii: inputs.border_radii,
             border: resolved.border,
@@ -201,6 +205,49 @@ pub(crate) fn paint_resolved_background<O: Observer>(
         }
         backdrop => backdrop,
     };
+    let fragment_effects = inputs
+        .fragment
+        .filter(|_| !recorder.recorder.is_recording_inside_group() && !recorder.is_recording_svg_resource_content())
+        .filter(|_| {
+            layers.iter().any(|layer| {
+                layer.attachment == css_enums::background_attachment::FIXED
+                    && background_clip::clips_to_border_area(layer.clip)
+            })
+        })
+        .filter(|_| {
+            background_has_fixed_attachment(
+                recorder.source,
+                recorder.inputs.uncaptured.root_background_source,
+                paintable,
+            )
+        })
+        .and_then(|fragment| {
+            recorder
+                .source
+                .frame()
+                .rows
+                .visual_context_node_handles(paintable)
+                .background_effects
+                .iter()
+                .find(|effects| effects.fragment == fragment)
+        });
+    if let Some(effects) = fragment_effects {
+        let context = recorder.recorder.accumulated_visual_context();
+        let effect = effects.isolation.unwrap_or(context.effect);
+        recorder.with_context(ContextRef { effect, ..context }, |recorder| {
+            paint_background_layers(
+                recorder,
+                paintable,
+                inputs,
+                backdrop,
+                omit_text_clipped,
+                text_mask_per_part,
+                border_area,
+                Some(effects),
+            );
+        });
+        return;
+    }
     if !backdrop.is_isolated_group() && !masks_whole_stack {
         paint_background_layers(
             recorder,
@@ -210,6 +257,7 @@ pub(crate) fn paint_resolved_background<O: Observer>(
             omit_text_clipped,
             text_mask_per_part,
             border_area,
+            None,
         );
         return;
     }
@@ -240,6 +288,7 @@ pub(crate) fn paint_resolved_background<O: Observer>(
             omit_text_clipped,
             text_mask_per_part,
             border_area,
+            None,
         );
     });
     if masks_whole_stack {
@@ -256,6 +305,7 @@ pub(crate) fn paint_resolved_background<O: Observer>(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_background_layers<O: Observer>(
     recorder: &mut PaintRecorder<'_, O>,
     paintable: NodeSlotId,
@@ -266,6 +316,7 @@ fn paint_background_layers<O: Observer>(
     // The text that masks each part clipped to it, when only some parts are.
     text_mask_per_part: Option<&[(NodeSlotId, usize)]>,
     border_area: Option<(BackgroundBorderFragment, CssPixelRect)>,
+    fragment_effects: Option<&BackgroundFragmentEffects>,
 ) {
     let converter = recorder.converter;
     let resolved = &inputs.resolved;
@@ -280,7 +331,13 @@ fn paint_background_layers<O: Observer>(
             paintable,
             crate::layout::node_data::CompositorAnimationFrameKind::BackgroundColor,
         )
-        .then_some(recorder.recorder.accumulated_visual_context().effect)
+        .then(|| {
+            if fragment_effects.is_some_and(|effects| effects.isolation.is_some()) {
+                recorder.own_context(paintable).effect
+            } else {
+                recorder.recorder.accumulated_visual_context().effect
+            }
+        })
         .filter(|frame| !frame.is_none());
 
     let border_box = BackgroundBox {
@@ -688,7 +745,7 @@ fn paint_background_layers<O: Observer>(
         } else {
             (compositing_and_blending_operator, backdrop)
         };
-        let paint_layer = |recorder: &mut PaintRecorder<'_, O>| {
+        let paint_layer = |recorder: &mut PaintRecorder<'_, O>, has_group_mask| {
             if layer.image.is_some() {
                 paint_image_layer(
                     recorder,
@@ -700,12 +757,34 @@ fn paint_background_layers<O: Observer>(
                     layer_operator,
                     layer_backdrop,
                     inputs.visible_device_rect,
-                    border_mask.is_some(),
+                    has_group_mask,
                 );
             }
         };
 
-        if text_mask.is_some() || border_mask.is_some() {
+        if let Some((effect, (fragment, _))) = fragment_effects
+            .and_then(|effects| {
+                effects
+                    .masks
+                    .iter()
+                    .find(|(index, _)| layer.image.is_some_and(|image| image.computed_index == *index))
+                    .map(|(_, effect)| *effect)
+            })
+            .zip(border_mask)
+        {
+            let tree = recorder.paint_state.visual_context_tree.as_ref().unwrap();
+            let crate::painting::visual_context::EffectNodeData::Mask(mask) = tree.effect_nodes[effect.0 as usize].data
+            else {
+                unreachable!("background mask handle names a mask effect");
+            };
+            let group = recorder.recorder.begin_mask_content();
+            paint_background_part_mask(recorder, paintable, text_mask, Some(fragment));
+            recorder.recorder.finish_mask_content(group, effect, mask.rect);
+            let context = recorder.recorder.accumulated_visual_context();
+            recorder.with_context(ContextRef { effect, ..context }, |recorder| {
+                recorder.record_with_inline_clips(&layer_inline_clips, |recorder| paint_layer(recorder, false));
+            });
+        } else if text_mask.is_some() || border_mask.is_some() {
             paint_masked_background_part(
                 recorder,
                 paintable,
@@ -713,10 +792,14 @@ fn paint_background_layers<O: Observer>(
                 border_mask.map(|(fragment, _)| fragment),
                 border_mask.map_or(background_rect, |(_, bounds)| bounds),
                 compositing_and_blending_operator,
-                |recorder| recorder.record_with_inline_clips(&layer_inline_clips, paint_layer),
+                |recorder| {
+                    recorder.record_with_inline_clips(&layer_inline_clips, |recorder| {
+                        paint_layer(recorder, border_mask.is_some());
+                    });
+                },
             );
         } else {
-            recorder.record_with_inline_clips(&layer_inline_clips, paint_layer);
+            recorder.record_with_inline_clips(&layer_inline_clips, |recorder| paint_layer(recorder, false));
         }
     }
 }
@@ -738,6 +821,24 @@ fn paint_masked_background_part<'a, O: Observer>(
     let mut group = recorder.recorder.begin_isolated_group();
     recorder.trace_paint(Operation::Named(Some(paintable), "background-clipped-part"), paint);
     recorder.recorder.begin_group_mask(&mut group);
+    paint_background_part_mask(recorder, paintable, fragments, border);
+    if recorder.recorder.group_mask_is_empty(&group) {
+        recorder.recorder.fill_rect_transparent(group_device_rect);
+    }
+    recorder.recorder.finish_isolated_group(
+        group,
+        group_device_rect.to_float(),
+        compositing_and_blending_operator,
+        MaskKind::Alpha,
+    );
+}
+
+fn paint_background_part_mask<O: Observer>(
+    recorder: &mut PaintRecorder<'_, O>,
+    paintable: NodeSlotId,
+    fragments: Option<&[(NodeSlotId, usize)]>,
+    border: Option<BackgroundBorderFragment>,
+) {
     if let Some(border) = border {
         super::border::paint_border_area_mask(
             recorder,
@@ -753,15 +854,6 @@ fn paint_masked_background_part<'a, O: Observer>(
             append_text_clip_paths(recorder, fragments);
         });
     }
-    if recorder.recorder.group_mask_is_empty(&group) {
-        recorder.recorder.fill_rect_transparent(group_device_rect);
-    }
-    recorder.recorder.finish_isolated_group(
-        group,
-        group_device_rect.to_float(),
-        compositing_and_blending_operator,
-        MaskKind::Alpha,
-    );
 }
 
 pub(crate) fn background_box_for(

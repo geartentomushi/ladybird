@@ -107,6 +107,22 @@ pub struct BoxVisualContextNodeHandles {
     pub chain_clips: Vec<ClipNodeIndex>,
     pub descendant_clips: Vec<ClipNodeIndex>,
     pub effects: Vec<EffectNodeIndex>,
+    pub(crate) background_effects: Vec<BackgroundFragmentEffects>,
+    pub(crate) shared_effect_count: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BackgroundFragment {
+    Box(usize),
+    Inline(u32),
+    TableCell(NodeSlotId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BackgroundFragmentEffects {
+    pub fragment: BackgroundFragment,
+    pub isolation: Option<EffectNodeIndex>,
+    pub masks: Vec<(u32, EffectNodeIndex)>,
 }
 
 pub static EMPTY_BOX_VISUAL_CONTEXT_NODE_HANDLES: BoxVisualContextNodeHandles = BoxVisualContextNodeHandles {
@@ -114,9 +130,15 @@ pub static EMPTY_BOX_VISUAL_CONTEXT_NODE_HANDLES: BoxVisualContextNodeHandles = 
     chain_clips: Vec::new(),
     descendant_clips: Vec::new(),
     effects: Vec::new(),
+    background_effects: Vec::new(),
+    shared_effect_count: None,
 };
 
 impl BoxVisualContextNodeHandles {
+    pub(crate) fn shared_effects(&self) -> &[EffectNodeIndex] {
+        &self.effects[..self.shared_effect_count.unwrap_or(self.effects.len())]
+    }
+
     /// Whether the box owns no node.
     pub fn is_empty(&self) -> bool {
         self.spatial.is_empty()

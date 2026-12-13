@@ -54,6 +54,16 @@ impl<'a> BoxNodeWriter<'a> {
         self.building_descendants = true;
     }
 
+    pub(crate) fn note_background_fragment_effects(&mut self, effects: BackgroundFragmentEffects) {
+        self.handles.background_effects.push(effects);
+    }
+
+    pub(crate) fn begin_background_effects(&mut self) {
+        self.handles
+            .shared_effect_count
+            .get_or_insert(self.handles.effects.len());
+    }
+
     pub(crate) fn append_effect_node(
         &mut self,
         data: EffectNodeData,
@@ -476,6 +486,8 @@ mod tests {
             chain_clips: vec![BOX_A_CHAIN_CLIP, BOX_A_PATCHED_CHAIN_CLIP],
             descendant_clips: vec![BOX_A_DESCENDANT_CLIP],
             effects: vec![BOX_A_EFFECT],
+            background_effects: Vec::new(),
+            shared_effect_count: None,
         }
     }
 

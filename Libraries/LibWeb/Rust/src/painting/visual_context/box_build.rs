@@ -12,7 +12,8 @@ use crate::layout::node_data::{NodeFlag, NodeSlotId};
 use crate::painting::paintable_data::*;
 use crate::painting::paintable_geometry;
 use crate::painting::paintable_rows::{PaintableRowsRead, PaintableRowsWrite};
-use libgfx_rust::FloatPoint;
+use crate::painting::record::paint::{background_resolution, table_backgrounds};
+use libgfx_rust::{CompositingAndBlendingOperator, FloatPoint, MaskKind};
 
 pub(crate) struct BoxBuildEnvironment<'a, Arena> {
     pub layout_arena: &'a Arena,
@@ -256,6 +257,104 @@ fn append_clip_to_positioned_chain<Sink: VisualContextNodeSink>(
         sink.append_clip_node(data, chain.clip, normal_before.spatial)
     };
     PositioningContext { clip, ..chain }
+}
+
+fn append_background_effects(
+    env: &BoxBuildEnvironment<'_, impl PaintableRowsRead>,
+    sink: &mut BoxNodeWriter<'_>,
+    slot: NodeSlotId,
+    context: ContextRef,
+) {
+    let arena = env.layout_arena;
+    let Some(style) = arena.node_style_if_live(slot) else {
+        return;
+    };
+    if crate::painting::style_queries::node_is_root_element(arena, slot) {
+        return;
+    }
+    let layers: Vec<_> = background_resolution::fixed_border_area_layers(style, slot).collect();
+    if layers.is_empty() {
+        return;
+    }
+    let converter = crate::painting::display_list::device_pixels::DevicePixelConverter::new(env.pixel_ratio);
+    let shape = crate::painting::border_shape::BorderShape::for_paintable(arena, slot, &converter)
+        .map(|shape| libgfx_rust::enclosing_int_rect(shape.border_area_bounds()));
+    let isolates = background_resolution::background_layers_blend(style, slot);
+    let mut append = |fragment, rect| {
+        sink.begin_background_effects();
+        let rect = converter.enclosing_device_rect(rect);
+        let rect = shape.map_or(rect, |shape| rect.united(shape)).inflated(2, 2);
+        let mut append_effect = |data, parent| sink.append_effect_node(data, parent, context.spatial, context.clip);
+        let isolation = isolates.then(|| {
+            append_effect(
+                EffectNodeData::Effects(EffectsData {
+                    isolation: true,
+                    opacity: 1.0,
+                    blend_mode: CompositingAndBlendingOperator::Normal,
+                    filter: None,
+                    backdrop_filter: None,
+                }),
+                context.effect,
+            )
+        });
+        let masks = layers
+            .iter()
+            .map(|&(layer, blend)| {
+                let parent = isolation.unwrap_or(context.effect);
+                let parent = if blend != CompositingAndBlendingOperator::Normal {
+                    append_effect(EffectNodeData::layer_blending_with(blend), parent)
+                } else {
+                    parent
+                };
+                let mask = append_effect(
+                    EffectNodeData::Mask(MaskData {
+                        rect,
+                        kind: MaskKind::Alpha,
+                        origin: MaskLayerOrigin::CssMaskLayers,
+                        masks_backdrop: false,
+                    }),
+                    parent,
+                );
+                (layer, mask)
+            })
+            .collect();
+        sink.note_background_fragment_effects(BackgroundFragmentEffects {
+            fragment,
+            isolation,
+            masks,
+        });
+    };
+    if crate::painting::node_painting::is_fragmented_inline(arena, slot) {
+        let root = arena.paintable_data(slot).containing_block;
+        if root.is_invalid()
+            || !arena.paintable_row_is_populated(root)
+            || !crate::painting::node_painting::has_lines(arena, root)
+        {
+            return;
+        }
+        let positions = paintable_geometry::LineRootPositions::new(arena, root);
+        let side = arena.committed_side_data(root);
+        for &index in side.inline_box_piece_indices(slot) {
+            let piece = &side.inline_box_pieces()[index as usize];
+            if !piece.is_geometry_only_placeholder {
+                let rect = crate::css::css_pixels::CssPixelRect::from(piece.border_box_rect)
+                    .translated_by(positions.of_line(side.lines(), piece.line_index as usize));
+                append(BackgroundFragment::Inline(index), rect);
+            }
+        }
+    } else if table_backgrounds::paints_background_in_cells(style.display()) {
+        let rect = paintable_geometry::absolute_border_box_rect(arena, slot);
+        for cell in table_backgrounds::originating_cells(arena, slot) {
+            append(BackgroundFragment::TableCell(cell), rect);
+        }
+    } else {
+        for index in 0..paintable_geometry::fragment_count(arena, slot) {
+            append(
+                BackgroundFragment::Box(index),
+                paintable_geometry::absolute_fragment_border_box_rect(arena, slot, index),
+            );
+        }
+    }
 }
 
 pub(crate) fn build_box_visual_context_nodes<Arena: PaintableRowsRead>(
@@ -529,6 +628,7 @@ pub(crate) fn build_box_visual_context_nodes<Arena: PaintableRowsRead>(
 
     assignment.has_accumulated_visual_context = true;
     assignment.accumulated_visual_context = own_state;
+    append_background_effects(env, sink, slot, own_state);
     sink.begin_descendants();
 
     // Build state for descendants: own state + perspective + clip + scroll.

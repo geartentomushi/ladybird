@@ -337,6 +337,7 @@ fn paint_background_of_fragments<O: Observer>(
     for index in 0..fragment_count {
         let (border_box_rect, border_radii) = recorder.fragment_border_box(paintable, index);
         let border_fragment = background_resolution::BackgroundBorderFragment {
+            fragment: crate::painting::visual_context::BackgroundFragment::Box(index),
             rect: border_box_rect,
             radii: border_radii,
             border: paintable_geometry::committed_fragment_border(source, paintable, index),
