@@ -5052,6 +5052,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             });
             let item_top_decoration = cells.border_box_top(false);
             let item_end_decoration = cells.border_box_bottom(false);
+            let item_margin_bottom = cells.margin_bottom;
             let item_content_start = item.cross_offset;
             let item_border_start = item_content_start - item_top_decoration;
             let mut offset = self.item_content_offset(index);
@@ -5121,7 +5122,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                     content_y
                         + fragment_content.unwrap_or(item_block_size)
                         + if fragment_content.is_none() {
-                            item_end_decoration
+                            item_end_decoration + item_margin_bottom
                         } else {
                             zero
                         },
@@ -5218,7 +5219,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                     item_box_block_end = item_box_block_end.max(
                         fragment_content.unwrap_or(remaining_box)
                             + if fragment_content.is_none() {
-                                item_end_decoration
+                                item_end_decoration + item_margin_bottom
                             } else {
                                 zero
                             },

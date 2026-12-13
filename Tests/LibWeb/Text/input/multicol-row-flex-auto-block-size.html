@@ -44,5 +44,11 @@
         const [flex] = columns.children;
         const sizes = node => [...node.getClientRects()].map(rect => rect.height).filter(Boolean);
         println(`border-box maximum with top padding: container [${sizes(flex)}], item [${sizes(flex.firstChild)}]`);
+
+        const columnsWithMargin = columns.cloneNode(true);
+        columnsWithMargin.querySelector(".unforced > div").style = "margin-bottom: 30px";
+        document.body.append(columnsWithMargin);
+        const [flexWithMargin] = columnsWithMargin.children;
+        println(`bottom margin after item growth: container [${sizes(flexWithMargin)}], item [${sizes(flexWithMargin.firstChild)}]`);
     });
 </script>
