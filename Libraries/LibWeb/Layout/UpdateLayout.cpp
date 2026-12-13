@@ -185,6 +185,9 @@ void Document::update_layout(UpdateLayoutReason reason, ThrottledAnimationSampli
     if (m_reads_layout_as_it_flew)
         return;
 
+    if (reason != UpdateLayoutReason::ChildDocumentStyleUpdate)
+        update_intrinsically_sized_child_documents();
+
     // The update's waits for the render state are one read, which takes a frame in flight in.
     Layout::ForcedReadScope read { style_computer().style_engine().render_document() };
     drain_flown_style_update(read);
