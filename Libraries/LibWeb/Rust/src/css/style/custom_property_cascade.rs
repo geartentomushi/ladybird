@@ -368,7 +368,7 @@ pub(super) fn engine_resolution_context<'a>(
 
 /// The token stream a written value substitutes: itself, or the shorthand a longhand pending its
 /// substitution takes its part of.
-fn substituted_tokens(value: &StyleValueData) -> &StyleValueData {
+pub(super) fn substituted_tokens(value: &StyleValueData) -> &StyleValueData {
     match value {
         StyleValueData::PendingSubstitution {
             original_shorthand_value,

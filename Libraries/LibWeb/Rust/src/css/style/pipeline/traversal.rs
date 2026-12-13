@@ -1501,6 +1501,7 @@ impl<'a> Scratch<'a> {
                     subject: &subject,
                     font_size_is_cyclic: active_cycles.font_size_is_cyclic,
                     line_height_is_cyclic: active_cycles.line_height_is_cyclic,
+                    resolves_parent_font_units: !cycles.parent_font_custom_properties.is_empty(),
                 },
                 &mut self.groups,
                 &mut self.absolutized,
@@ -1541,6 +1542,7 @@ impl<'a> Scratch<'a> {
                         subject: &subject,
                         font_size_is_cyclic: cycles.font_size_is_cyclic,
                         line_height_is_cyclic: cycles.line_height_is_cyclic,
+                        resolves_parent_font_units: false,
                     },
                     &mut self.groups,
                     &mut self.absolutized,
@@ -1560,7 +1562,7 @@ impl<'a> Scratch<'a> {
                 &mut computed,
                 &subject,
                 &mut self.statistics.random_requests,
-                &cycles.cyclic_custom_properties,
+                &cycles,
             );
             if self.pseudo_element_waits(node, requested) {
                 return Err(PseudoElementOutcome::Waiting);
@@ -1964,6 +1966,7 @@ impl<'a> Scratch<'a> {
                     subject: &subject,
                     font_size_is_cyclic: active_cycles.font_size_is_cyclic,
                     line_height_is_cyclic: active_cycles.line_height_is_cyclic,
+                    resolves_parent_font_units: !cycles.parent_font_custom_properties.is_empty(),
                 },
                 &mut self.groups,
                 &mut self.absolutized,
@@ -2007,6 +2010,7 @@ impl<'a> Scratch<'a> {
                         subject: &subject,
                         font_size_is_cyclic: cycles.font_size_is_cyclic,
                         line_height_is_cyclic: cycles.line_height_is_cyclic,
+                        resolves_parent_font_units: false,
                     },
                     &mut self.groups,
                     &mut self.absolutized,
@@ -2026,7 +2030,7 @@ impl<'a> Scratch<'a> {
                 &mut computed,
                 &subject,
                 &mut self.statistics.random_requests,
-                &cycles.cyclic_custom_properties,
+                &cycles,
             );
             if self.waits(node, requested) {
                 return Err(Outcome::ComputeDeclined);

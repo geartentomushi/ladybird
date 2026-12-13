@@ -130,6 +130,7 @@ impl RetainedState {
                     subject: &subject,
                     font_size_is_cyclic: cycles.font_size_is_cyclic,
                     line_height_is_cyclic: cycles.line_height_is_cyclic,
+                    resolves_parent_font_units: !cycles.parent_font_custom_properties.is_empty(),
                 },
                 &mut groups,
                 &mut absolutized,
@@ -148,7 +149,7 @@ impl RetainedState {
                 &mut computed,
                 &subject,
                 random_requests,
-                &cycles.cyclic_custom_properties,
+                &cycles,
             );
             // NB: Where base values of random functions are still to be drawn, the caller draws them and asks again.
             Ok::<_, ()>(DrivenWithRegisteredProperties {

@@ -11,12 +11,17 @@
         line-height: normal;
     }
 
-    #font-cycle, #font-control {
+    #font-cycle, #font-control, #font-length-calc-cycle, #font-em-calc, #font-ic-calc {
         font-size: var(--size, 42px);
     }
 
     #font-cycle { --size: 2em; }
     #font-control { --size: 32px; }
+    #font-length-calc-cycle { --size: calc(2em + 1px); }
+    #font-em-calc, #unused-calc { --size: calc(2px * tan(atan2(1em, 1px))); }
+    #font-ic-calc { --size: calc(2px * tan(atan2(1ic, 1px))); }
+    #font-em-calc { width: var(--size); }
+    #unused-calc { font-size: var(--preferred-size, var(--size)); --preferred-size: 12px; }
 
     #line-cycle, #line-control {
         line-height: var(--size, 42px);
@@ -45,6 +50,10 @@
     <div id="line-cycle"></div>
     <div id="line-control"></div>
     <div id="fallback-cycle"></div>
+    <div id="font-length-calc-cycle"></div>
+    <div id="font-em-calc"></div>
+    <div id="font-ic-calc"></div>
+    <div id="unused-calc"></div>
 </div>
 <script src="../include.js"></script>
 <script>
@@ -60,5 +69,10 @@
         }
         const fallback = getComputedStyle(document.getElementById("fallback-cycle"));
         println(`fallback-cycle: ${fallback.fontSize}, ${fallback.lineHeight}, ${fallback.getPropertyValue("--line-size")}`);
+        for (const id of ["font-length-calc-cycle", "font-em-calc", "font-ic-calc", "unused-calc"]) {
+            const style = getComputedStyle(document.getElementById(id));
+            println(`${id}: ${style.fontSize}, ${style.getPropertyValue("--size")}`);
+        }
+        println(`font-em-calc width: ${getComputedStyle(document.getElementById("font-em-calc")).width}`);
     });
 </script>

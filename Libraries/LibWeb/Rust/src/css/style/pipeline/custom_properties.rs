@@ -9,14 +9,17 @@
 
 use super::super::custom_property_cascade::{
     PreparedCustomFunctions, SubstitutionAttributes, SubstitutionInputs, append_named_custom_property_reads,
-    engine_resolution_context, substitute_against_stores, value_calls_custom_functions, value_reads_attributes,
-    value_reads_conditions, value_reads_inherited_values, value_reads_substitution_subject,
+    engine_resolution_context, substitute_against_stores, substituted_tokens, value_calls_custom_functions,
+    value_reads_attributes, value_reads_conditions, value_reads_inherited_values, value_reads_substitution_subject,
 };
 use super::super::*;
 use crate::css::cascaded_properties::resolve_declared_custom_properties;
-use crate::css::custom_properties::{CustomPropertyFinalization, CustomPropertyStore};
+use crate::css::custom_properties::{
+    CustomFunctionRegistry, CustomPropertyFinalization, CustomPropertyStore, VarResolutionInputs,
+    custom_properties_a_substitution_reads, prepare_var_resolution_environment,
+};
 use crate::css::property_metadata::property_id as prop;
-use crate::css::style_value::RetainedStyleValueData;
+use crate::css::style_value::{RetainedStyleValueData, StyleValueData};
 use std::ffi::c_void;
 use std::sync::Arc;
 
@@ -64,6 +67,7 @@ impl SubstitutionCache {
 /// keys its random functions draw from, with the keys not drawn yet.
 struct RegisteredValueContext<'a, 'r> {
     length: &'a crate::css::style_compute::FfiLengthResolutionContext,
+    parent_font_lengths: Option<(&'a [usize], &'a crate::css::style_compute::FfiLengthResolutionContext)>,
     tree_counting: Option<(u64, u64)>,
     color_scheme: u8,
     node: StyleNodeID,
@@ -95,6 +99,7 @@ pub(in crate::css::style) struct CustomPropertyStores<'a> {
     pub(in crate::css::style) subject: &'a dyn SubstitutingSubject,
     pub(in crate::css::style) font_size_is_cyclic: bool,
     pub(in crate::css::style) line_height_is_cyclic: bool,
+    pub(super) resolves_parent_font_units: bool,
 }
 
 #[derive(Default)]
@@ -102,6 +107,7 @@ pub(super) struct FontUnitCycleResult {
     pub(super) font_size_is_cyclic: bool,
     pub(super) line_height_is_cyclic: bool,
     pub(super) cyclic_custom_properties: smallvec::SmallVec<[usize; 4]>,
+    pub(super) parent_font_custom_properties: smallvec::SmallVec<[usize; 4]>,
 }
 
 /// What a substitution reads of the element or pseudo-element it substitutes for,
@@ -141,8 +147,8 @@ pub(in crate::css::style) struct DrivenWithRegisteredProperties {
 /// https://drafts.css-houdini.org/css-properties-values-api-1/#calculation-of-computed-values
 /// A registered custom property computes against the element's own lengths, which the drive
 /// settles, so the longhands substitute its value as parsed, which computes the same against the
-/// same lengths. A random function in it draws its base value as it computes, which the longhands
-/// substituting it read: they drive again against the computed values.
+/// same lengths. Longhands drive again against the computed values if they read random base
+/// values or registered values that resolve against the parent's font.
 pub(in crate::css::style) fn drive_with_registered_properties<E>(
     mut drive: impl FnMut(Option<&HeldCustomProperties>) -> Result<DrivenWithRegisteredProperties, E>,
 ) -> Result<(super::compute::ComputedElement, Option<HeldCustomProperties>), E> {
@@ -183,6 +189,9 @@ impl RetainedState {
                 }
             }
             if cycles.cyclic_custom_properties.len() == previous_count {
+                if !cycles.font_size_is_cyclic {
+                    cycles.parent_font_custom_properties = detected.parent_font_custom_properties;
+                }
                 break;
             }
             let values = self.declared_custom_properties(
@@ -266,7 +275,7 @@ impl RetainedState {
         }
         let mut edges = vec![smallvec::SmallVec::<[usize; 4]>::new(); custom.len() + FIRST_CUSTOM];
         let mut reverse = edges.clone();
-        let mut add_edge = |from: usize, to: usize| {
+        let mut add_edge = |edges: &mut [smallvec::SmallVec<[usize; 4]>], from: usize, to: usize| {
             edges[from].push(to);
             reverse[to].push(from);
         };
@@ -280,28 +289,11 @@ impl RetainedState {
                 append_named_custom_property_reads(written.data(), &mut reads);
                 for name in reads.drain(..) {
                     if let Some(&to) = names.get(name.as_ref()) {
-                        add_edge(from, to);
+                        add_edge(&mut edges, from, to);
                     }
                 }
             }
         }
-        for (index, (name, _)) in custom.iter().enumerate() {
-            if let Some(entry) = custom_store.get(name.raw())
-                && registry.has_syntax(&entry.name)
-            {
-                let (font_size, line_height) = crate::css::style_compute::font_and_line_height_unit_dependencies(
-                    entry.value.data(),
-                    is_document_element,
-                );
-                if font_size {
-                    add_edge(index + FIRST_CUSTOM, FONT_SIZE);
-                }
-                if line_height {
-                    add_edge(index + FIRST_CUSTOM, LINE_HEIGHT);
-                }
-            }
-        }
-
         fn reachable(start: usize, graph: &[smallvec::SmallVec<[usize; 4]>]) -> Vec<bool> {
             let mut seen = vec![false; graph.len()];
             let mut pending = graph[start].clone();
@@ -313,10 +305,77 @@ impl RetainedState {
             seen
         }
 
+        let font_size_reads = reachable(FONT_SIZE, &edges);
+        let mut parent_font_candidates = smallvec::SmallVec::<[usize; 4]>::new();
+        for ((name, _), index) in custom.iter().zip(FIRST_CUSTOM..) {
+            if let Some(entry) = custom_store.get(name.raw())
+                && registry.has_syntax(&entry.name)
+            {
+                let deps = crate::css::style_compute::font_unit_dependencies(entry.value.data(), is_document_element);
+                // In font-size, lengths used only as inputs to number- or angle-producing
+                // math resolve against the parent's font, as the font-size calculation does.
+                if deps.font_metrics_in_math_inputs && font_size_reads[index] && !deps.font_size {
+                    parent_font_candidates.push(index);
+                } else if deps.font_size || deps.font_metrics_in_math_inputs {
+                    add_edge(&mut edges, index, FONT_SIZE);
+                }
+                if deps.line_height {
+                    add_edge(&mut edges, index, LINE_HEIGHT);
+                }
+            }
+        }
+
         let from_font_size = reachable(FONT_SIZE, &edges);
         let from_line_height = reachable(LINE_HEIGHT, &edges);
         let to_font_size = reachable(FONT_SIZE, &reverse);
         let to_line_height = reachable(LINE_HEIGHT, &reverse);
+        let mut parent_font_custom_properties = smallvec::SmallVec::new();
+        if !parent_font_candidates.is_empty() && !from_font_size[FONT_SIZE] {
+            // Fallbacks are edges for cycle detection, but an unused fallback does not
+            // make a custom property compute against the parent font.
+            let functions = CustomFunctionRegistry::empty();
+            let mut environment = prepare_var_resolution_environment(&[], &functions);
+            let media_environment = self.document_media.environment();
+            let inputs = VarResolutionInputs {
+                store: Some(custom_store),
+                inheritance_store: None,
+                registry: Some(registry),
+                parse_context: None,
+                media_environment: Some(&media_environment),
+                attribute_names_are_ascii_case_insensitive: false,
+                style_query_inputs: None,
+                style_query_base_url: None,
+            };
+            let mut pending = vec![FONT_SIZE];
+            let mut seen = vec![false; edges.len()];
+            while let Some(from) = pending.pop() {
+                let (name, written) = if from == FONT_SIZE {
+                    (
+                        ak::Utf16FlyString::from_utf8("font-size"),
+                        font_values[FONT_SIZE].expect("font-size declared a substitution"),
+                    )
+                } else {
+                    let (name, written) = &custom[from - FIRST_CUSTOM];
+                    (ak::Utf16FlyString::from_utf16(&name.to_utf16()), *written)
+                };
+                if let StyleValueData::Unresolved(value) = substituted_tokens(written.data()) {
+                    for read in custom_properties_a_substitution_reads(&inputs, &name, value, &mut environment) {
+                        if let Some(&to) = names.get(read.to_utf16().as_ref())
+                            && edges[from].contains(&to)
+                            && !std::mem::replace(&mut seen[to], true)
+                        {
+                            pending.push(to);
+                        }
+                    }
+                }
+            }
+            parent_font_custom_properties.extend(
+                parent_font_candidates
+                    .into_iter()
+                    .filter(|&index| seen[index])
+                    .map(|index| custom[index - FIRST_CUSTOM].0.raw()),
+            );
+        }
         let cyclic_custom_properties = custom
             .iter()
             .zip(FIRST_CUSTOM..)
@@ -329,6 +388,7 @@ impl RetainedState {
             font_size_is_cyclic: from_font_size[FONT_SIZE],
             line_height_is_cyclic: from_line_height[LINE_HEIGHT],
             cyclic_custom_properties,
+            parent_font_custom_properties,
         }
     }
 
@@ -393,11 +453,11 @@ impl RetainedState {
     /// declarations `cascaded` name a custom property registered with a syntax: the store
     /// `custom_property_store` resolves, with each such value computed against the element's
     /// own lengths, place among its siblings and color scheme, as its computed value is. What
-    /// those values read joins what `computed` reads. Answers the store with whether its values
-    /// drew random base values, which the element's longhands substituting them read. None where
+    /// those values read joins what `computed` reads. Answers the store with whether the longhands
+    /// need to substitute it again. None where
     /// they name no such property, and the element holds the store it substituted against.
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::css::style) fn registered_custom_property_store(
+    pub(super) fn registered_custom_property_store(
         &self,
         node: StyleNodeID,
         parent_store: Option<&Arc<CustomPropertyStore>>,
@@ -406,7 +466,7 @@ impl RetainedState {
         computed: &mut super::compute::ComputedElement,
         subject: &dyn SubstitutingSubject,
         random_requests: &mut Vec<super::random_bases::RandomBaseRequest>,
-        cyclic_properties: &[usize],
+        cycles: &FontUnitCycleResult,
     ) -> Option<(Option<Arc<CustomPropertyStore>>, bool)> {
         let inputs = &self.document_style_computation_inputs;
         let registry = inputs.custom_property_registry();
@@ -418,7 +478,7 @@ impl RetainedState {
         {
             return None;
         }
-        let values = self.declared_custom_properties(parent_store, cascaded, cyclic_properties)?;
+        let values = self.declared_custom_properties(parent_store, cascaded, &cycles.cyclic_custom_properties)?;
         if values.is_empty() {
             return Some((parent_store.cloned(), false));
         }
@@ -431,6 +491,13 @@ impl RetainedState {
         // element's own lengths read only where its longhands use one.
         let mut length = computed.length;
         subject.apply_container_unit_bases(&mut length);
+        let parent_font_length = computed.parent_font_metrics.map(|(font_metrics, viewport_dependent)| {
+            crate::css::style_compute::FfiLengthResolutionContext {
+                font_metrics,
+                font_metrics_depend_on_viewport_metrics: viewport_dependent,
+                ..length
+            }
+        });
         let random_requests = std::cell::RefCell::new(random_requests);
         let drew_random_base_values = std::cell::Cell::new(false);
         let (store, reads) = self.resolve_custom_property_store(
@@ -439,6 +506,9 @@ impl RetainedState {
             values,
             Some(RegisteredValueContext {
                 length: &length,
+                parent_font_lengths: parent_font_length
+                    .as_ref()
+                    .map(|length| (&cycles.parent_font_custom_properties[..], length)),
                 tree_counting,
                 color_scheme,
                 node,
@@ -449,7 +519,7 @@ impl RetainedState {
                 .iter()
                 .any(|(_, value, _)| value_reads_substitution_subject(value.data()))
                 .then_some(subject),
-            cyclic_properties,
+            &cycles.cyclic_custom_properties,
         );
         // A value reading the element's place among its siblings or its containers is the
         // element's alone.
@@ -473,7 +543,7 @@ impl RetainedState {
             self.store_resolving_to_the_same_values(target, pseudo, &store)
                 .unwrap_or(store)
         });
-        Some((store, drew_random_base_values.get()))
+        Some((store, drew_random_base_values.get() || parent_font_length.is_some()))
     }
 
     /// The engine: the custom properties `cascaded` declares over the store its element's parent
@@ -588,6 +658,7 @@ impl RetainedState {
         let finalization = CustomPropertyFinalization {
             cyclic_properties,
             length: computed.as_ref().map(|context| context.length),
+            parent_font_lengths: computed.as_ref().and_then(|context| context.parent_font_lengths),
             tree_counting: computed.as_ref().and_then(|context| context.tree_counting),
             random_base_values: &[],
             color_scheme: computed.as_ref().map_or(0, |context| context.color_scheme),

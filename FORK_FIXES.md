@@ -1091,6 +1091,11 @@ Status tags:
 - **Why it existed**: The custom-property resolver detected substitution cycles but did not track registered lengths' dependencies on font size and line height.
 - **Fix**: Detect cycles through the font properties and resolve cyclic declarations as invalid at computed-value time, preserving typed initial or inherited values and normal `var()` fallbacks for declarations outside the cycle.
 
+### Resolve registered font-size math inputs against the parent font *(Active; PR pending)*
+- **Issue**: A registered calculation such as `calc(1px * tan(atan2(1em, 1px)))` was treated as cyclic when used for `font-size`.
+- **Why it existed**: Cycle detection treated font-relative inputs to number- or angle-producing math the same as font-relative lengths in the result.
+- **Fix**: Use the parent font for those math inputs when feeding `font-size`, while retaining cycles for relative lengths that feed back into the font or line height.
+
 ### [PR #311](https://github.com/geartentomushi/ladybird/pull/311) — Preserve computed CSS background longhand lists *(Active)*
 - **Issue**: `getComputedStyle()` reported extra or missing values for background settings when their lists were shorter or longer than the image list. Explicitly inheriting a list could also lose entries.
 - **Why it existed**: Ladybird matched those lists to the image count before storing the computed style.

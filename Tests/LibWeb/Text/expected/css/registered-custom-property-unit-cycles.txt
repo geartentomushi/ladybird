@@ -3,3 +3,8 @@ font-control: 32px, 32px
 line-cycle: normal, 8px
 line-control: 40px, 40px
 fallback-cycle: 20px, normal, 12px
+font-length-calc-cycle: 20px, 8px
+font-em-calc: 40px, 40px
+font-ic-calc: 40px, 40px
+unused-calc: 12px, 24px
+font-em-calc width: 40px

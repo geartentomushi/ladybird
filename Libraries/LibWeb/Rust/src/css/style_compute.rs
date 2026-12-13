@@ -1272,32 +1272,52 @@ pub(crate) fn font_metric_length_reads(value: &StyleValueData) -> (bool, bool) {
     reads
 }
 
-pub(crate) fn font_and_line_height_unit_dependencies(value: &StyleValueData, is_root: bool) -> (bool, bool) {
+#[derive(Default)]
+pub(crate) struct FontUnitDependencies {
+    pub(crate) font_size: bool,
+    pub(crate) line_height: bool,
+    pub(crate) font_metrics_in_math_inputs: bool,
+}
+
+pub(crate) fn font_unit_dependencies(value: &StyleValueData, is_root: bool) -> FontUnitDependencies {
     use crate::css::calc::{CalcNode, CalcNumericValue};
 
-    fn read_unit(unit: u8, is_root: bool, deps: &mut (bool, bool)) {
+    fn read_unit(unit: u8, is_root: bool, math_input: bool, deps: &mut FontUnitDependencies) {
         if let Some(LengthUnitKind::FontRelative { metric, root }) = length_unit_kinds().get(usize::from(unit))
             && (!root || is_root)
         {
-            deps.0 = true;
-            deps.1 |= matches!(metric, FontMetricSelector::LineHeight);
+            let line_height = matches!(metric, FontMetricSelector::LineHeight);
+            if math_input && !root && !line_height {
+                deps.font_metrics_in_math_inputs = true;
+            } else {
+                deps.font_size = true;
+                deps.line_height |= line_height;
+            }
         }
     }
-    fn read_calculation(node: &CalcNode, is_root: bool, deps: &mut (bool, bool)) {
+    fn read_calculation(node: &CalcNode, is_root: bool, math_input: bool, deps: &mut FontUnitDependencies) {
         if let CalcNode::Numeric(CalcNumericValue::Length { unit, .. }) = node {
-            read_unit(*unit, is_root, deps);
+            read_unit(*unit, is_root, math_input, deps);
         }
-        node.for_each_child(&mut |child| read_calculation(child, is_root, deps));
+        // These functions consume lengths to return a number or angle, rather than a length.
+        let math_input = math_input
+            || matches!(
+                node,
+                CalcNode::Atan2 { .. } | CalcNode::Sign(..) | CalcNode::Progress { .. }
+            );
+        node.for_each_child(&mut |child| read_calculation(child, is_root, math_input, deps));
     }
-    fn read(value: &StyleValueData, is_root: bool, deps: &mut (bool, bool)) {
+    fn read(value: &StyleValueData, is_root: bool, deps: &mut FontUnitDependencies) {
         match value {
-            StyleValueData::Length { unit, .. } => read_unit(*unit, is_root, deps),
-            StyleValueData::Calculated(payload) => read_calculation(payload.rust_calculation.node(), is_root, deps),
+            StyleValueData::Length { unit, .. } => read_unit(*unit, is_root, false, deps),
+            StyleValueData::Calculated(payload) => {
+                read_calculation(payload.rust_calculation.node(), is_root, false, deps);
+            }
             _ => {}
         }
         value.for_each_child(&mut |child| read(child, is_root, deps));
     }
-    let mut deps = (false, false);
+    let mut deps = FontUnitDependencies::default();
     read(value, is_root, &mut deps);
     deps
 }
@@ -3276,7 +3296,7 @@ impl DriveZoom {
     }
 }
 
-fn scale_font_metrics(metrics: FfiFontMetrics, factor: f64) -> FfiFontMetrics {
+pub(crate) fn scale_font_metrics(metrics: FfiFontMetrics, factor: f64) -> FfiFontMetrics {
     FfiFontMetrics {
         font_size: metrics.font_size * factor,
         x_height: metrics.x_height * factor,
@@ -7902,6 +7922,7 @@ fn finish_animation_sample(
     let finalization = crate::css::custom_properties::CustomPropertyFinalization {
         cyclic_properties: &[],
         length: Some(&length_contexts.remaining),
+        parent_font_lengths: None,
         tree_counting: sibling_position.map(|(count, index)| (u64::from(count), u64::from(index))),
         random_base_values: &random_base_values,
         color_scheme: u8::try_from(table.effective_color_scheme())

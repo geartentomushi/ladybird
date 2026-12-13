@@ -616,6 +616,7 @@ impl CustomPropertyRegistry {
 pub(crate) struct CustomPropertyFinalization<'a> {
     pub(crate) cyclic_properties: &'a [usize],
     pub(crate) length: Option<&'a crate::css::style_compute::FfiLengthResolutionContext>,
+    pub(crate) parent_font_lengths: Option<(&'a [usize], &'a crate::css::style_compute::FfiLengthResolutionContext)>,
     pub(crate) tree_counting: Option<(u64, u64)>,
     pub(crate) random_base_values: &'a [crate::css::style_compute::FfiRandomBaseValue],
     /// A PreferredColorScheme code.
@@ -853,6 +854,10 @@ impl CustomPropertyRegistry {
         };
         let dependencies = crate::css::style_compute::collect_external_value_dependencies(parsed.data());
         let random_base_values = random_base_values_for_registered_value(parsed.data(), finalization);
+        let length = finalization
+            .parent_font_lengths
+            .filter(|(names, _)| names.contains(&name_raw))
+            .map_or(length, |(_, parent_font_length)| parent_font_length);
         let context = crate::css::absolutize::AbsolutizationContext {
             length,
             scheme: Some(finalization.color_scheme),
