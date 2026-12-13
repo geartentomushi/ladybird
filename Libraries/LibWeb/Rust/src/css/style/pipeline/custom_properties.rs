@@ -315,6 +315,12 @@ impl RetainedState {
         }
 
         let font_size_reads = reachable(FONT_SIZE, &edges);
+        // Conditional shorthand substitution reports reads for the entire shorthand, not
+        // just the resulting font-size. Keep its existing static cycle analysis.
+        let font_size_has_parent_font_candidates = font_values[FONT_SIZE].is_some_and(|written| {
+            !matches!(written.data(), StyleValueData::PendingSubstitution { .. })
+                || !value_reads_conditions(written.data())
+        });
         let mut parent_font_candidates = smallvec::SmallVec::<[usize; 4]>::new();
         for ((name, _), index) in custom.iter().zip(FIRST_CUSTOM..) {
             if let Some(entry) = custom_store.get(name.raw())
@@ -323,7 +329,7 @@ impl RetainedState {
                 let deps = crate::css::style_compute::font_unit_dependencies(entry.value.data(), is_document_element);
                 // In font-size, lengths used only as inputs to number- or angle-producing
                 // math resolve against the parent's font, as the font-size calculation does.
-                if deps.font_metrics_in_math_inputs && !deps.font_size && font_values[FONT_SIZE].is_some() {
+                if deps.font_metrics_in_math_inputs && !deps.font_size && font_size_has_parent_font_candidates {
                     parent_font_candidates.push(index);
                 } else if deps.font_size || deps.font_metrics_in_math_inputs {
                     add_edge(&mut edges, index, FONT_SIZE);

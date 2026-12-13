@@ -10,3 +10,4 @@ unused-calc: 12px, 24px
 font-em-calc width: 40px
 conditional-calc: 40px, 40px
 conditional-unused: 12px, 24px
+conditional-line-height: 12px, 24px, 24px

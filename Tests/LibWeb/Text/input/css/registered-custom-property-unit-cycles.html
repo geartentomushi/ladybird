@@ -33,6 +33,11 @@
         font-size: if(media(max-width: 0px): var(--size); else: 12px);
     }
 
+    #conditional-line-height {
+        --size: calc(2px * tan(atan2(1em, 1px)));
+        font: if(media(min-width: 1px): 12px / var(--size) sans-serif; else: 12px sans-serif);
+    }
+
     #line-cycle, #line-control {
         line-height: var(--size, 42px);
     }
@@ -66,6 +71,7 @@
     <div id="unused-calc"></div>
     <div id="conditional-calc"></div>
     <div id="conditional-unused"></div>
+    <div id="conditional-line-height"></div>
 </div>
 <script src="../include.js"></script>
 <script>
@@ -90,5 +96,7 @@
             const style = getComputedStyle(document.getElementById(id));
             println(`${id}: ${style.fontSize}, ${style.getPropertyValue("--size")}`);
         }
+        const lineHeight = getComputedStyle(document.getElementById("conditional-line-height"));
+        println(`conditional-line-height: ${lineHeight.fontSize}, ${lineHeight.lineHeight}, ${lineHeight.getPropertyValue("--size")}`);
     });
 </script>
