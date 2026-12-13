@@ -325,6 +325,7 @@ struct SelectorParser<'a> {
     pseudo_class_context: Vec<PseudoClassType>,
     nesting_limit_exceeded: bool,
     compound_pseudo_element: Option<PseudoElementType>,
+    inside_part_pseudo_class: bool,
     bare_current_allowed: bool,
     /// A reference to each name the parse interned, which keeps its atom live until the selector
     /// naming it leases it.
@@ -339,9 +340,14 @@ impl<'a> SelectorParser<'a> {
             pseudo_class_context: Vec::new(),
             nesting_limit_exceeded: false,
             compound_pseudo_element: None,
+            inside_part_pseudo_class: false,
             bare_current_allowed: false,
             names: std::cell::RefCell::default(),
         }
+    }
+
+    fn is_after_part(&self) -> bool {
+        self.compound_pseudo_element == Some(PseudoElementType::Part) || self.inside_part_pseudo_class
     }
 
     /// The process style atom of the name `value` spells.
@@ -473,6 +479,9 @@ impl<'a> SelectorParser<'a> {
             compounds.push(compound);
         }
         if !stream.is_empty() {
+            return Err(());
+        }
+        if self.inside_part_pseudo_class && compounds.len() > 1 {
             return Err(());
         }
 
@@ -817,6 +826,9 @@ impl<'a> SelectorParser<'a> {
             return Err(());
         }
         let (pseudo_class, function_values) = Self::pseudo_class_named(stream.next().ok_or(())?)?;
+        if self.is_after_part() && is_disallowed_after_part(pseudo_class) {
+            return Err(());
+        }
         let Some(function_values) = function_values else {
             if !pseudo_class.metadata().is_valid_as_identifier {
                 return Err(());
@@ -850,9 +862,16 @@ impl<'a> SelectorParser<'a> {
             &mut self.bare_current_allowed,
             pseudo_class == PseudoClassType::Not && self.compound_pseudo_element == Some(PseudoElementType::SearchText),
         );
+        let enter_part_pseudo_class = self.is_after_part()
+            && matches!(
+                pseudo_class,
+                PseudoClassType::Is | PseudoClassType::Not | PseudoClassType::Where
+            );
+        let inside_part_pseudo_class = std::mem::replace(&mut self.inside_part_pseudo_class, enter_part_pseudo_class);
         self.pseudo_class_context.push(pseudo_class);
         let result = self.parse_pseudo_class_function(pseudo_class, metadata.parameter_type, function_values);
         self.pseudo_class_context.pop();
+        self.inside_part_pseudo_class = inside_part_pseudo_class;
         self.bare_current_allowed = bare_current_allowed;
         result.map(SimpleSelector::PseudoClass)
     }
@@ -1216,6 +1235,17 @@ impl<'a> SelectorParser<'a> {
             {
                 return Err(());
             }
+            if self.inside_part_pseudo_class && !matches!(simple_selector, SimpleSelector::PseudoClass(_)) {
+                return Err(());
+            }
+            if self.compound_pseudo_element == Some(PseudoElementType::Part)
+                && !matches!(
+                    simple_selector,
+                    SimpleSelector::PseudoClass(_) | SimpleSelector::PseudoElement(_)
+                )
+            {
+                return Err(());
+            }
             if let SimpleSelector::PseudoElement(pseudo_element) = &simple_selector {
                 self.compound_pseudo_element = Some(pseudo_element.pseudo_element);
             }
@@ -1254,6 +1284,30 @@ impl<'a> SelectorParser<'a> {
         }
         combinator
     }
+}
+
+// https://drafts.csswg.org/css-shadow-1/#part
+// ::part() cannot be followed by structural pseudo-classes or any other pseudo-classes that match based on tree
+// information rather than local element information.
+fn is_disallowed_after_part(pseudo_class: PseudoClassType) -> bool {
+    matches!(
+        pseudo_class,
+        PseudoClassType::Empty
+            | PseudoClassType::FirstChild
+            | PseudoClassType::FirstOfType
+            | PseudoClassType::Has
+            | PseudoClassType::Host
+            | PseudoClassType::LastChild
+            | PseudoClassType::LastOfType
+            | PseudoClassType::NthChild
+            | PseudoClassType::NthLastChild
+            | PseudoClassType::NthLastOfType
+            | PseudoClassType::NthOfType
+            | PseudoClassType::OnlyChild
+            | PseudoClassType::OnlyOfType
+            | PseudoClassType::Root
+            | PseudoClassType::Scope
+    )
 }
 
 fn contains_pseudo_element(selector: &CompiledSelector) -> bool {
@@ -1789,5 +1843,101 @@ mod tests {
                 .encode_utf16()
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn part_pseudo_class_restrictions() {
+        let parse_standard = |source: &str| {
+            let units: Vec<_> = source.encode_utf16().collect();
+            parse_selector_list(
+                TokenizerInput::Utf16(&units),
+                &[],
+                SelectorType::Standalone,
+                SelectorParsingMode::Standard,
+            )
+        };
+
+        for valid in [
+            "::part(mypart):hover",
+            "::part(mypart):focus",
+            "::part(mypart):active",
+            "::part(mypart):disabled",
+            "::part(mypart):checked",
+            "::part(mypart):lang(en)",
+            "::part(mypart):dir(ltr)",
+            "::part(mypart):state(mystate)",
+            "::part(mypart):not(:hover)",
+            "::part(mypart):is(:hover)",
+            "::part(mypart):where(:hover)",
+            "::part(mypart)::before",
+            "::part(mypart):hover::before",
+            "::part(mypart)::view-transition-group(*):only-child",
+            "div:first-child::part(mypart):hover",
+            "div:not(:first-child)::part(mypart)",
+        ] {
+            let parsed = parse_standard(valid).unwrap_or_else(|()| panic!("expected valid selector: {valid}"));
+            assert!(
+                !parsed
+                    .selectors
+                    .iter()
+                    .any(super::super::selector_operations::contains_unsupported_selector),
+                "expected supported selector: {valid}"
+            );
+        }
+
+        for invalid in [
+            "::part(mypart):empty",
+            "::part(mypart):first-child",
+            "::part(mypart):first-of-type",
+            "::part(mypart):last-child",
+            "::part(mypart):last-of-type",
+            "::part(mypart):nth-child(1)",
+            "::part(mypart):nth-last-child(1)",
+            "::part(mypart):nth-last-of-type(1)",
+            "::part(mypart):nth-of-type(1)",
+            "::part(mypart):only-child",
+            "::part(mypart):only-of-type",
+            "::part(mypart):root",
+            "::part(mypart):host",
+            "::part(mypart):host(.a)",
+            "::part(mypart):has(p)",
+            "::part(mypart):has(:hover)",
+            "::part(mypart):scope",
+            "::part(mypart):not(:first-child)",
+            "::part(mypart):not(:not(:first-child))",
+            "::part(mypart):not(.foo)",
+            "::part(mypart):not(div)",
+            "::part(mypart):not([attr='value'])",
+            "::part(mypart):not(:hover > :focus)",
+            "::part(mypart):is(:hover):first-child",
+            "::part(mypart).foo",
+            "::part(mypart)#id",
+            "::part(mypart)[attr='value']",
+        ] {
+            assert!(parse_standard(invalid).is_err(), "expected invalid selector: {invalid}");
+        }
+
+        for forgiving_invalid in [
+            "::part(mypart):is(:first-child)",
+            "::part(mypart):where(:first-child)",
+            "::part(mypart):is(ul)",
+            "::part(mypart):is(nav ul)",
+            "::part(mypart):where(ul)",
+            "::part(mypart):where(nav ul)",
+            "::part(mypart):is([attr='value'])",
+            "::part(mypart):where([attr='value'])",
+            "::part(mypart):is(:hover > :focus)",
+            "::part(mypart):not(:is(:first-child))",
+        ] {
+            let parsed = parse_standard(forgiving_invalid)
+                .unwrap_or_else(|()| panic!("expected forgiving selector to parse: {forgiving_invalid}"));
+            assert!(
+                parsed
+                    .selectors
+                    .iter()
+                    .any(super::super::selector_operations::contains_unsupported_selector),
+                "expected forgiving selector to contain unsupported inner selector: {forgiving_invalid}"
+            );
+        }
     }
 }

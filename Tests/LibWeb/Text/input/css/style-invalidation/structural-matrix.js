@@ -1656,57 +1656,6 @@ const descendantLanguageMutationCases = [
 
 const partChildMutationCases = [
     {
-        name: "::part():empty becomes false after element append",
-        selector: ":empty",
-        initial: true,
-        after: false,
-        mutate: subject => subject.appendChild(makeElement("span")),
-    },
-    {
-        name: "::part():empty becomes false after textContent",
-        selector: ":empty",
-        initial: true,
-        after: false,
-        mutate: subject => (subject.textContent = "text"),
-    },
-    {
-        name: "::part():is(:empty) becomes false after element append",
-        selector: ":is(:empty)",
-        initial: true,
-        after: false,
-        mutate: subject => subject.appendChild(makeElement("span")),
-    },
-    {
-        name: "::part():where(:empty) becomes false after element append",
-        selector: ":where(:empty)",
-        initial: true,
-        after: false,
-        mutate: subject => subject.appendChild(makeElement("span")),
-    },
-    {
-        name: "::part():not(:empty) becomes true after textContent",
-        selector: ":not(:empty)",
-        initial: false,
-        after: true,
-        mutate: subject => (subject.textContent = "text"),
-    },
-    {
-        name: "::part():empty becomes true after child removal",
-        selector: ":empty",
-        initial: false,
-        after: true,
-        setup: subject => subject.appendChild(makeElement("span")),
-        mutate: subject => subject.firstChild.remove(),
-    },
-    {
-        name: "::part():empty becomes true after replaceChildren",
-        selector: ":empty",
-        initial: false,
-        after: true,
-        setup: subject => subject.appendChild(makeElement("span")),
-        mutate: subject => subject.replaceChildren(),
-    },
-    {
         name: "::part():dir(rtl) after dir=auto text mutation",
         selector: ":dir(rtl)",
         initial: false,
@@ -1718,102 +1667,6 @@ const partChildMutationCases = [
         mutate: subject => (subject.firstChild.data = "א"),
     },
 ];
-
-partChildMutationCases.push(
-    {
-        name: "::part():has(.hit) after direct child append",
-        selector: ":has(.hit)",
-        initial: false,
-        after: true,
-        mutate: subject => subject.appendChild(makeElement("span", { className: "hit" })),
-    },
-    {
-        name: "::part():has(> .hit) after direct child append",
-        selector: ":has(> .hit)",
-        initial: false,
-        after: true,
-        mutate: subject => subject.appendChild(makeElement("span", { className: "hit" })),
-    },
-    {
-        name: "::part():has(.outer .middle .hit) after deep child append",
-        selector: ":has(.outer .middle .hit)",
-        initial: false,
-        after: true,
-        mutate: appendHitDescendant,
-    },
-    {
-        name: "::part():has(.hit + .after) after adjacent sibling append",
-        selector: ":has(.hit + .after)",
-        initial: false,
-        after: true,
-        setup: subject => subject.appendChild(makeElement("span", { className: "hit" })),
-        mutate: subject => subject.appendChild(makeElement("span", { className: "after" })),
-    },
-    {
-        name: "::part():has(.hit ~ .after) after indirect sibling append",
-        selector: ":has(.hit ~ .after)",
-        initial: false,
-        after: true,
-        setup: subject => subject.appendChild(makeElement("span", { className: "hit" })),
-        mutate: subject => {
-            subject.appendChild(makeElement("span"));
-            subject.appendChild(makeElement("span", { className: "after" }));
-        },
-    },
-    {
-        name: "::part():has(rect.hit) after SVG child append",
-        selector: ":has(rect.hit)",
-        initial: false,
-        after: true,
-        mutate: appendSvgHit,
-    },
-    {
-        name: "::part():has(.hit:first-child) after prepend",
-        selector: ":has(.hit:first-child)",
-        initial: false,
-        after: true,
-        setup: subject => subject.appendChild(makeElement("span")),
-        mutate: subject => subject.prepend(makeElement("span", { className: "hit" })),
-    },
-    {
-        name: "::part():has(.hit:last-child) becomes false after trailing sibling append",
-        selector: ":has(.hit:last-child)",
-        initial: true,
-        after: false,
-        setup: subject => subject.appendChild(makeElement("span", { className: "hit" })),
-        mutate: subject => subject.appendChild(makeElement("span")),
-    },
-    {
-        name: "::part():not(:has(.hit)) becomes false after child append",
-        selector: ":not(:has(.hit))",
-        initial: true,
-        after: false,
-        mutate: subject => subject.appendChild(makeElement("span", { className: "hit" })),
-    },
-    {
-        name: "::part():has(:is(.hit, [data-hit])) after child append",
-        selector: ":has(:is(.hit, [data-hit]))",
-        initial: false,
-        after: true,
-        mutate: subject => subject.appendChild(makeElement("span", { attributes: { "data-hit": "" } })),
-    },
-    {
-        name: "::part():has(.hit) becomes false after child removal",
-        selector: ":has(.hit)",
-        initial: true,
-        after: false,
-        setup: subject => subject.appendChild(makeElement("span", { className: "hit" })),
-        mutate: subject => subject.firstChild.remove(),
-    },
-    {
-        name: "::part():has(.hit) after replaceChildren",
-        selector: ":has(.hit)",
-        initial: false,
-        after: true,
-        setup: subject => subject.appendChild(makeElement("span")),
-        mutate: subject => subject.replaceChildren(makeElement("span", { className: "hit" })),
-    }
-);
 
 const formChildMutationCases = [
     {
@@ -2537,14 +2390,15 @@ function runNestedSlotPartCase() {
 
         const outerShadowRoot = outerHost.attachShadow({ mode: "open" });
         outerShadowRoot.appendChild(innerHost);
-        addStyle(outerShadowRoot, `x-host::part(foo):not(:empty)::before { ${MATCH_DECLARATION} }`);
+        addStyle(outerShadowRoot, `x-host::part(foo):dir(rtl)::before { ${MATCH_DECLARATION} }`);
 
         const innerShadowRoot = innerHost.attachShadow({ mode: "open" });
-        const partSlot = makeElement("slot", { className: "subject", attributes: { part: "foo" } });
+        const partSlot = makeElement("slot", { className: "subject", attributes: { part: "foo", dir: "auto" } });
+        partSlot.textContent = "a";
         innerShadowRoot.appendChild(partSlot);
 
         assertEqual("nested slot part initial", readProbe(partSlot, "::before"), BASE);
-        partSlot.appendChild(makeElement("span"));
+        partSlot.firstChild.data = "א";
         assertEqual("nested slot part after mutation", readProbe(partSlot, "::before"), MATCH);
         printPass("combined topology: ancestor shadow exposes part slot with generated pseudo-element");
     } finally {

@@ -1055,6 +1055,10 @@ Status tags:
 - **Why it existed**: Ladybird matched those lists to the image count before storing the computed style.
 - **Fix**: Keep the original list lengths in computed style. When painting, continue to repeat short lists and ignore extra entries according to the image count.
 
+### [PR #309](https://github.com/geartentomushi/ladybird/pull/309) — Reject structural and tree-based pseudo-classes after `::part()` *(Active)*
+- **Issue**: CSS selectors such as `::part(mypart):first-child`, `::part(mypart):has(p)`, and `::part(mypart):not(:first-child)` were accepted instead of rejected, and forgiving `:is()` / `:where()` selectors containing disallowed inner selectors after `::part()` reported `CSS.supports()` as true.
+- **Why it existed**: The Rust selector parser allowed any pseudo-class after `::part()` without checking CSS Shadow Parts Level 1 restrictions on structural and tree-information pseudo-classes or propagating `::part()` context into nested `:not()`, `:is()`, and `:where()` arguments.
+- **Fix**: Reject tree-structural and tree-information pseudo-classes (`:empty`, `:first-child`, `:first-of-type`, `:last-child`, `:last-of-type`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:root`, `:host`, `:has()`, `:scope`) and non-pseudo-class simple selectors after `::part()` and inside nested `:not()`, `:is()`, and `:where()` arguments, while keeping local state pseudo-classes (`:hover`, `:focus`, `:dir()`, `:lang()`, `:state()`, etc.) valid and preserving forgiving `:is()`/`:where()` parsing.
 ### [PR #305](https://github.com/geartentomushi/ladybird/pull/305) — Support singular `position-visibility` keywords *(Active)*
 - **Issue**: CSS declarations and Typed OM rejected `anchor-valid` and `anchor-visible`, and computed style returned the obsolete plural default.
 - **Why it existed**: The property grammar and parser still used the old plural spellings.
