@@ -217,7 +217,7 @@ Status tags:
 
 ## Layout & Rendering
 
-### Position absolutely positioned boxes when opposing insets cross *(Active; PR pending)*
+### [PR #316](https://github.com/geartentomushi/ladybird/pull/316) — Position absolutely positioned boxes when opposing insets cross *(Active)*
 - **Issue**: A box could shrink too far or move to the wrong spot when its opposing insets left less than zero space.
 - **Why it existed**: Layout used the negative space to size the box and resolve margins, and aligned the box against edges that had crossed.
 - **Fix**: Use zero space before resolving sizes and margins, and move the weaker edge to the stronger edge for placement. The stronger edge follows the containing block's writing mode and direction.
