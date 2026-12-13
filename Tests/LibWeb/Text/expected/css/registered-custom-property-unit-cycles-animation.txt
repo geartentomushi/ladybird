@@ -2,6 +2,3 @@ base: 20px, normal
 unrelated: 20px, normal
 samples: 1, 1
 animated: 32px, 32px
-branch base: 12px, 24px, 24px
-branch animated: 40px, 40px, 40px
-branch restored: 12px, 24px, 24px

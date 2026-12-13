@@ -1440,7 +1440,7 @@ impl<'a> Scratch<'a> {
             .custom_winners
             .iter()
             .any(|(_, value, _)| value_reads_substitution_subject(value.data()));
-        let Some((custom_properties, mut cycles)) = state.custom_property_store_with_font_unit_cycles(
+        let Some((custom_properties, cycles)) = state.custom_property_store_with_font_unit_cycles(
             inherited.handed_down.as_ref(),
             inherited.held.as_ref(),
             &self.cascade,
@@ -1457,20 +1457,6 @@ impl<'a> Scratch<'a> {
         // The pseudo-element's other properties substitute the animated values of its custom
         // properties, which the host sampled over the environment it holds, as an element's do.
         let sampled_custom_properties = context.records.sampled_pseudo_element_custom_properties(node, kind);
-        if cycles.has_parent_font_candidates
-            && let Some(sampled) = &sampled_custom_properties
-        {
-            let overlay = sampled.animation_overlay_over(custom_properties.as_ref());
-            cycles.parent_font_custom_properties = state
-                .detect_font_unit_cycles(
-                    &self.cascade,
-                    &subject,
-                    Some(&overlay),
-                    inherited.held.as_deref(),
-                    false,
-                )
-                .parent_font_custom_properties;
-        }
         let sampled_overrides_cycle = sampled_custom_properties.as_ref().is_some_and(|overlay| {
             cycles
                 .cyclic_custom_properties
@@ -1901,7 +1887,7 @@ impl<'a> Scratch<'a> {
             .custom_winners
             .iter()
             .any(|(_, value, _)| value_reads_substitution_subject(value.data()));
-        let Some((custom_properties, mut cycles)) = state.custom_property_store_with_font_unit_cycles(
+        let Some((custom_properties, cycles)) = state.custom_property_store_with_font_unit_cycles(
             parent_store.as_deref(),
             parent_held.as_deref(),
             &self.cascade,
@@ -1918,15 +1904,6 @@ impl<'a> Scratch<'a> {
         // the element's own custom properties, they lie over what it resolved, and the host
         // samples its animations over the record the pass installs.
         let sampled_custom_properties = context.records.sampled_custom_properties(node).flatten();
-        let inheritance_store = parent_held.as_deref().or(parent_store.as_deref()).map(Arc::as_ref);
-        if cycles.has_parent_font_candidates
-            && let Some(sampled) = &sampled_custom_properties
-        {
-            let overlay = sampled.animation_overlay_over(custom_properties.as_ref());
-            cycles.parent_font_custom_properties = state
-                .detect_font_unit_cycles(&self.cascade, &subject, Some(&overlay), inheritance_store, is_root)
-                .parent_font_custom_properties;
-        }
         let sampled_overrides_cycle = sampled_custom_properties.as_ref().is_some_and(|overlay| {
             cycles
                 .cyclic_custom_properties
@@ -1964,7 +1941,13 @@ impl<'a> Scratch<'a> {
                 .as_ref()
                 .map(|sampled| sampled.animation_overlay_over(substituted.as_ref()));
             let sampled_cycles = sampled.as_deref().filter(|_| sampled_overrides_cycle).map(|store| {
-                state.detect_font_unit_cycles(&self.cascade, &subject, Some(store), inheritance_store, is_root)
+                state.detect_font_unit_cycles(
+                    &self.cascade,
+                    &subject,
+                    Some(store),
+                    parent_held.as_deref().or(parent_store.as_deref()).map(Arc::as_ref),
+                    is_root,
+                )
             });
             let active_cycles = sampled_cycles.as_ref().unwrap_or(&cycles);
             let driven = state.drive_element(
