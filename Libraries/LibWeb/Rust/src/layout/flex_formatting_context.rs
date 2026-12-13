@@ -4999,12 +4999,12 @@ impl<'pass> FlexFormattingContext<'pass> {
             self.flex_lines.first()
         };
         if incoming_pending.is_none()
-            && let Some(available) = items_available
+            && let Some(available) = available
             && let Some(first_line) = block_start_line
         {
             let first_line_has_unbreakable_overflow = first_line.items.iter().any(|item_index| {
                 let node = self.flex_items[item_index].box_;
-                if self.row_flex_item_can_break_inside(node) {
+                if !fragmentainer.row_flex_forced_breaks_only && self.row_flex_item_can_break_inside(node) {
                     return false;
                 }
                 let item_cells = &self.flex_item_details[item_index].cells;
@@ -5015,7 +5015,10 @@ impl<'pass> FlexFormattingContext<'pass> {
                 .min(block_size);
                 item_bottom > available
             });
-            if first_line_has_unbreakable_overflow {
+            if first_line_has_unbreakable_overflow
+                && (!fragmentainer.row_flex_forced_breaks_only
+                    || (fragmentainer.has_content_before_root && fragmentainer.request_early_break_before(run.box_)))
+            {
                 restore_item_offsets(self);
                 return false;
             }

@@ -6256,6 +6256,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                     space.honors_forced_breaks =
                         fragmentainer.honors_forced_breaks && self.row_flex_can_break_inside(node);
                     space.row_flex_forced_breaks_only = row_forced_breaks_only;
+                    space.allows_early_break_requests =
+                        row_forced_breaks_only && fragmentainer.allows_early_break_requests;
                     space.is_multicol_child = multicol;
                     let mut cells = cells;
                     if let Some(
@@ -6302,6 +6304,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                         block_container.percentage_block_insets_have_definite_basis,
                         kind,
                     );
+                    if row_forced_breaks_only && outcome.needs_early_break_before == Some(node) {
+                        fragmentainer.request_early_break_before(node);
+                    }
                     let detached = if outcome.flow_root_box_ended {
                         outcome.outgoing.take()
                     } else if block_container.node == self.run.box_ {

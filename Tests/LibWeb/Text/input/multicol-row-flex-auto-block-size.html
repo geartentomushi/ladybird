@@ -59,5 +59,13 @@
         const left = columnsWithAvoid.getBoundingClientRect().left;
         const offsets = [...flexWithAvoid.children].map(item => item.getBoundingClientRect().left - left);
         println(`forced break inside break-inside avoid: [${sizes(flexWithAvoid)}] at [${offsets}]`);
+
+        const columnsWithTallRow = columnsWithAvoid.cloneNode(true);
+        const flexWithTallRow = columnsWithTallRow.lastChild;
+        flexWithTallRow.firstChild.style.height = "80px";
+        document.body.append(columnsWithTallRow);
+        const tallRowLeft = columnsWithTallRow.getBoundingClientRect().left;
+        const tallRowOffsets = [...flexWithTallRow.children].map(item => item.getBoundingClientRect().left - tallRowLeft);
+        println(`forced break after a row that does not fit: [${sizes(flexWithTallRow)}] at [${tallRowOffsets}]`);
     });
 </script>
