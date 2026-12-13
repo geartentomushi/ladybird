@@ -36,5 +36,13 @@
             const offsets = children.map(child => child.getBoundingClientRect().left - left);
             println(`${mode} ${size || "uncapped"}: [${sizes}] at [${offsets}]`);
         }
+
+        const columns = document.createElement("div");
+        columns.className = "columns";
+        columns.innerHTML = `<div class="flex unforced"><div style="box-sizing: border-box; max-block-size: 350px; padding-top: 25px">${"<div></div>".repeat(5)}</div></div>`;
+        document.body.append(columns);
+        const [flex] = columns.children;
+        const sizes = node => [...node.getClientRects()].map(rect => rect.height).filter(Boolean);
+        println(`border-box maximum with top padding: container [${sizes(flex)}], item [${sizes(flex.firstChild)}]`);
     });
 </script>

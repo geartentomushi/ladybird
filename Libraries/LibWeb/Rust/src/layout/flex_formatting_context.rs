@@ -5109,10 +5109,10 @@ impl<'pass> FlexFormattingContext<'pass> {
                     cells,
                     percentage_basis_is_definite,
                 );
-                let (arrival, mut placed_item) = self.take_in_item_layout(run, index, laid_out);
-                placed_item.column_containing_block_cells = item_column_cb_cells;
                 let item_block_size =
                     self.row_item_fragment_block_size(index, &input, zero, total_content, room, &item_outcome);
+                let (arrival, mut placed_item) = self.take_in_item_layout(run, index, laid_out);
+                placed_item.column_containing_block_cells = item_column_cb_cells;
                 let fragment_content = room
                     .filter(|&room| item_block_size > room || (item_block_size == room && item_end_decoration > zero))
                     .map(|room| room.max(zero));
@@ -5192,11 +5192,6 @@ impl<'pass> FlexFormattingContext<'pass> {
                     cells,
                     percentage_basis_is_definite,
                 );
-                let (arrival, mut placed_item) = self.take_in_item_layout(run, index, laid_out);
-                placed_item.column_containing_block_cells = item_column_cb_cells;
-                placed_item.geometry.cells.padding_top = zero;
-                placed_item.geometry.cells.border_top = zero;
-                placed_item.geometry.cells.margin_top = zero;
                 if !box_already_finished {
                     remaining_box = self.row_item_fragment_block_size(
                         index,
@@ -5207,6 +5202,11 @@ impl<'pass> FlexFormattingContext<'pass> {
                         &item_outcome,
                     );
                 }
+                let (arrival, mut placed_item) = self.take_in_item_layout(run, index, laid_out);
+                placed_item.column_containing_block_cells = item_column_cb_cells;
+                placed_item.geometry.cells.padding_top = zero;
+                placed_item.geometry.cells.border_top = zero;
+                placed_item.geometry.cells.margin_top = zero;
                 let fragment_content = available
                     .filter(|&room| {
                         !box_already_finished
