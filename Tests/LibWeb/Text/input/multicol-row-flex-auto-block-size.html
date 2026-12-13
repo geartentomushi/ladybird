@@ -1,0 +1,80 @@
+<!doctype html>
+<script src="include.js"></script>
+<style>
+    .columns { columns: 1; column-gap: 0; column-fill: auto; width: 100px; height: 100px; }
+    .flex { display: flex; flex-wrap: wrap; align-items: start; align-content: start; }
+    .flex > div { flex: none; width: 100px; }
+    .forced > div { height: 20px; }
+    .forced > div:not(:last-child) { break-after: column; }
+    .unforced > div > div { height: 60px; break-inside: avoid; }
+    .unforced > div { height: var(--item-height, auto); }
+</style>
+<script>
+    test(() => {
+        for (const [mode, size] of [
+            ["forced", ""],
+            ["forced", "max-block-size: 150px"],
+            ["forced", "max-block-size: 0"],
+            ["forced", "min-block-size: 250px; max-block-size: 100px"],
+            ["forced", "block-size: 150px"],
+            ["forced", "row-gap: 90px"],
+            ["unforced", ""],
+            ["unforced", "max-block-size: 350px"],
+            ["unforced", "--item-height: 40px"],
+        ]) {
+            const columns = document.createElement("div");
+            columns.className = "columns";
+            const flex = document.createElement("div");
+            flex.className = "flex " + mode;
+            flex.style = size;
+            flex.innerHTML = mode === "forced" ? "<div></div>".repeat(3) : "<div>" + "<div></div>".repeat(5) + "</div>";
+            columns.append(flex);
+            document.body.append(columns);
+            const children = mode === "forced" ? [...flex.children] : [...flex.firstChild.children];
+            const left = columns.getBoundingClientRect().left;
+            const sizes = [...flex.getClientRects()].map(rect => rect.height).filter(Boolean);
+            const offsets = children.map(child => child.getBoundingClientRect().left - left);
+            println(`${mode} ${size || "uncapped"}: [${sizes}] at [${offsets}]`);
+        }
+
+        const columns = document.createElement("div");
+        columns.className = "columns";
+        columns.innerHTML = `<div class="flex unforced"><div style="box-sizing: border-box; max-block-size: 350px; padding-top: 25px">${"<div></div>".repeat(5)}</div></div>`;
+        document.body.append(columns);
+        const [flex] = columns.children;
+        const sizes = node => [...node.getClientRects()].map(rect => rect.height).filter(Boolean);
+        println(`border-box maximum with top padding: container [${sizes(flex)}], item [${sizes(flex.firstChild)}]`);
+
+        const columnsWithMargin = columns.cloneNode(true);
+        columnsWithMargin.querySelector(".unforced > div").style = "margin-bottom: 30px";
+        document.body.append(columnsWithMargin);
+        const [flexWithMargin] = columnsWithMargin.children;
+        println(`bottom margin after item growth: container [${sizes(flexWithMargin)}], item [${sizes(flexWithMargin.firstChild)}]`);
+
+        const columnsWithAvoid = document.createElement("div");
+        columnsWithAvoid.className = "columns";
+        columnsWithAvoid.innerHTML = '<div style="height: 30px"></div><div class="flex forced" style="break-inside: avoid"><div></div><div></div></div>';
+        document.body.append(columnsWithAvoid);
+        const flexWithAvoid = columnsWithAvoid.lastChild;
+        const left = columnsWithAvoid.getBoundingClientRect().left;
+        const offsets = [...flexWithAvoid.children].map(item => item.getBoundingClientRect().left - left);
+        println(`forced break inside break-inside avoid: [${sizes(flexWithAvoid)}] at [${offsets}]`);
+
+        const columnsWithTallRow = columnsWithAvoid.cloneNode(true);
+        const flexWithTallRow = columnsWithTallRow.lastChild;
+        flexWithTallRow.firstChild.style.height = "80px";
+        document.body.append(columnsWithTallRow);
+        const tallRowLeft = columnsWithTallRow.getBoundingClientRect().left;
+        const tallRowOffsets = [...flexWithTallRow.children].map(item => item.getBoundingClientRect().left - tallRowLeft);
+        println(`forced break after a row that does not fit: [${sizes(flexWithTallRow)}] at [${tallRowOffsets}]`);
+
+        const columnsWithWrapper = columnsWithAvoid.cloneNode(true);
+        columnsWithWrapper.lastChild.outerHTML = '<div style="break-inside: avoid"><div style="height: 10px"></div><div class="flex forced" style="break-inside: avoid"><div style="height: 65px"></div><div></div></div></div>';
+        document.body.append(columnsWithWrapper);
+        const wrapper = columnsWithWrapper.lastChild;
+        const wrappedFlex = wrapper.lastChild;
+        const wrapperLeft = columnsWithWrapper.getBoundingClientRect().left;
+        const wrapperOffsets = [wrapper.firstChild, ...wrappedFlex.children].map(item => item.getBoundingClientRect().left - wrapperLeft);
+        println(`forced break inside an avoided wrapper: wrapper [${sizes(wrapper)}], flex [${sizes(wrappedFlex)}] at [${wrapperOffsets}]`);
+    });
+</script>

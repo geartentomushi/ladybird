@@ -1752,7 +1752,7 @@ impl LineWrapBands {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BreakMode {
     AllBreaks,
-    ForcedBreaksOnly,
+    ForcedBreaksOnly { avoid_break_inside: Node },
     NoBreaks,
 }
 
@@ -6189,6 +6189,15 @@ impl<'pass> BlockFormattingContext<'pass> {
                 && formatting_context::formatting_context_type_created_by_box(self.facts(node))
                     == Some(formatting_context::FormattingContextType::Block);
             let block_start = containing_block_rect_in_root_now.y + placement.content_block_offset;
+            let row_avoid_break_inside = match self.break_mode.get() {
+                BreakMode::ForcedBreaksOnly { avoid_break_inside }
+                    if self.run.fragmentainer.is_some_and(|space| space.honors_forced_breaks)
+                        && self.row_flex_can_break_inside(node) =>
+                {
+                    Some(avoid_break_inside)
+                }
+                _ => None,
+            };
             if (!avoids_floats
                 || resuming_multicol
                 || breaks_spanner
@@ -6199,7 +6208,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                             <= block_start - self.metrics_of(sized_child).border_box_top(false)
                     })))
                 && flow_places_box
-                && self.allows_unforced_breaks()
+                && (self.allows_unforced_breaks() || row_avoid_break_inside.is_some())
                 && let Some(fragmentainer) = self.run.fragmentainer.as_ref()
                 && (self.column_flex_can_break_inside(node)
                     || self.row_flex_can_break_inside(node)
@@ -6250,6 +6259,11 @@ impl<'pass> BlockFormattingContext<'pass> {
                     );
                     space.has_content_before_root =
                         self.fragmentainer_has_content.get() && fragmentainer.allows_early_break_requests;
+                    space.honors_forced_breaks =
+                        fragmentainer.honors_forced_breaks && self.row_flex_can_break_inside(node);
+                    space.row_flex_forced_breaks_only = row_avoid_break_inside.is_some();
+                    space.allows_early_break_requests =
+                        space.row_flex_forced_breaks_only && fragmentainer.allows_early_break_requests;
                     space.is_multicol_child = multicol;
                     let mut cells = cells;
                     if let Some(
@@ -6296,6 +6310,11 @@ impl<'pass> BlockFormattingContext<'pass> {
                         block_container.percentage_block_insets_have_definite_basis,
                         kind,
                     );
+                    if let Some(avoid_break_inside) = row_avoid_break_inside
+                        && outcome.needs_early_break_before == Some(node)
+                    {
+                        fragmentainer.request_early_break_before(avoid_break_inside);
+                    }
                     let detached = if outcome.flow_root_box_ended {
                         outcome.outgoing.take()
                     } else if block_container.node == self.run.box_ {
@@ -6561,7 +6580,9 @@ impl<'pass> BlockFormattingContext<'pass> {
         if suppresses_fragmentation_inside {
             self.break_mode.set(BreakMode::NoBreaks);
         } else if suppresses_unforced_breaks_inside {
-            self.break_mode.set(BreakMode::ForcedBreaksOnly);
+            self.break_mode.set(BreakMode::ForcedBreaksOnly {
+                avoid_break_inside: node,
+            });
         }
         let mut baselines_of_contents_laid_out_in_this_flow = None;
         let mut summary_of_children_laid_out_in_this_flow = None;
@@ -6570,7 +6591,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         // NB: A child its own run laid out is placed as that run handed it back, and any other with its cells here.
         let mut child_handed_back_by_its_run = None;
         let mut independent_child_break = None;
-        let mut column_flex_fragment_block_size = None;
+        let mut flex_fragment_block_size = None;
         let mut has_breakable_column_flex_items = false;
         let mut ran_fragmented_flow_root = false;
         let mut flow_root_box_ended = false;
@@ -6603,7 +6624,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             if let Some(outcome) = fragmentainer_outcome {
                 flow_root_box_ended = outcome.flow_root_box_ended;
                 independent_child_break = outcome.outgoing;
-                column_flex_fragment_block_size = outcome.column_flex_fragment_block_size;
+                flex_fragment_block_size = outcome.flex_fragment_block_size;
                 has_breakable_column_flex_items =
                     outcome.has_breakable_column_flex_items || outcome.has_breakable_row_flex_items;
                 ran_fragmented_flow_root = independent_type == Some(formatting_context::FormattingContextType::Block);
@@ -6929,7 +6950,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 )
             });
             if let Some(token) = &independent_child_break {
-                let fragment_content_size = column_flex_fragment_block_size
+                let fragment_content_size = flex_fragment_block_size
                     .unwrap_or_else(|| (token.consumed_block_size - consumed).max(CssPixels::default()));
                 laid_out.cells.set_content_block_size(fragment_content_size);
                 let flex_box_ended_here = matches!(
@@ -6956,7 +6977,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                         });
                 laid_out
                     .cells
-                    .set_content_block_size(column_flex_fragment_block_size.unwrap_or_else(|| {
+                    .set_content_block_size(flex_fragment_block_size.unwrap_or_else(|| {
                         (total_block_size - consumed - unused_fragment_space).max(CssPixels::default())
                     }));
                 if continued_after_flex_box_ended {
@@ -10366,6 +10387,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 is_multicol_child: false,
                 multicol_measurements: Some(multicol_measurements.clone()),
                 honors_forced_breaks,
+                row_flex_forced_breaks_only: false,
                 incoming: incoming.clone(),
                 inline_items: inline_items.clone(),
                 box_layouts: box_layouts.clone(),
