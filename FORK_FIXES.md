@@ -229,6 +229,11 @@ Status tags:
 - **Fix**: Keep each fragment's mask in its own box space and record the image in viewport space, so the compositor can position both using the current scroll offset.
 - **PR**: [#322](https://github.com/geartentomushi/ladybird/pull/322)
 
+### PR TBD — Grow auto block-size flex rows during fragmentation *(Active)*
+- **Issue**: Fragmented row flexboxes could ignore forced breaks between rows and stop painting their box before the last fragment of an auto-sized item.
+- **Why it existed**: The row fragmenter did not apply breaks between flex lines, and used the unfragmented block size as a cap.
+- **Fix**: Resume at forced row breaks and let fragmentation grow auto block sizes, while respecting the container's size limits and continuing to lay out overflow.
+
 ### [PR #316](https://github.com/geartentomushi/ladybird/pull/316) — Position absolutely positioned boxes when opposing insets cross *(Active)*
 - **Issue**: A box could shrink too far or move to the wrong spot when its opposing insets left less than zero space.
 - **Why it existed**: Layout used the negative space to size the box and resolve margins, and aligned the box against edges that had crossed.

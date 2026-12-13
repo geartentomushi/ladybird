@@ -222,6 +222,7 @@ pub(crate) enum BlockResume {
         padding_top: CssPixels,
         border_top: CssPixels,
         box_ended: bool,
+        after_forced_break: bool,
     },
     InMulticol(Rc<MulticolBreak>),
     AtLine {
@@ -270,13 +271,13 @@ impl BlockBreakToken {
     pub(crate) fn follows_forced_break(&self) -> bool {
         match &self.resume {
             BlockResume::BeforeChild { after_forced_break, .. } => *after_forced_break,
+            BlockResume::InRowFlex { after_forced_break, .. } => *after_forced_break,
             BlockResume::InsideChild(token) => token.follows_forced_break(),
             BlockResume::AtLine { child, .. } => child.as_ref().is_some_and(|token| token.follows_forced_break()),
             BlockResume::AfterChildren
             | BlockResume::InEmptyFlexContainer { .. }
             | BlockResume::InColumnFlex { .. }
-            | BlockResume::InMulticol(_)
-            | BlockResume::InRowFlex { .. } => false,
+            | BlockResume::InMulticol(_) => false,
         }
     }
 }
@@ -340,8 +341,8 @@ pub(crate) struct FragmentainerOutcome {
     pub(crate) outgoing: Option<Rc<BlockBreakToken>>,
     pub(super) has_breakable_column_flex_items: bool,
     pub(super) has_breakable_row_flex_items: bool,
-    /// The visible extent when a column flex fragment consumes a different amount of its item stream.
-    pub(super) column_flex_fragment_block_size: Option<CssPixels>,
+    /// The visible extent when the fragment differs from the unfragmented flex box's remaining size.
+    pub(super) flex_fragment_block_size: Option<CssPixels>,
     pub(crate) needs_early_break_before: Option<Node>,
     pub(crate) minimal_space_shortage: Option<CssPixels>,
     pub(crate) tallest_unbreakable_block_size: CssPixels,

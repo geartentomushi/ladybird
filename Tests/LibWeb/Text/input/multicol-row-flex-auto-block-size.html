@@ -1,0 +1,40 @@
+<!doctype html>
+<script src="include.js"></script>
+<style>
+    .columns { columns: 1; column-gap: 0; column-fill: auto; width: 100px; height: 100px; }
+    .flex { display: flex; flex-wrap: wrap; align-items: start; align-content: start; }
+    .flex > div { flex: none; width: 100px; }
+    .forced > div { height: 20px; }
+    .forced > div:not(:last-child) { break-after: column; }
+    .unforced > div > div { height: 60px; break-inside: avoid; }
+    .unforced > div { height: var(--item-height, auto); }
+</style>
+<script>
+    test(() => {
+        for (const [mode, size] of [
+            ["forced", ""],
+            ["forced", "max-block-size: 150px"],
+            ["forced", "max-block-size: 0"],
+            ["forced", "min-block-size: 250px; max-block-size: 100px"],
+            ["forced", "block-size: 150px"],
+            ["forced", "row-gap: 90px"],
+            ["unforced", ""],
+            ["unforced", "max-block-size: 350px"],
+            ["unforced", "--item-height: 40px"],
+        ]) {
+            const columns = document.createElement("div");
+            columns.className = "columns";
+            const flex = document.createElement("div");
+            flex.className = "flex " + mode;
+            flex.style = size;
+            flex.innerHTML = mode === "forced" ? "<div></div>".repeat(3) : "<div>" + "<div></div>".repeat(5) + "</div>";
+            columns.append(flex);
+            document.body.append(columns);
+            const children = mode === "forced" ? [...flex.children] : [...flex.firstChild.children];
+            const left = columns.getBoundingClientRect().left;
+            const sizes = [...flex.getClientRects()].map(rect => rect.height).filter(Boolean);
+            const offsets = children.map(child => child.getBoundingClientRect().left - left);
+            println(`${mode} ${size || "uncapped"}: [${sizes}] at [${offsets}]`);
+        }
+    });
+</script>
