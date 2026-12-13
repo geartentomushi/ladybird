@@ -109,7 +109,12 @@ fn parse_type(_context: &ParseContext, value: &ComponentValue) -> Option<CssStri
     Some(CssString::from_utf16(string))
 }
 
-fn parse_image_set(context: &ParseContext, property: u16, arguments: &[ComponentValue]) -> Option<StyleValueData> {
+fn parse_image_set(
+    context: &ParseContext,
+    property: u16,
+    arguments: &[ComponentValue],
+    allow_light_dark_none: bool,
+) -> Option<StyleValueData> {
     if context.contains_attr_tainted_values {
         return None;
     }
@@ -122,7 +127,7 @@ fn parse_image_set(context: &ParseContext, property: u16, arguments: &[Component
             tokens.discard_a_token();
             image
         } else {
-            parse_image_value(context, property, &mut tokens, false)?
+            parse_image_value_with_options(context, property, &mut tokens, false, allow_light_dark_none)?
         };
 
         let mut resolution = None;
@@ -1277,6 +1282,27 @@ pub(crate) fn parse_image_value(
     tokens: &mut TokenStream<'_>,
     allow_image_set: bool,
 ) -> Option<StyleValueData> {
+    parse_image_value_with_options(context, property, tokens, allow_image_set, true)
+}
+
+// https://drafts.csswg.org/css-ui-4/#cursor
+// Reject `none` inside `light-dark()` image branches for `cursor`, where `none`
+// (which computes to `image(transparent)`) is not a valid cursor image.
+pub(crate) fn parse_cursor_image_value(
+    context: &ParseContext,
+    property: u16,
+    tokens: &mut TokenStream<'_>,
+) -> Option<StyleValueData> {
+    parse_image_value_with_options(context, property, tokens, true, false)
+}
+
+fn parse_image_value_with_options(
+    context: &ParseContext,
+    property: u16,
+    tokens: &mut TokenStream<'_>,
+    allow_image_set: bool,
+    allow_light_dark_none: bool,
+) -> Option<StyleValueData> {
     tokens.discard_whitespace();
     if let Some(url) = parse_url_value(context, tokens.next_token()) {
         tokens.discard_a_token();
@@ -1287,7 +1313,7 @@ pub(crate) fn parse_image_value(
         && (equals_ascii_case_insensitive(name, b"image-set")
             || equals_ascii_case_insensitive(name, b"-webkit-image-set"))
     {
-        let parsed = parse_image_set(context, property, arguments)?;
+        let parsed = parse_image_set(context, property, arguments, allow_light_dark_none)?;
         tokens.discard_a_token();
         return Some(parsed);
     }
@@ -1299,7 +1325,8 @@ pub(crate) fn parse_image_value(
     }
     if let Some((name, arguments)) = tokens.next_token().function()
         && equals_ascii_case_insensitive(name, b"light-dark")
-        && let Some(parsed) = parse_light_dark_image(context, property, arguments, allow_image_set)
+        && let Some(parsed) =
+            parse_light_dark_image(context, property, arguments, allow_image_set, allow_light_dark_none)
     {
         tokens.discard_a_token();
         return Some(parsed);
@@ -1313,21 +1340,23 @@ fn parse_light_dark_image(
     property: u16,
     arguments: &[ComponentValue],
     allow_image_set: bool,
+    allow_light_dark_none: bool,
 ) -> Option<StyleValueData> {
     // <light-dark-image> = light-dark( [ <image> | none ] , [ <image> | none ] )
     let parse_branch = |tokens: &mut TokenStream<'_>| {
         tokens.discard_whitespace();
-        if tokens
-            .next_token()
-            .ident()
-            .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"none"))
+        if allow_light_dark_none
+            && tokens
+                .next_token()
+                .ident()
+                .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"none"))
         {
             tokens.discard_a_token();
             return Some(StyleValueData::Keyword {
                 keyword: crate::css::css_enums::keyword::NONE,
             });
         }
-        parse_image_value(context, property, tokens, allow_image_set)
+        parse_image_value_with_options(context, property, tokens, allow_image_set, allow_light_dark_none)
     };
     let mut tokens = TokenStream::new(arguments);
     let light = parse_branch(&mut tokens)?;
