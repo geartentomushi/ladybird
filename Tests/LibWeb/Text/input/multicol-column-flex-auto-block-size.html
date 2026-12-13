@@ -71,5 +71,18 @@
         const overflowStart = balancedOverflow.getBoundingClientRect().left;
         const balancedOverflowOffsets = [...balancedOverflow.firstChild.lastChild.children].map(child => child.getBoundingClientRect().left - overflowStart);
         println(`balanced fixed-size item overflow: ${balancedOverflow.getBoundingClientRect().height} at [${balancedOverflowOffsets}]`);
+
+        for (const [style, avoid] of [["contain: paint", false], ["contain: paint", true], ["overflow: clip", false]]) {
+            const clipped = document.createElement("div");
+            clipped.className = balancedOverflow.className;
+            clipped.style.cssText = balancedOverflow.style.cssText;
+            clipped.innerHTML = `<div class="flex forced"><div></div><div style="${style}">${`<div style="block-size: 60px; break-inside: ${avoid ? "avoid" : "auto"}"></div>`.repeat(3)}</div></div>`;
+            document.body.append(clipped);
+            const start = clipped.getBoundingClientRect().left;
+            const descendants = [...clipped.firstChild.lastChild.children];
+            const columns = descendants.map(child => child.getBoundingClientRect().left - start);
+            const fragmentCounts = descendants.map(child => child.getClientRects().length);
+            println(`balanced ${style}${avoid ? " with avoided breaks" : ""}: ${clipped.getBoundingClientRect().height} at [${columns}], fragments [${fragmentCounts}]`);
+        }
     });
 </script>
