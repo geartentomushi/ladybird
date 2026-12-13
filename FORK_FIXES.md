@@ -227,7 +227,7 @@ Status tags:
 - **Why it existed**: Line placement and `flex-start` already honored the reversed cross axis, but first-baseline alignment still used the line's usual edge.
 - **Fix**: Align each first-baseline group from the line's actual cross-start edge, including in vertical writing modes.
 
-### Report SVG geometry sizes in ResizeObserver — PR: TBD
+### [PR #319](https://github.com/geartentomushi/ladybird/pull/319) — Report SVG geometry sizes in ResizeObserver *(Active)*
 - **Issue**: ResizeObserver could report a stroked SVG shape or group as larger than its geometry, and CSS zoom could distort its reported size.
 - **Why it existed**: The observer read SVG layout dimensions that include the area covered by the stroke.
 - **Fix**: Read the geometric bounding box instead, and apply zoom and device scaling only to the device-pixel size. An outer SVG element still reports the size of its CSS box.
