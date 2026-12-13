@@ -5506,6 +5506,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         let percentage_basis_is_definite =
             run.percentage_block_insets_of_root_children_have_definite_basis(&self.container_cells);
         let mut next_lines = Vec::with_capacity(self.flex_lines.len());
+        let mut item_boxes_fit = true;
         let mut items_fit = true;
         let mut grew_item_stream = false;
         for line_index in 0..self.flex_lines.len() {
@@ -5525,15 +5526,17 @@ impl<'pass> FlexFormattingContext<'pass> {
             };
             fragment_end = line_fragment_end;
             grew_item_stream |= item_grew;
-            items_fit &= next_line.next_item == items.len() && next_line.child_breaks.is_empty();
+            item_boxes_fit &= next_line.next_item == items.len();
+            items_fit &= next_line.child_breaks.is_empty();
             next_lines.push(next_line);
         }
+        items_fit &= item_boxes_fit;
         if extends_item_stream || grew_item_stream {
             let painted = painted_block_size.unwrap_or(consumed + unused_fragment_space);
             let stream_extent = (fragment_end - consumed).max(zero);
             let room = fragmentainer.block_size.map_or_else(
                 || {
-                    if items_fit && !box_ended {
+                    if item_boxes_fit && !box_ended {
                         stream_extent.max(block_size - painted) + end_decoration
                     } else {
                         stream_extent
@@ -5541,7 +5544,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 },
                 |capacity| capacity.max(zero),
             );
-            let requested = if !items_fit {
+            let requested = if !item_boxes_fit {
                 room
             } else {
                 (fragment_end - consumed).max(block_size - painted)
@@ -5561,7 +5564,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             let box_continues = remaining > visible
                 || (remaining > zero && remaining + end_decoration > room)
                 || (!box_ended
-                    && !items_fit
+                    && !item_boxes_fit
                     && crate::layout::sizing_context::is_plain_auto(self.container_computed_main_size())
                     && self.clamp_fragmented_flex_block_size(
                         run.box_,
@@ -5888,7 +5891,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 break;
             }
         }
-        if (extends_item_stream || item_grew) && next_item == items.len() && child_breaks.is_empty() {
+        if (extends_item_stream || item_grew) && next_item == items.len() {
             fragment_end = stream_end;
         }
         Some((

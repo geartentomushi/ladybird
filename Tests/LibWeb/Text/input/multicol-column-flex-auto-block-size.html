@@ -37,5 +37,14 @@
                 println(`${writingMode} ${mode} ${size || "uncapped"}: [${sizes}] at [${offsets}]`);
             }
         }
+        const columns = document.createElement("div");
+        columns.className = "columns";
+        columns.innerHTML = '<div class="flex"><div style="block-size: 20px; break-after: column"></div><div style="block-size: 20px"><div style="block-size: 60px"></div><div style="block-size: 60px; break-inside: avoid"></div><div style="block-size: 60px; break-inside: avoid"></div></div></div>';
+        document.body.append(columns);
+        const flex = columns.firstChild;
+        const sizes = [...flex.getClientRects()].map(rect => rect.height).filter(Boolean);
+        const start = columns.getBoundingClientRect().left;
+        const offsets = [...flex.lastChild.children].map(child => child.getBoundingClientRect().left - start);
+        println(`fixed-size item overflow: [${sizes}] at [${offsets}]`);
     });
 </script>
