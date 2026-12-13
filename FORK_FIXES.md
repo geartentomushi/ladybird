@@ -1040,7 +1040,7 @@ Status tags:
 
 ## CSSOM & Style Performance
 
-### Detect font-relative cycles in registered custom properties *(Active; PR pending)*
+### [PR #312](https://github.com/geartentomushi/ladybird/pull/312) — Detect font-relative cycles in registered custom properties *(Active)*
 - **Issue**: A registered length could supply `font-size` or `line-height` while depending on the same property, returning a length instead of falling back.
 - **Why it existed**: The custom-property resolver detected substitution cycles but did not track registered lengths' dependencies on font size and line height.
 - **Fix**: Detect cycles through the font properties and resolve cyclic declarations as invalid at computed-value time, preserving typed initial or inherited values and normal `var()` fallbacks for declarations outside the cycle.
