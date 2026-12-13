@@ -15,8 +15,8 @@ use super::super::custom_property_cascade::{
 use super::super::*;
 use crate::css::cascaded_properties::resolve_declared_custom_properties;
 use crate::css::custom_properties::{
-    CustomFunctionRegistry, CustomPropertyFinalization, CustomPropertyStore, VarResolutionInputs,
-    custom_properties_a_substitution_reads, prepare_var_resolution_environment,
+    CustomPropertyFinalization, CustomPropertyStore, custom_properties_a_substitution_reads,
+    prepare_var_resolution_environment,
 };
 use crate::css::property_metadata::property_id as prop;
 use crate::css::style_value::{RetainedStyleValueData, StyleValueData};
@@ -176,10 +176,15 @@ impl RetainedState {
     ) -> Option<(HeldCustomProperties, FontUnitCycleResult)> {
         let mut store =
             self.custom_property_store(parent_store, parent_held, &cascade.custom_winners, stores, subject)?;
-        let node = subject.target().0;
         let mut cycles = FontUnitCycleResult::default();
         loop {
-            let detected = self.detect_font_unit_cycles(cascade, node, store.as_deref(), is_document_element);
+            let detected = self.detect_font_unit_cycles(
+                cascade,
+                subject,
+                store.as_deref(),
+                parent_held.or(parent_store).map(Arc::as_ref),
+                is_document_element,
+            );
             cycles.font_size_is_cyclic |= detected.font_size_is_cyclic;
             cycles.line_height_is_cyclic |= detected.line_height_is_cyclic;
             let previous_count = cycles.cyclic_custom_properties.len();
@@ -219,8 +224,9 @@ impl RetainedState {
     pub(super) fn detect_font_unit_cycles(
         &self,
         cascade: &super::cascade::Cascade,
-        node: StyleNodeID,
+        subject: &dyn SubstitutingSubject,
         custom_store: Option<&CustomPropertyStore>,
+        inheritance_store: Option<&CustomPropertyStore>,
         is_document_element: bool,
     ) -> FontUnitCycleResult {
         let registry = self.document_style_computation_inputs.custom_property_registry();
@@ -232,6 +238,7 @@ impl RetainedState {
         const LINE_HEIGHT: usize = 1;
         const FIRST_CUSTOM: usize = 2;
         let mut font_values = [None; FIRST_CUSTOM];
+        let (node, pseudo) = subject.target();
         for winner in &cascade.winners {
             let index = match winner.property {
                 prop::FONT_SIZE => FONT_SIZE,
@@ -314,7 +321,7 @@ impl RetainedState {
                 let deps = crate::css::style_compute::font_unit_dependencies(entry.value.data(), is_document_element);
                 // In font-size, lengths used only as inputs to number- or angle-producing
                 // math resolve against the parent's font, as the font-size calculation does.
-                if deps.font_metrics_in_math_inputs && font_size_reads[index] && !deps.font_size {
+                if deps.font_metrics_in_math_inputs && !deps.font_size && font_values[FONT_SIZE].is_some() {
                     parent_font_candidates.push(index);
                 } else if deps.font_size || deps.font_metrics_in_math_inputs {
                     add_edge(&mut edges, index, FONT_SIZE);
@@ -325,43 +332,58 @@ impl RetainedState {
             }
         }
 
-        let from_font_size = reachable(FONT_SIZE, &edges);
-        let from_line_height = reachable(LINE_HEIGHT, &edges);
-        let to_font_size = reachable(FONT_SIZE, &reverse);
-        let to_line_height = reachable(LINE_HEIGHT, &reverse);
         let mut parent_font_custom_properties = smallvec::SmallVec::new();
-        if !parent_font_candidates.is_empty() && !from_font_size[FONT_SIZE] {
+        if !parent_font_candidates.is_empty() {
             // Fallbacks are edges for cycle detection, but an unused fallback does not
             // make a custom property compute against the parent font.
-            let functions = CustomFunctionRegistry::empty();
-            let mut environment = prepare_var_resolution_environment(&[], &functions);
+            let random_function_index = crate::css::parser::value_parser::RandomFunctionIndex::default();
+            let mut parse_context = registry.parse_context(&random_function_index);
+            parse_context.in_quirks_mode = self.document_style_computation_inputs.in_quirks_mode;
             let media_environment = self.document_media.environment();
-            let inputs = VarResolutionInputs {
-                store: Some(custom_store),
-                inheritance_store: None,
-                registry: Some(registry),
-                parse_context: None,
-                media_environment: Some(&media_environment),
-                attribute_names_are_ascii_case_insensitive: false,
-                style_query_inputs: None,
-                style_query_base_url: None,
-            };
+            let font_size = font_values[FONT_SIZE].expect("font-size declared a substitution");
+            let values = || std::iter::once(font_size).chain(custom.iter().map(|&(_, written)| written));
+            let functions = values()
+                .any(|value| value_calls_custom_functions(value.data()))
+                .then(|| subject.custom_functions())
+                .flatten();
+            let attributes = (functions.as_ref().is_some_and(|functions| functions.reads_attributes)
+                || values().any(|value| value_reads_attributes(value.data())))
+            .then(|| {
+                SubstitutionAttributes::of(
+                    &self.projection,
+                    self.substitution_attribute_element(node, pseudo),
+                    self.html_element_namespace,
+                )
+            });
+            let style_query = (functions.is_some() || values().any(|value| value_reads_conditions(value.data())))
+                .then(|| subject.style_query_inputs())
+                .flatten();
+            let resolution = engine_resolution_context(
+                &parse_context,
+                Some(custom_store),
+                inheritance_store,
+                registry,
+                attributes.as_ref(),
+                &media_environment,
+                style_query.as_ref(),
+                functions.as_ref(),
+            );
+            let mut environment =
+                prepare_var_resolution_environment(resolution.attributes, resolution.custom_functions);
             let mut pending = vec![FONT_SIZE];
             let mut seen = vec![false; edges.len()];
             while let Some(from) = pending.pop() {
                 let (name, written) = if from == FONT_SIZE {
-                    (
-                        ak::Utf16FlyString::from_utf8("font-size"),
-                        font_values[FONT_SIZE].expect("font-size declared a substitution"),
-                    )
+                    (ak::Utf16FlyString::from_utf8("font-size"), font_size)
                 } else {
                     let (name, written) = &custom[from - FIRST_CUSTOM];
                     (ak::Utf16FlyString::from_utf16(&name.to_utf16()), *written)
                 };
                 if let StyleValueData::Unresolved(value) = substituted_tokens(written.data()) {
-                    for read in custom_properties_a_substitution_reads(&inputs, &name, value, &mut environment) {
+                    for read in
+                        custom_properties_a_substitution_reads(&resolution.inputs, &name, value, &mut environment, true)
+                    {
                         if let Some(&to) = names.get(read.to_utf16().as_ref())
-                            && edges[from].contains(&to)
                             && !std::mem::replace(&mut seen[to], true)
                         {
                             pending.push(to);
@@ -369,12 +391,20 @@ impl RetainedState {
                     }
                 }
             }
-            parent_font_custom_properties.extend(
-                parent_font_candidates
-                    .into_iter()
-                    .filter(|&index| seen[index])
-                    .map(|index| custom[index - FIRST_CUSTOM].0.raw()),
-            );
+            for index in parent_font_candidates {
+                if seen[index] {
+                    parent_font_custom_properties.push(custom[index - FIRST_CUSTOM].0.raw());
+                } else if !font_size_reads[index] {
+                    add_edge(&mut edges, index, FONT_SIZE);
+                }
+            }
+        }
+        let from_font_size = reachable(FONT_SIZE, &edges);
+        let from_line_height = reachable(LINE_HEIGHT, &edges);
+        let to_font_size = reachable(FONT_SIZE, &reverse);
+        let to_line_height = reachable(LINE_HEIGHT, &reverse);
+        if from_font_size[FONT_SIZE] {
+            parent_font_custom_properties.clear();
         }
         let cyclic_custom_properties = custom
             .iter()

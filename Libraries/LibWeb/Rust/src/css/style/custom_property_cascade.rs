@@ -946,6 +946,7 @@ impl RetainedState {
                 &fly_name,
                 unresolved,
                 &mut environment,
+                false,
             );
             // NB: A name nothing writes reads nothing, so no cycle goes through it.
             edges[declaration_index].extend(
