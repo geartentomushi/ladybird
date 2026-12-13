@@ -885,7 +885,7 @@ Status tags:
 - **Why it existed**: The parser expected an image in both branches and rejected the `none` keyword.
 - **Fix**: Accept `none` in either branch and resolve it to a transparent image with no natural size when its color scheme is selected.
 
-### Reject `light-dark()` with `none` in CSS `cursor` *(Active; PR pending)*
+### [PR #324](https://github.com/geartentomushi/ladybird/pull/324) — Reject `light-dark()` with `none` in CSS `cursor` *(Active)*
 - **Issue**: `cursor` accepted `light-dark()` image branches containing `none`, regressing `/css/css-ui/parsing/cursor-invalid.html` after PR #307.
 - **Why it existed**: `parse_cursor_property` reused the general `<image>` parser, which started accepting `none` inside `light-dark()` image branches in PR #307.
 - **Fix**: Disallow `none` in `light-dark()` image branches when parsing `cursor` (including inside `image-set()`), while keeping `light-dark()` with `none` valid for general `<image>` properties and preserving existing gradient cursor support.
