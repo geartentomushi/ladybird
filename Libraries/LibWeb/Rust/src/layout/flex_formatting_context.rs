@@ -5550,9 +5550,13 @@ impl<'pass> FlexFormattingContext<'pass> {
                 (fragment_end - consumed).max(block_size - painted)
             };
             let input = self.layout_input.as_ref().unwrap();
+            let auto_block_size = crate::layout::sizing_context::is_plain_auto(
+                self.sizing()
+                    .preferred_block_size(run.box_, input.containing_block_constraints),
+            );
             let remaining = if box_ended {
                 zero
-            } else if crate::layout::sizing_context::is_plain_auto(self.container_computed_main_size()) {
+            } else if auto_block_size {
                 (self.clamp_fragmented_flex_block_size(run.box_, &container_cells, input, painted + requested)
                     - painted)
                     .max(zero)
@@ -5568,7 +5572,7 @@ impl<'pass> FlexFormattingContext<'pass> {
                 || (remaining > zero && remaining + end_decoration > room)
                 || (!box_ended
                     && !item_boxes_fit
-                    && crate::layout::sizing_context::is_plain_auto(self.container_computed_main_size())
+                    && auto_block_size
                     && self.clamp_fragmented_flex_block_size(
                         run.box_,
                         &container_cells,

@@ -55,5 +55,12 @@
         const balancedStart = balanced.getBoundingClientRect().left;
         const balancedOffsets = [...balanced.firstChild.children].map(child => child.getBoundingClientRect().left - balancedStart);
         println(`balanced zero max: ${balanced.getBoundingClientRect().height} at [${balancedOffsets}]`);
+
+        const percent = document.createElement("div");
+        percent.className = "columns";
+        percent.innerHTML = '<div><div class="flex forced" style="block-size: 50%; max-block-size: 150px"><div></div><div></div><div></div></div></div>';
+        document.body.append(percent);
+        const percentSizes = [...percent.querySelector(".flex").getClientRects()].map(rect => rect.height).filter(Boolean);
+        println(`unresolved percentage with max: [${percentSizes}]`);
     });
 </script>
