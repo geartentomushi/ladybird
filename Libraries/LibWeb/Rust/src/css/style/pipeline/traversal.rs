@@ -1470,6 +1470,10 @@ impl<'a> Scratch<'a> {
             let sampled = sampled_custom_properties
                 .as_ref()
                 .map(|sampled| sampled.animation_overlay_over(substituted.as_ref()));
+            let sampled_cycles = sampled
+                .as_deref()
+                .map(|store| state.detect_font_unit_cycles(&self.cascade, node, Some(store), false));
+            let active_cycles = sampled_cycles.as_ref().unwrap_or(&cycles);
             let driven = state.drive_element(
                 context.records,
                 node,
@@ -1488,8 +1492,8 @@ impl<'a> Scratch<'a> {
                     inherited: inherited.held.as_ref(),
                     substitutions: &self.substitutions,
                     subject: &subject,
-                    font_size_is_cyclic: cycles.font_size_is_cyclic,
-                    line_height_is_cyclic: cycles.line_height_is_cyclic,
+                    font_size_is_cyclic: active_cycles.font_size_is_cyclic,
+                    line_height_is_cyclic: active_cycles.line_height_is_cyclic,
                 },
                 &mut self.groups,
                 &mut self.absolutized,
@@ -1868,6 +1872,7 @@ impl<'a> Scratch<'a> {
             None => (None, None),
         };
         let subject = SubstitutionSubject::new(context, node, None);
+        let is_root = is_document_element(state, node);
         // A custom property substituting something of the element itself is the element's alone.
         let custom_properties_read_subject = self
             .cascade
@@ -1880,7 +1885,7 @@ impl<'a> Scratch<'a> {
             &self.cascade,
             &mut self.custom_property_stores,
             &subject,
-            is_document_element(state, node),
+            is_root,
         ) else {
             return Err(Outcome::ComputeDeclined);
         };
@@ -1921,6 +1926,10 @@ impl<'a> Scratch<'a> {
             let sampled = sampled_custom_properties
                 .as_ref()
                 .map(|sampled| sampled.animation_overlay_over(substituted.as_ref()));
+            let sampled_cycles = sampled
+                .as_deref()
+                .map(|store| state.detect_font_unit_cycles(&self.cascade, node, Some(store), is_root));
+            let active_cycles = sampled_cycles.as_ref().unwrap_or(&cycles);
             let driven = state.drive_element(
                 context.records,
                 node,
@@ -1939,8 +1948,8 @@ impl<'a> Scratch<'a> {
                     inherited: parent_held.as_deref(),
                     substitutions: &self.substitutions,
                     subject: &subject,
-                    font_size_is_cyclic: cycles.font_size_is_cyclic,
-                    line_height_is_cyclic: cycles.line_height_is_cyclic,
+                    font_size_is_cyclic: active_cycles.font_size_is_cyclic,
+                    line_height_is_cyclic: active_cycles.line_height_is_cyclic,
                 },
                 &mut self.groups,
                 &mut self.absolutized,

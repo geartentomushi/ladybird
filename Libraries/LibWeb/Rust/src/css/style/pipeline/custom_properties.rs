@@ -207,7 +207,7 @@ impl RetainedState {
         Some((store, cycles))
     }
 
-    fn detect_font_unit_cycles(
+    pub(super) fn detect_font_unit_cycles(
         &self,
         cascade: &super::cascade::Cascade,
         node: StyleNodeID,
