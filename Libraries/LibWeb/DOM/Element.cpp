@@ -2258,7 +2258,7 @@ void RustFFI::web_dom_with_element_geometry_layout(Node const* node, RustFFI::Ge
     ScopedForcedContentVisibilityLayout forced_layout { element, reason, include_self };
     if (read == RustFFI::GeometryRead::ClientRects)
         element.document().flush_scroll_anchor_adjustments();
-    else if ((read == RustFFI::GeometryRead::ScrollTop || read == RustFFI::GeometryRead::ScrollLeft) && element.style_node_id() != 0)
+    else if (first_is_one_of(read, RustFFI::GeometryRead::ScrollTop, RustFFI::GeometryRead::ScrollLeft, RustFFI::GeometryRead::ElementSetScrollTop, RustFFI::GeometryRead::ElementSetScrollLeft) && element.style_node_id() != 0)
         element.document().flush_scroll_anchor_adjustments(element.style_node_id());
     query(context);
 }
@@ -2942,9 +2942,13 @@ void Element::rust_prepare_geometry_read(Node* node, RustFFI::GeometryRead read,
         break;
     case RustFFI::GeometryRead::ScrollTop:
         document.update_layout_if_needed_for_node(element(), UpdateLayoutReason::ElementScrollTop);
+        if (!document.in_quirks_mode() && document.document_element() == node)
+            document.flush_scroll_anchor_adjustments(CSS::StyleNodeID {});
         break;
     case RustFFI::GeometryRead::ScrollLeft:
         document.update_layout_if_needed_for_node(element(), UpdateLayoutReason::ElementScrollLeft);
+        if (!document.in_quirks_mode() && document.document_element() == node)
+            document.flush_scroll_anchor_adjustments(CSS::StyleNodeID {});
         break;
     case RustFFI::GeometryRead::ScrollWidth:
         document.update_layout(UpdateLayoutReason::ElementScrollWidth);
@@ -2962,9 +2966,11 @@ void Element::rust_prepare_geometry_read(Node* node, RustFFI::GeometryRead read,
         break;
     case RustFFI::GeometryRead::OffsetTop:
         document.update_layout_if_needed_for_node(element(), UpdateLayoutReason::HTMLElementOffsetTop);
+        document.flush_scroll_anchor_adjustments();
         break;
     case RustFFI::GeometryRead::OffsetLeft:
         document.update_layout_if_needed_for_node(element(), UpdateLayoutReason::HTMLElementOffsetLeft);
+        document.flush_scroll_anchor_adjustments();
         break;
     case RustFFI::GeometryRead::OffsetWidth:
         answer_committed_box(UpdateLayoutReason::HTMLElementOffsetWidth);
