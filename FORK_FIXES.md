@@ -1026,6 +1026,7 @@ Status tags:
 - **Issue**: Off-screen elements with `content-visibility: auto` were always laid out instead of skipping their contents, never fired `contentvisibilityautostatechange`, and geometry APIs or `scrollIntoView()` / text-fragment navigation did not reveal or force layout under skipped subtrees.
 - **Why it existed**: Ladybird only skipped contents for `content-visibility: hidden` and had no relevancy tracking (viewport proximity, focus, selection, top layer, view transitions, anchors), no `ContentVisibilityAutoStateChangeEvent` interface, and no forced-layout path for geometry queries.
 - **Fix**: Added `ContentVisibilityAutoStateChangeEvent` and `oncontentvisibilityautostatechange`, tracked live relevancy on `DOM::Element` and published it into Rust layout planning so irrelevant `auto` boxes skip descendants with dynamic size containment, wired `scrollIntoView()` and text-fragment navigation to reveal skipped `auto` ancestors, and added forced-layout support for DOM geometry queries under skipped subtrees.
+- **Sync follow-up**: Register the event handler content attribute in Rust so it runs and is recognized as a Trusted Types script sink.
 
 ### [PR #89](https://github.com/geartentomushi/ladybird/pull/89) — Keep overflow visible from offscreen `content-visibility: auto` boxes *(Active)*
 - **Issue**: Visible content disappeared when its container scrolled offscreen, even though `overflow-clip-margin` let the content extend into view.
