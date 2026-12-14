@@ -10,18 +10,17 @@
 
 use ak::Utf16StringUnits;
 
+use crate::dom::element::as_element;
 use crate::dom::element_core::INPUT_TYPE_STATE_HIDDEN;
-use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_ref::NodeRef;
 use crate::dom::strings::units_slice;
+use crate::editing::algorithms::ascii;
 use crate::html::input_state::type_state;
 use crate::html::presentational_hints::attribute;
 use crate::html::presentational_hints::equals_ignoring_case;
 use crate::stage::MainThread;
 use libwebcommon_rust::infra::strings::split_on_ascii_whitespace;
-
-crate::stage::main_thread_ffi_entries!(without_host);
 
 /// Whether the autocomplete attribute of `element` wears the autofill anchor mantle, rather than the autofill
 /// expectation mantle.
@@ -45,11 +44,6 @@ fn prepend_token(value: &mut Vec<u16>, token: Utf16StringUnits<'_>, lowercase: b
         .collect();
     prefix.push(u16::from(b' '));
     value.splice(0..0, prefix);
-}
-
-/// The code units of the ASCII string `ascii`.
-fn ascii_units(ascii: &str) -> Utf16StringUnits<'_> {
-    Utf16StringUnits::Ascii(ascii.as_bytes())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -164,7 +158,7 @@ impl AutofillDetails {
 /// NB: Only the IDL-exposed autofill value and the non-autofill credential type are kept, as nothing reads the autofill
 ///     hint set, the autofill scope or the autofill field name.
 fn autofill_processing_model(main_thread: &MainThread<'_>, element: NodeRef) -> AutofillDetails {
-    let html_element = element.read(main_thread).as_element().expect("the node is an element");
+    let html_element = as_element(main_thread, element);
 
     // 1. If the element has no autocomplete attribute, then jump to the step labeled default.
     let Some(autocomplete) = attribute(html_element, "autocomplete") else {
@@ -291,7 +285,7 @@ fn autofill_processing_model(main_thread: &MainThread<'_>, element: NodeRef) -> 
         // 3. Add contact to hint tokens.
         // 4. Let IDL value be the concatenation of contact, a U+0020 SPACE character, and the previous value of IDL
         //    value.
-        prepend_token(&mut idl_value, ascii_units(contact), false);
+        prepend_token(&mut idl_value, ascii(contact), false);
 
         // 5. If the indexth entry in tokens is the first entry, then skip to the step labeled done.
         if index == 0 {
@@ -312,7 +306,7 @@ fn autofill_processing_model(main_thread: &MainThread<'_>, element: NodeRef) -> 
         // 2. Insert mode at the start of scope tokens.
         // 3. Add mode to hint tokens.
         // 4. Let IDL value be the concatenation of mode, a U+0020 SPACE character, and the previous value of IDL value.
-        prepend_token(&mut idl_value, ascii_units(mode), false);
+        prepend_token(&mut idl_value, ascii(mode), false);
 
         // 5. If the indexth entry in tokens is the first entry, then skip to the step labeled done.
         if index == 0 {
@@ -354,15 +348,6 @@ pub(crate) fn autocomplete(main_thread: &MainThread<'_>, element: NodeRef) -> ak
 /// Whether the non-autofill credential type of `element`, an input, select or textarea element, is "webauthn". Runs no
 /// script.
 /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#non-autofill-credential-type
-///
-/// # Safety
-///
-/// The element must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_autocomplete_credential_type_is_webauthn(element: &NodeCell) -> bool {
-    // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The element is live.
-    let element = unsafe { NodeRef::from_cell(element, &main_thread) };
-    autofill_processing_model(&main_thread, element).credential_type_is_webauthn
+pub(crate) fn credential_type_is_webauthn(main_thread: &MainThread<'_>, element: NodeRef) -> bool {
+    autofill_processing_model(main_thread, element).credential_type_is_webauthn
 }

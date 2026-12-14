@@ -229,6 +229,32 @@ pub(crate) enum RuleWrite {
 }
 
 impl RuleWrite {
+    /// Whether the engine's selectors may ask more than `known` once the engine has applied the write, where they ask
+    /// `known` before it. Only a write that publishes selectors adds to what they ask.
+    pub(crate) fn may_ask_more_of_selectors_than(
+        &self,
+        known: &super::selector_analysis::KnownSelectorAsks<'_>,
+    ) -> bool {
+        let asks_more = |selectors: &BoundSelectors| {
+            !super::selector_analysis::SelectorSummary::of(selectors.selectors.selectors.view(), Some(&selectors.scope))
+                .asks_no_more_than(known)
+        };
+        match self {
+            Self::PublishRules { rules, .. } => rules
+                .iter()
+                .any(|rule| matches!(&rule.kind, CompiledRuleKind::Style { selectors, .. } if asks_more(selectors))),
+            Self::ReplaceSelectors { selectors, .. } => asks_more(selectors),
+            // NB: The selectors of a user agent sheet are summed up where the process published it.
+            Self::AddUserAgentSheet { .. } => true,
+            Self::AddSheet { .. }
+            | Self::BeginSheetRulesReplacement(_)
+            | Self::RemoveRules(_)
+            | Self::RuleDeclarations { .. }
+            | Self::RuleConditions(_)
+            | Self::LayerOrder { .. } => false,
+        }
+    }
+
     pub(crate) fn apply(self, engine: &mut StyleEngine) {
         match self {
             Self::AddSheet { sheet, origin } => {
@@ -333,11 +359,7 @@ pub(crate) fn publish_user_agent_sheet(source_identity: u64, rules: Vec<Compiled
 
 /// Adds a sheet to the document's style engine standing for the user agent sheet the process published from the native
 /// sheet `source_identity`, and answers the number the host gave it.
-#[unsafe(no_mangle)]
-pub extern "C" fn style_engine_add_user_agent_sheet(
-    host: &crate::render_state::DocumentHost,
-    source_identity: u64,
-) -> u32 {
+pub(crate) fn add_user_agent_sheet(host: &crate::render_state::DocumentHost, source_identity: u64) -> u32 {
     let sheet = host.published_rules().mint_sheet();
     host.write_rules(RuleWrite::AddUserAgentSheet { sheet, source_identity });
     sheet

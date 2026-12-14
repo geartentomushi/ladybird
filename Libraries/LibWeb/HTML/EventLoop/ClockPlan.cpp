@@ -24,6 +24,7 @@
 #include <LibWeb/Page/EventHandler.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Painting/BoxViews.h>
+#include <LibWeb/PointerLock/PointerLock.h>
 
 namespace Web::HTML {
 
@@ -31,15 +32,15 @@ namespace Web::HTML {
 // the layout tree's shape or what the main thread observes of an element's box.
 static bool animates_what_a_tick_cannot(Animations::EffectRef const& effect)
 {
-    auto const& keyframe_set = effect.keyframe_set();
-    return keyframe_set && keyframe_set.facts().animates_what_a_tick_cannot;
+    auto const* keyframe_set = effect.keyframe_set();
+    return keyframe_set && Animations::RustFFI::animations_keyframe_set_facts(keyframe_set).animates_what_a_tick_cannot;
 }
 
 // Whether the keyframes of `effect` animate a property that the children of its target inherit.
 static bool animates_an_inherited_property(Animations::EffectRef const& effect)
 {
-    auto const& keyframe_set = effect.keyframe_set();
-    return keyframe_set && keyframe_set.facts().animates_an_inherited_property;
+    auto const* keyframe_set = effect.keyframe_set();
+    return keyframe_set && Animations::RustFFI::animations_keyframe_set_facts(keyframe_set).animates_an_inherited_property;
 }
 
 // Whether no box shows anything of the animation of `effect` on `target`: the target has no box, as under
@@ -102,9 +103,9 @@ static Layout::RustFFI::FfiPageCursor ffi_page_cursor(PageCursor& cursor)
         .cursor = &cursor,
         .retain = [](void const* cursor) { static_cast<PageCursor const*>(cursor)->ref(); },
         .release = [](void const* cursor) { static_cast<PageCursor const*>(cursor)->unref(); },
-        .request = [](void const* cursor, u8 css_cursor) {
+        .request = [](void const* cursor, Layout::RustFFI::StandardCursor standard_cursor) {
             auto& page_cursor = const_cast<PageCursor&>(*static_cast<PageCursor const*>(cursor));
-            page_cursor.request(css_to_gfx_cursor(static_cast<CSS::CursorPredefined>(css_cursor))); },
+            page_cursor.request(static_cast<Gfx::StandardCursor>(standard_cursor)); },
     };
 }
 
@@ -209,11 +210,12 @@ bool seal_clock_plan(DOM::Document& document, bool may_plan, u64 update_serial)
             last_end = -AK::Infinity<double>;
         }
         // The lane's ticks may also follow the pointer, and hover what is under it while a task runs.
+        // NB: Nothing hovers under a locked pointer, see EventHandler::update_hover_where_the_pointer_rests().
         Optional<Layout::RustFFI::FfiHoverPlanInputs> hover;
         Vector<u32> effect_timing_nodes;
         Vector<Animations::RustFFI::AnimationEffectId> effect_timing_identities;
         Vector<Animations::RustFFI::EffectTimingSnapshot> effect_timings;
-        if (hover_lane_is_enabled() && document.is_fully_active() && !document.hidden() && document.window()) {
+        if (hover_lane_is_enabled() && document.is_fully_active() && !document.hidden() && document.window() && !PointerLock::pointer_lock_target(document.page())) {
             // A hover decides over the transitions the host runs as they run, where the host runs them without
             // sampling them, which leaves the timing the engine holds of them behind.
             // OPTIMIZATION: An animation whose effect produces nothing leaves the animations associated with its

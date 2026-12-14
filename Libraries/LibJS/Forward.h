@@ -126,7 +126,6 @@ enum class Strict : u8 {
     Yes,
 };
 
-class Agent;
 class BigInt;
 class Cell;
 class Completion;
@@ -134,7 +133,6 @@ class Console;
 class ConsoleClient;
 class ConsoleObject;
 class CyclicModule;
-class Debugger;
 class DeclarativeEnvironment;
 class EngineCell;
 class Environment;

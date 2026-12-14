@@ -13,7 +13,8 @@ use libjs_rust::api::{EmbedderCell, Gc, GcRefCell, GcWeak, MarkedVec, Realm, Tra
 
 use crate::bindings::event_target::{CppEventTarget, EventListenerListChanged, GetTheParent};
 use crate::bindings::interface::{Inherits, Ref, Wrappable, Wrapped, allocate};
-use crate::bindings::{CallContext, Exception, WebIdlResult};
+use crate::bindings::world::BrandedCallContext;
+use crate::bindings::{Exception, WebIdlResult};
 use crate::dom::abort_signal::{AbortSignal, AnyAbortSignal};
 
 use super::scheduler::TaskPriority;
@@ -119,7 +120,7 @@ impl TaskSignal {
 
     // https://wicg.github.io/scheduling-apis/#dom-tasksignal-any
     pub(crate) fn any(
-        cx: &mut CallContext,
+        cx: &BrandedCallContext<'_>,
         signals: MarkedVec<'_, AnyAbortSignal>,
         init: TaskSignalAnyInit,
     ) -> WebIdlResult<Ref<Self>> {
@@ -153,7 +154,7 @@ impl TaskSignal {
         self.priority.get()
     }
 
-    pub(crate) fn priority(&self, _: &mut CallContext) -> WebIdlResult<TaskPriority> {
+    pub(crate) fn priority(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<TaskPriority> {
         Ok(self.current_priority())
     }
 

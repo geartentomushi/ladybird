@@ -2780,10 +2780,20 @@ fn interpolate_basic_shape(
                     )
                 })
                 .collect();
+            let radius = if from_v0.optional_data().is_none() && to_v0.optional_data().is_none() {
+                empty()
+            } else {
+                clamp_negative_length_to_zero(interpolate_basic_shape_component(
+                    property_id,
+                    &polygon_radius(from_v0),
+                    &polygon_radius(to_v0),
+                    delta,
+                ))
+            };
             Some(StyleValueData::BasicShape {
                 shape: OwnedBasicShapeData::new(BasicShapeData {
                     kind: *from_kind,
-                    v0: empty(),
+                    v0: radius,
                     v1: empty(),
                     v2: empty(),
                     v3: empty(),
@@ -3081,10 +3091,19 @@ fn composite_basic_shape(
                     ))
                 })
                 .collect::<Option<Vec<_>>>()?;
+            let radius = if underlying_v0.optional_data().is_none() && animated_v0.optional_data().is_none() {
+                empty()
+            } else {
+                clamp_negative_length_to_zero(composite_retained_value(
+                    &polygon_radius(underlying_v0),
+                    &polygon_radius(animated_v0),
+                    operation,
+                )?)
+            };
             Some(StyleValueData::BasicShape {
                 shape: OwnedBasicShapeData::new(BasicShapeData {
                     kind: *underlying_kind,
-                    v0: empty(),
+                    v0: radius,
                     v1: empty(),
                     v2: empty(),
                     v3: empty(),
@@ -5225,6 +5244,23 @@ fn retained_number(value: f64) -> RetainedStyleValueData {
     RetainedStyleValueData::from_arc(StyleValueArc::new(StyleValueData::Number { value }))
 }
 
+/// A polygon's rounding radius, which is zero when omitted.
+fn polygon_radius(radius: &RetainedStyleValueData) -> RetainedStyleValueData {
+    if radius.optional_data().is_some() {
+        radius.clone_retained()
+    } else {
+        retained_zero_px()
+    }
+}
+
+/// Clamps a length that only accepts non-negative values, such as one extrapolated past an endpoint.
+fn clamp_negative_length_to_zero(value: RetainedStyleValueData) -> RetainedStyleValueData {
+    match value.optional_data() {
+        Some(StyleValueData::Length { value: length, .. }) if *length < 0.0 => retained_zero_px(),
+        _ => value,
+    }
+}
+
 fn retained_zero_px() -> RetainedStyleValueData {
     RetainedStyleValueData::from_arc(StyleValueArc::new(StyleValueData::Length {
         value: 0.0,
@@ -5430,6 +5466,15 @@ fn convert_transform_pair_to_common_primitive(
             clone_arguments(from_arguments),
             clone_arguments(to_arguments),
         ));
+    }
+    // A pair of one-argument translates or scales already uses the same primitive. Expanding
+    // both would make the sample at progress zero compare unequal to the transition's start
+    // value when the style changes back before the next animation frame.
+    if from_function == to_function
+        && matches!(from_function, TRANSFORM_FUNCTION_TRANSLATE | TRANSFORM_FUNCTION_SCALE)
+        && let ([from], [to]) = (from_arguments.as_slice(), to_arguments.as_slice())
+    {
+        return Some((from_function, vec![from.clone_retained()], vec![to.clone_retained()]));
     }
     // https://drafts.csswg.org/css-transforms-2/#interpolation-of-transform-functions
     // If both transform functions share a primitive in the two-dimensional space, both transform functions get
@@ -8223,6 +8268,75 @@ fn combine_repeatable_values(
     })
 }
 
+/// The interpolation of two computed colors of a custom property, where at least one reads currentcolor, at `delta`.
+/// The element's color isn't known while its custom properties animate, so the result keeps currentcolor in a mix of
+/// the two, which the value resolves against the element's color wherever it is used.
+fn current_color_interpolation_mix(from: &StyleValueData, to: &StyleValueData, delta: f64) -> Option<StyleValueData> {
+    // NB: Only a single color is mixed. Lists of colors, which a mix can't hold, keep the discrete swap.
+    let is_computed_color = |value: &StyleValueData| match value {
+        StyleValueData::Keyword { keyword } => *keyword == crate::css::style_compute::current_color_keyword(),
+        StyleValueData::ColorFunction(_)
+        | StyleValueData::ColorMix(_)
+        | StyleValueData::LightDark(_)
+        | StyleValueData::ContrastColor { .. } => true,
+        _ => false,
+    };
+    if !is_computed_color(from)
+        || !is_computed_color(to)
+        || !(crate::css::style_value::value_depends_on_current_color(from)
+            || crate::css::style_value::value_depends_on_current_color(to))
+    {
+        return None;
+    }
+    // NB: A mix only takes percentages from 0% to 100%, so an easing that overshoots falls back to the discrete swap.
+    if !(0.0..=1.0).contains(&delta) {
+        return None;
+    }
+    // https://drafts.csswg.org/css-color-4/#interpolation-space
+    // Legacy colors interpolate in sRGB, and the result is a legacy color too. Other colors interpolate in Oklab by
+    // default. The mix records which in its syntax, taking currentcolor as legacy, since its used value is.
+    let is_legacy = |value: &StyleValueData| match value {
+        StyleValueData::Keyword { .. } => true,
+        StyleValueData::ColorFunction(payload) => payload.color_base.color_syntax == COLOR_SYNTAX_LEGACY,
+        // NB: A mix that an earlier interpolation made, which a retargeted transition starts from.
+        StyleValueData::ColorMix(payload) => payload.color_base.color_syntax == COLOR_SYNTAX_LEGACY,
+        _ => false,
+    };
+    let (color_syntax, color_space) = if is_legacy(from) && is_legacy(to) {
+        // Gfx::RectangularColorSpace::Srgb.
+        (COLOR_SYNTAX_LEGACY, 0)
+    } else {
+        (
+            COLOR_SYNTAX_MODERN,
+            crate::css::color_resolution::RECTANGULAR_COLOR_SPACE_OKLAB,
+        )
+    };
+    let percentage =
+        |value: f64| RetainedStyleValueData::from_owned(StyleValueData::Percentage { value: value * 100.0 });
+    Some(StyleValueData::ColorMix(StyleValueBox::new(
+        crate::css::style_value::ColorMixPayload {
+            color_base: ColorBase {
+                has_color_type: false,
+                color_type: 0,
+                color_syntax,
+            },
+            color_interpolation_method: RetainedStyleValueData::from_owned(StyleValueData::ColorInterpolationMethod {
+                is_polar: false,
+                color_space,
+                hue_interpolation_method: 0,
+            }),
+            colors: RetainedStyleValueDataList::from_retained_values(vec![
+                RetainedStyleValueData::from_owned(from.clone()),
+                RetainedStyleValueData::from_owned(to.clone()),
+            ]),
+            percentages: RetainedStyleValueDataList::from_retained_values(vec![
+                percentage(1.0 - delta),
+                percentage(delta),
+            ]),
+        },
+    )))
+}
+
 pub(crate) fn interpolate_value(
     context: Option<&FfiAnimationContext>,
     property_id: u16,
@@ -8243,6 +8357,11 @@ pub(crate) fn interpolate_value(
             ));
         }
         let result = interpolate_scalar_value(property_id, from, to, delta, &[]);
+        if !result.handled
+            && let Some(mix) = current_color_interpolation_mix(from, to, delta)
+        {
+            return owned(mix);
+        }
         if !result.handled || result.value.is_none() && context.is_some_and(|context| context.allow_discrete) {
             return discrete_value(context, from, to, delta);
         }

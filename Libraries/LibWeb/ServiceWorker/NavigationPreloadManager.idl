@@ -1,14 +1,12 @@
 // https://w3c.github.io/ServiceWorker/#navigationpreloadmanager
-[SecureContext, Exposed=(Window,Worker), RustBindings]
+[SecureContext, Exposed=(Window,Worker), ImplementedIn=Rust]
 interface NavigationPreloadManager {
-    [NewObject, CreatesPromise] Promise<undefined> enable();
-    [NewObject, CreatesPromise] Promise<undefined> disable();
-    [NewObject, CreatesPromise] Promise<undefined> setHeaderValue(ByteString value);
-    // The C++ steps resolve this promise with the NavigationPreloadState object.
-    [NewObject, CreatesPromise] Promise<object> getState();
+    Promise<undefined> enable();
+    Promise<undefined> disable();
+    Promise<undefined> setHeaderValue(ByteString value);
+    Promise<NavigationPreloadState> getState();
 };
 
-[ImplementedIn=Rust]
 dictionary NavigationPreloadState {
     boolean enabled = false;
     ByteString headerValue;

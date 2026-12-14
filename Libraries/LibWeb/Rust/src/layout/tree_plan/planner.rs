@@ -41,6 +41,9 @@ use crate::layout::tree_builder::{
 use crate::layout::tree_update_marks::layout_tree_update_reuse_reason;
 use libcompositing_rust::node_slot_id::NodeSlotId;
 
+/// How deep boxes of elements can be nested, counting the viewport. The children of a box this deep get no boxes.
+const MAX_ELEMENT_BOX_DEPTH: u32 = 600;
+
 /// How far clearing the stale boxes of a node's subtree reaches: whether the node itself is cleared, and whether SVG
 /// resource boxes hanging under a box elsewhere survive (unbounded) or go when their box is inside the cleared root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -830,6 +833,7 @@ pub(crate) struct DeferredRoot {
     /// What the job's walk starts from as far as counters go, or none where the box is in the top layer or SVG resource
     /// content, whose counters are resolved after the commit.
     counter_frame: Option<CounterFrame>,
+    element_boxes_above: u32,
     /// Which stretch of the lists of what the job's walk found is of the rows below this box, and which of the job's
     /// splices are of the boxes below it.
     outputs: std::ops::Range<OutputLengths>,
@@ -940,6 +944,8 @@ pub(crate) struct Planner<'a> {
     /// The rows the build is building the children of, above the plan's root, which is the last of them.
     enclosing_ancestor_rows: &'a [NodeSlotId],
     root_row: NodeSlotId,
+    element_boxes_above_walk: u32,
+    in_svg_resource_content: bool,
     /// Whether the walk is inside SVG content, a `<foreignObject>` included.
     inside_svg_content: bool,
     fork_budget: Option<ForkBudget>,
@@ -1080,6 +1086,8 @@ impl<'a> Planner<'a> {
             latest_resource_boxes: Default::default(),
             enclosing_ancestor_rows: &[],
             root_row: NodeSlotId::INVALID,
+            element_boxes_above_walk: 0,
+            in_svg_resource_content: false,
             inside_svg_content: false,
             fork_budget: None,
             dispatch: None,
@@ -1172,6 +1180,10 @@ impl<'a> Planner<'a> {
 
     fn current_parent(&self) -> NodeSlotId {
         self.tree.current_parent()
+    }
+
+    fn element_boxes_open(&self) -> u32 {
+        self.element_boxes_above_walk + self.tree.open_element_boxes()
     }
 
     /// Starts planning below the box `node` stands in for: the rows below it are numbered in pre-order below a name of
@@ -1412,6 +1424,11 @@ impl<'a> Planner<'a> {
                 planner.has_svg_root = context.has_svg_root;
                 planner.enclosing_ancestor_rows = shared.enclosing_ancestor_rows;
                 planner.root_row = root;
+                planner.element_boxes_above_walk = shared
+                    .enclosing_ancestor_rows
+                    .iter()
+                    .filter(|&&row| !node_facts::has_flag(arena.data(row), NodeFlag::Anonymous))
+                    .count() as u32;
                 planner.writing_suggestion_parent = shared.writing_suggestion_parent;
                 planner.root_style = shared.root_style;
                 let is_svg_row = |row: NodeSlotId| {
@@ -1462,7 +1479,9 @@ impl<'a> Planner<'a> {
                         {
                             continue;
                         }
-                        if planner.has_unrendered_flat_tree_ancestor(member) {
+                        if planner.has_unrendered_flat_tree_ancestor(member)
+                            || planner.layout_parent_holds_no_children(member)
+                        {
                             planner
                                 .stale_subtrees
                                 .push((member, StaleSubtreeScope::InclusiveBoundedToRoot));
@@ -1614,6 +1633,7 @@ impl<'a> Planner<'a> {
         batch.job = Some(job);
         batch.roots_left -= 1;
         self.batch = Some(batch);
+        let element_boxes_above = self.element_boxes_open();
         let roots = &mut self.jobs[job as usize].roots;
         let root = roots.len() as u32;
         roots.push(DeferredRoot {
@@ -1622,6 +1642,7 @@ impl<'a> Planner<'a> {
             element,
             descendant_facts,
             counter_frame,
+            element_boxes_above,
             outputs: Default::default(),
             splices: 0..0,
             pre_order_size: 0,
@@ -1742,6 +1763,7 @@ impl<'a> Planner<'a> {
                 } in spec.roots
                 {
                     let node = root.node;
+                    planner.element_boxes_above_walk = root.element_boxes_above;
                     planner.tree.push_stand_in(node, stand_in);
                     planner.tree.row_mut(node).ancestor_facts = ancestor_facts;
                     planner.tree.note_stand_in_math_layout_kind(node, math_layout_kind);
@@ -1926,6 +1948,8 @@ impl<'a> Planner<'a> {
             return false;
         }
         let node = self.current_parent();
+        let element_boxes_above =
+            self.element_boxes_open() - u32::from(!self.tree.node(node).has_flag(NodeFlag::Anonymous));
         self.plan_children(&children[..run_starts[0]]);
         let mut counter_frames = self.counter_frames_of_runs(children, &run_starts).into_iter();
         for (run, &start) in run_starts.iter().enumerate() {
@@ -1935,6 +1959,7 @@ impl<'a> Planner<'a> {
                     node,
                     children: Some(children[start..end].to_vec()),
                     counter_frame: counter_frames.next().expect("every run has a frame"),
+                    element_boxes_above,
                     element: parent,
                     descendant_facts: DescendantFacts {
                         construction_facts: 0,
@@ -2413,6 +2438,19 @@ impl<'a> Planner<'a> {
             self.stale_subtrees.push((element, StaleSubtreeScope::Inclusive));
             return;
         };
+        // https://drafts.fxtf.org/css-masking/#ClipPathElement
+        // A clipPath's content is shape elements, text and use elements. Any other child, a container such as g
+        // included, gets no box and draws nothing into the clipping path. The clipPath that clips a clipPath has its
+        // box there too.
+        if self.tree.node(self.current_parent()).kind() == NodeKind::SVGClipBox
+            && self.engine.element_adjustment_facts(element) & element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT == 0
+            && self.engine.element_construction_facts(element)
+                & element_construction_fact::IS_SVG_CLIP_PATH_CONTENT_ELEMENT
+                == 0
+        {
+            self.stale_subtrees.push((element, StaleSubtreeScope::Inclusive));
+            return;
+        }
         // NB: See plan_element_box_descendants(): a table-column-group keeps only its table-column children.
         if self.in_column_group_list && !(display.is_table_column() && box_facts & box_fact::TABLE_NON_ROOT != 0) {
             self.stale_subtrees.push((element, StaleSubtreeScope::Inclusive));
@@ -2511,6 +2549,7 @@ impl<'a> Planner<'a> {
         let flags = flags | stamped_row.flags;
         let row = self.tree.row_mut(node);
         *row.flags.get_mut() = flags;
+        *row.element_facts.get_mut() = stamped_row.element_facts;
         *row.style.get_mut() = Some(payloads);
         *row.dom_paint_facts.get_mut() = stamped_row.dom_paint_facts;
         row.table_column_span = stamped_row.spans.column_span;
@@ -2546,21 +2585,30 @@ impl<'a> Planner<'a> {
             std::mem::replace(&mut self.in_unit_list, self.unit.is_some() && node == self.root_row);
         let has_assigned_nodes = engine.assigned_node_count(element) != 0;
         let shadow_root = engine.shadow_root_of(element);
-        let content_visibility_force_layout = construction_facts
-            & crate::css::style::bridge::element_construction_fact::CONTENT_VISIBILITY_FORCE_LAYOUT
-            != 0;
+        let planned = self.tree.node(node);
+        let (kind, flags, facts) = (planned.kind(), planned.flags(), planned.facts());
+        // https://drafts.csswg.org/css-contain-2/#content-visibility
+        // content-visibility applies to elements for which layout containment can apply, which an inline box is not. An
+        // inline fieldset is one, as it behaves as an inline-block, and so is any replaced box.
+        let content_visibility_applies = self.tree.style_of(node).is_none_or(|style| {
+            crate::layout::node_facts::kind_is_replaced_box(kind)
+                || crate::css::computed_value_views::containment_applies_to_principal_box(
+                    crate::layout::tree_builder::used_display_of_box(kind, flags, style.display()),
+                )
+        });
+        let content_visibility_force_layout =
+            construction_facts & element_construction_fact::CONTENT_VISIBILITY_FORCE_LAYOUT != 0;
         // A group has no independent size to use for its first proximity determination.
         let svg_group_needs_initial_bounds = construction_facts & element_construction_fact::IS_SVG_GROUP_ELEMENT != 0
             && self.arena.auto_svg_group_bounds(element).is_none();
-        let content_visibility_skips_contents = !content_visibility_force_layout
+        let content_visibility_skips_contents = content_visibility_applies
+            && !content_visibility_force_layout
             && (content_visibility == crate::css::css_enums::content_visibility::HIDDEN
                 || (content_visibility == crate::css::css_enums::content_visibility::AUTO
                     && !svg_group_needs_initial_bounds
                     && construction_facts
                         & crate::css::style::bridge::element_construction_fact::CONTENT_VISIBILITY_AUTO_IS_RELEVANT
                         == 0));
-        let planned = self.tree.node(node);
-        let (kind, flags, facts) = (planned.kind(), planned.flags(), planned.facts());
         let lays_out_ruby_columns = self
             .tree
             .style_of(node)
@@ -2578,8 +2626,13 @@ impl<'a> Planner<'a> {
             .flatten();
         let is_table_column = table_display.is_some_and(|display| display.is_table_column());
         let is_table_column_group = table_display.is_some_and(|display| display.is_table_column_group());
+        let element_box_depth = self.element_boxes_open() + u32::from(flags & NodeFlag::Anonymous as u32 == 0);
+        let is_at_depth_limit = element_box_depth >= MAX_ELEMENT_BOX_DEPTH;
+        // The root of an SVG resource that a box at the limit references goes one level past it, with no children, so
+        // that the box is clipped or masked as one above it is.
+        let plans_svg_resources = element_box_depth <= MAX_ELEMENT_BOX_DEPTH;
         // NB: Neither the children nor the pseudo-elements of a box whose children are discarded get a box.
-        let children_are_discarded = content_visibility_skips_contents || is_table_column;
+        let children_are_discarded = content_visibility_skips_contents || is_table_column || is_at_depth_limit;
         let enclosing_in_column_group_list = std::mem::replace(&mut self.in_column_group_list, is_table_column_group);
         // https://w3c.github.io/mathml-core/#space-mspace
         // The mspace empty element represents a blank space of any desired size, as set by its attributes.
@@ -2640,7 +2693,9 @@ impl<'a> Planner<'a> {
             self.plan_pseudo_element(element, GENERATED_FOR_BEFORE, node, ChildPosition::Prepend, None);
         }
 
-        if children_are_discarded {
+        // A copy of SVG resource content that only the depth limit empties leaves the boxes of the other copies bound.
+        if content_visibility_skips_contents || is_table_column || (is_at_depth_limit && !self.in_svg_resource_content)
+        {
             self.stale_subtrees
                 .push((element, StaleSubtreeScope::DescendantsBoundedToRoot));
         }
@@ -2725,12 +2780,13 @@ impl<'a> Planner<'a> {
         }
 
         let svg_attributes = self.arena.style_node_svg_attribute_facts(element);
-        if svg_attributes.is_graphics_element {
+        if plans_svg_resources && svg_attributes.is_graphics_element {
             // NB: The box of an SVG resource a graphics element references is built again with the element's list.
             let in_unit_list = std::mem::take(&mut self.in_unit_list);
             self.plan_svg_resources(element, node, svg_attributes.style_references);
             self.in_unit_list = in_unit_list;
-        } else if self.engine.element_adjustment_facts(element) & element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT != 0
+        } else if plans_svg_resources
+            && self.engine.element_adjustment_facts(element) & element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT != 0
             && let Some(clip_path) = self
                 .arena
                 .element_by_svg_reference(element, svg_attributes.style_references.clip_path)
@@ -2792,14 +2848,14 @@ impl<'a> Planner<'a> {
         if flags & NodeFlag::UsesButtonLayout as u32 != 0 {
             self.wrap_button_contents_if_needed(node);
         }
-        if may_reference_mask_layers {
+        if may_reference_mask_layers && plans_svg_resources {
             let in_unit_list = std::mem::take(&mut self.in_unit_list);
             let preceding_content_length = self.preceding_content.len();
             self.plan_local_mask_layers(element, node);
             self.preceding_content.truncate(preceding_content_length);
             self.in_unit_list = in_unit_list;
         }
-        if may_reference_clip_path {
+        if may_reference_clip_path && plans_svg_resources {
             let atom = self
                 .arena
                 .style_node_svg_attribute_facts(element)
@@ -3131,9 +3187,11 @@ impl<'a> Planner<'a> {
     /// place in tree order: its counters are resolved after the commit.
     fn plan_svg_resource_content(&mut self, resource: StyleNodeID) {
         let enclosing = std::mem::replace(&mut self.resolves_counters_after_commit, true);
+        let enclosing_in_svg_resource_content = std::mem::replace(&mut self.in_svg_resource_content, true);
         self.restarts_counters_at_next_owner = true;
         self.plan_node(resource);
         self.restarts_counters_at_next_owner = false;
+        self.in_svg_resource_content = enclosing_in_svg_resource_content;
         self.resolves_counters_after_commit = enclosing;
     }
 
@@ -3381,7 +3439,11 @@ impl<'a> Planner<'a> {
             } else {
                 references.after_clip_path_reference_atom
             };
+            // The box the pseudo-element's box goes in counts too, unless the walk is in its child list already.
+            let element_box_above = u32::from(!self.tree.is_open_parent(parent));
+            self.element_boxes_above_walk += element_box_above;
             self.plan_css_box_clip_path(element, node, atom);
+            self.element_boxes_above_walk -= element_box_above;
         }
     }
 
@@ -3473,7 +3535,14 @@ impl<'a> Planner<'a> {
         if resolved.renders_list_item_counter_value {
             self.report_list_item_counter_rendering(element);
         }
-        let decision_makes_items = resolved.is_list && shape.decision != PseudoElementDecision::ContentReplacement;
+        // INTEROP: Other engines only generate a content list's text and quotes in ::before, ::after and ::marker. A
+        //          ::backdrop takes an image from `content`, but nothing else.
+        let generates_content = matches!(
+            generated_for,
+            GENERATED_FOR_BEFORE | GENERATED_FOR_AFTER | GENERATED_FOR_MARKER
+        ) || view.content_is_single_image();
+        let decision_makes_items =
+            generates_content && resolved.is_list && shape.decision != PseudoElementDecision::ContentReplacement;
         let flags_before_items = self.tree.node(node).flags();
         let mut rows = Vec::new();
         let mut is_pending = matches!(resolved.accessible_text, AccessibleText::Pending);
@@ -4016,18 +4085,41 @@ impl<'a> Planner<'a> {
                 let svg_group_needs_initial_bounds =
                     inputs.construction_facts & element_construction_fact::IS_SVG_GROUP_ELEMENT != 0
                         && self.arena.auto_svg_group_bounds(current).is_none();
-                let content_visibility_skips_contents = content_visibility
-                    == crate::css::css_enums::content_visibility::HIDDEN
-                    || (!content_visibility_force_layout
-                        && !svg_group_needs_initial_bounds
-                        && content_visibility == crate::css::css_enums::content_visibility::AUTO
-                        && inputs.construction_facts & element_construction_fact::CONTENT_VISIBILITY_AUTO_IS_RELEVANT
-                            == 0);
+                let content_visibility_skips_contents = !content_visibility_force_layout
+                    && (crate::layout::tree_builder::skips_contents(facts)
+                        || (crate::css::computed_value_views::containment_applies_to_principal_box(facts.display)
+                            && !svg_group_needs_initial_bounds
+                            && content_visibility == crate::css::css_enums::content_visibility::AUTO
+                            && inputs.construction_facts
+                                & element_construction_fact::CONTENT_VISIBILITY_AUTO_IS_RELEVANT
+                                == 0));
                 if content_visibility_skips_contents {
                     return true;
                 }
             }
             ancestor = self.arena.flat_tree_parent(current);
+        }
+        false
+    }
+
+    /// Whether the box that would hold `element` outside the top layer holds no children, as a replaced box or a table
+    /// column does. A top layer member there is not rendered.
+    /// https://github.com/w3c/csswg-drafts/issues/6939#issuecomment-1016671534
+    fn layout_parent_holds_no_children(&self, element: StyleNodeID) -> bool {
+        let mut ancestor = self.arena.flat_tree_parent(element);
+        while let Some(current) = ancestor {
+            let prepared = prepare_element(self.engine, self.arena, current, false, false);
+            let Some(style) = prepared.style else {
+                return false;
+            };
+            if style.display.is_contents() {
+                ancestor = self.arena.flat_tree_parent(current);
+                continue;
+            }
+            let Some(principal_box) = style.principal_box else {
+                return false;
+            };
+            return !kind_can_have_children(principal_box.kind, principal_box.flags) || style.display.is_table_column();
         }
         false
     }
@@ -4248,6 +4340,7 @@ struct PreparedBox {
 struct StampedRow {
     /// The flags the row's style and scroll offset add.
     flags: u32,
+    element_facts: u8,
     dom_paint_facts: u8,
     spans: crate::css::style::tree::TableSpans,
     unique_node_id: i64,
@@ -4429,6 +4522,7 @@ fn prepare_element(
         }
         StampedRow {
             flags,
+            element_facts: node_facts::construction_element_facts(construction_facts),
             dom_paint_facts: engine.node_dom_paint_facts(element),
             spans: engine.element_table_spans(element),
             unique_node_id: engine.element_unique_node_id(element),
@@ -4453,7 +4547,7 @@ fn prepare_element(
 }
 
 /// Whether a box of `kind`, with `flags`, holds the boxes of its children. See `node_facts::node_can_have_children`.
-fn kind_can_have_children(kind: NodeKind, flags: u32) -> bool {
+pub(crate) fn kind_can_have_children(kind: NodeKind, flags: u32) -> bool {
     match kind {
         NodeKind::BreakNode | NodeKind::WordBreakOpportunityNode => false,
         NodeKind::AudioBox | NodeKind::VideoBox => flags & NodeFlag::ReplacedBoxCanHaveChildren as u32 != 0,
@@ -4476,7 +4570,9 @@ fn box_can_have_generated_children(kind: NodeKind, flags: u32, construction_fact
     if flags & NodeFlag::IsHtmlInputElement as u32 != 0 && flags & NodeFlag::UsesButtonLayout as u32 != 0 {
         return false;
     }
-    construction_facts & element_construction_fact::IS_HTML_SELECT_ELEMENT == 0
+    // NB: A text field generates no ::before or ::after, even when appearance: none lays it out as an ordinary box.
+    construction_facts & (element_construction_fact::IS_HTML_SELECT_ELEMENT | element_construction_fact::IS_TEXT_FIELD)
+        == 0
 }
 
 /// Whether the children of a box of `kind` are its flex or grid items, as `formatting_context_type_created_by_node_data`

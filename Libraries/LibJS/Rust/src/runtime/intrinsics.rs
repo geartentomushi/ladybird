@@ -169,6 +169,8 @@ use crate::runtime::weak_set_prototype::WeakSetPrototype;
 use crate::runtime::wrap_for_valid_iterator_prototype::WrapForValidIteratorPrototype;
 use crate::source_code::SourceCode;
 
+pub(crate) static IS_NAN_FUNCTION: crate::layout_forward::RawNativeFunctionPointer = raw_native!(GlobalObject::is_nan);
+
 /// Declares the intrinsics' slots, which all start out empty.
 macro_rules! define_intrinsics {
     ($($slot:ident: $type:ty,)*) => {
@@ -198,6 +200,7 @@ define_intrinsics! {
     new_regexp_object_shape: NullableMember<Shape>,
     new_array_shape: NullableMember<Shape>,
     bound_function_shape: NullableMember<Shape>,
+    proxy_object_shape: NullableMember<Shape>,
 
     iterator_result_object_shape: NullableMember<Shape>,
     iterator_result_object_value_offset: Cell<u32>,
@@ -843,7 +846,7 @@ pub(crate) fn parse_builtin_file<'vm>(
     script_text: &'static str,
 ) -> MarkedVec<'vm, Gc<SharedFunctionInstanceData>> {
     // Every realm on this thread declares the same builtin files, so each is parsed once and its parse shared.
-    type BuiltinFile = (Rc<SourceCode>, crate::compile::ParsedBuiltinFile);
+    type BuiltinFile = (Rc<SourceCode>, Vec<crate::compile::SharedFunctionDescription>);
     thread_local! {
         static PARSED_BUILTIN_FILES: RefCell<HashMap<(usize, usize), Rc<BuiltinFile>>> =
             RefCell::new(HashMap::new());
@@ -862,16 +865,11 @@ pub(crate) fn parse_builtin_file<'vm>(
             })
             .clone()
     });
-    let (code, parsed) = &*parsed_file;
+    let (code, descriptions) = &*parsed_file;
 
     let shared_data_list = MarkedVec::new(vm);
-    for description in crate::compile::describe_builtin_file_functions(parsed) {
-        shared_data_list.push(SharedFunctionInstanceData::create(
-            vm,
-            &description,
-            description.strict,
-            Some(code),
-        ));
+    for description in descriptions {
+        shared_data_list.push(SharedFunctionInstanceData::create(vm, description, true, Some(code)));
     }
     shared_data_list
 }
@@ -1299,12 +1297,7 @@ impl Intrinsics {
                 1,
                 &names.isFinite,
             ),
-            (
-                &self.is_nan_function,
-                raw_native!(GlobalObject::is_nan),
-                1,
-                &names.isNaN,
-            ),
+            (&self.is_nan_function, IS_NAN_FUNCTION, 1, &names.isNaN),
             (
                 &self.parse_float_function,
                 raw_native!(GlobalObject::parse_float),
@@ -1581,6 +1574,17 @@ impl Intrinsics {
             .create_put_transition(vm, &vm.names.length, attributes)
             .create_put_transition(vm, &vm.names.name, attributes);
         self.bound_function_shape.set(Some(shape));
+        shape
+    }
+
+    /// The shape of every Proxy object. No other object has it and no transition leads to or from it, so that a
+    /// property lookup cache entry for the shape of an ordinary object can never match a Proxy object.
+    pub fn proxy_object_shape(&self, vm: &Vm) -> Gc<Shape> {
+        if let Some(shape) = self.proxy_object_shape.get() {
+            return shape;
+        }
+        let shape = Shape::create(vm, self.realm);
+        self.proxy_object_shape.set(Some(shape));
         shape
     }
 

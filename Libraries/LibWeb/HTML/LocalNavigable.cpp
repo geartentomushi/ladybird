@@ -15,6 +15,7 @@
 #include <AK/Utf16String.h>
 #include <AK/Utf16StringBuilder.h>
 #include <AK/Variant.h>
+#include <LibCompositing/RustFFI.h>
 #include <LibCore/Timer.h>
 #include <LibFetch/ContentSecurityPolicy/Directives/DirectiveOperations.h>
 #include <LibFetch/Fetch/Fetching/Checks.h>
@@ -42,12 +43,8 @@
 #include <LibWeb/DOM/Range.h>
 #include <LibWeb/DOM/StaticRange.h>
 #include <LibWeb/DOM/Text.h>
-#include <LibWeb/Editing/ClipboardSerializer.h>
 #include <LibWeb/Editing/EditingHistory.h>
-#include <LibWeb/Editing/Internal/Algorithms.h>
-#include <LibWeb/Editing/SpellCheckController.h>
 #include <LibWeb/Editing/TextReplacement.h>
-#include <LibWeb/Editing/WritingSuggestionController.h>
 #include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
 #include <LibWeb/Fetch/Fetching/Fetching.h>
 #include <LibWeb/Fetch/Infrastructure/FetchAlgorithms.h>
@@ -85,16 +82,14 @@
 #include <LibWeb/HTML/StructuredSerialize.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/HTML/WindowProxy.h>
+#include <LibWeb/Layout/LayoutRustFFI.h>
 #include <LibWeb/Layout/Node.h>
 #include <LibWeb/Layout/NodeArena.h>
-#include <LibWeb/Layout/Viewport.h>
 #include <LibWeb/Loader/ResourceLoader.h>
 #include <LibWeb/Page/EventHandler.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
 #include <LibWeb/Painting/BoxViews.h>
-#include <LibWeb/Painting/ChromeWidget.h>
-#include <LibWeb/Painting/DocumentPaintState.h>
 #include <LibWeb/Painting/PaintFacts.h>
 #include <LibWeb/Painting/PaintableTypes.h>
 #include <LibWeb/Painting/PaintingRustBridge.h>
@@ -345,6 +340,14 @@ bool LocalNavigable::is_script_closable()
     if (!is_top_level_traversable())
         return false;
 
+    // AD-HOC: The browser can keep script from closing a top-level traversable that it opened for itself.
+    if (!page().top_level_traversable_is_closable_by_script())
+        return false;
+
+    // AD-HOC: Script of an extension's popup can close it, however far the popup navigated.
+    if (page().is_extension_popup())
+        return true;
+
     return as<LocalTraversableNavigable>(this)->is_created_by_web_content()
         || as<LocalTraversableNavigable>(this)->session_history_entry_count() == 1;
 }
@@ -360,7 +363,9 @@ bool LocalNavigable::delays_the_load_event_of_its_container() const
         return true;
 
     // - element's content navigable's active document is not ready for post-load tasks;
-    if (!document->ready_for_post_load_tasks())
+    // AD-HOC: A document whose parser was aborted never becomes ready for post-load tasks, since only parsing to the
+    //         end makes it ready, so it would delay its container's load event forever. It stops delaying it instead.
+    if (!document->ready_for_post_load_tasks() && !document->active_parser_was_aborted())
         return true;
 
     // - element's content navigable's is delaying load events is true; or
@@ -1292,7 +1297,7 @@ void LocalNavigable::finish_ongoing_history_traversal()
     // AD-HOC: A navigation that waited for a reload goes on now that the reload's document is active, as the newest.
     //         See begin_navigation().
     if (m_navigation_waiting_for_ongoing_reload.has_value() && !has_been_destroyed() && active_window()) {
-        queue_global_task(Task::Source::NavigationAndTraversal, relevant_global_object(*active_window()), GC::create_function(heap(), GC::captures(*this), [](auto& self) {
+        queue_global_task(Task::Source::NavigationAndTraversal, relevant_settings_object(*active_window()), GC::create_function(heap(), GC::captures(*this), [](auto& self) {
             if (!self.m_navigation_waiting_for_ongoing_reload.has_value())
                 return;
             self.begin_navigation(self.m_navigation_waiting_for_ongoing_reload.release_value());
@@ -1652,6 +1657,10 @@ void PendingDocument::initialize_document()
     auto type = m_algorithm == DocumentLoadingAlgorithm::XML ? DOM::Document::Type::XML : DOM::Document::Type::HTML;
     auto const& transport = m_response_to_load->network_transport();
     m_document = DOM::Document::create_and_initialize(type, m_content_type, *m_navigation_params, transport.has_value() ? transport->handle : nullptr).release_value_but_fixme_should_propagate_errors();
+
+    // Let the body arrive while the displayed document unloads, rather than after.
+    if (transport.has_value())
+        m_response_to_load->resume_body_delivery();
 }
 
 GC::Ref<DOM::Document> PendingDocument::take_document_for_activation()
@@ -1661,8 +1670,6 @@ GC::Ref<DOM::Document> PendingDocument::take_document_for_activation()
     GC::Ref document = *m_document;
     m_document = nullptr;
     m_load_steps->function()(document, *m_navigation_params);
-    if (m_response_to_load->network_transport().has_value())
-        m_response_to_load->resume_body_delivery();
     m_navigation_params = nullptr;
     m_load_steps = nullptr;
     m_response_to_load = nullptr;
@@ -2460,7 +2467,7 @@ void LocalNavigable::navigate_to_a_fragment(URL::URL const& url, HistoryHandling
     // Append the following session history synchronous navigation steps involving navigable to its traversable:
     // 1. Finalize a same-document navigation given traversable, navigable, historyEntry, entryToReplace,
     //    historyHandling, and userInvolvement.
-    page().history_executor().finalize_same_document_navigation(*this, history_entry, entry_to_replace, history_handling, user_involvement, move(previous_entry_persisted_state));
+    page().history_executor().finalize_same_document_navigation(*this, history_entry, entry_to_replace, history_handling, user_involvement, move(previous_entry_persisted_state), SameDocumentNavigationKind::Fragment);
 
     // Invoke WebDriver BiDi fragment navigated with navigable and a new WebDriver BiDi navigation status whose id is
     // navigationId, url is url, and status is "complete".
@@ -2589,6 +2596,8 @@ GC::Ptr<PendingDocument> LocalNavigable::evaluate_javascript_url(URL::URL const&
         .permissions_policy = create_a_permissions_policy_from_a_response(new_document_origin, *response->header_list()),
         .window = window_initialization.release_value(),
         .environment_id = reuse_window ? window_settings.id : EnvironmentId::generate(),
+        // NB: The navigation params have no reserved environment, so only a reused window has an active service worker.
+        .active_service_worker = reuse_window ? window_settings.active_service_worker : Optional<ServiceWorker::ServiceWorkerDescriptor> {},
         .agent_cluster_is_origin_keyed = window_settings.agent_cluster_is_origin_keyed() || new_document_origin.is_opaque() || window_settings.agent_cluster_cross_origin_isolation_mode() != CrossOriginIsolationMode::None,
         .new_browsing_context_group_id = {},
         .referrer = {},
@@ -2787,11 +2796,12 @@ void LocalNavigable::reload(Optional<StorageSerializationRecord> navigation_api_
         {
             .on_complete = GC::create_function(heap(), GC::captures(reloading_entry), [](auto& reloading_entry, HistoryOperationOutcome outcome) {
                 auto const* result = outcome.get_pointer<HistoryStepResult>();
-                if (!result || *result == HistoryStepResult::Applied)
+                if (result && *result == HistoryStepResult::Applied)
                     return;
 
                 // AD-HOC: The spec leaves reload pending set when the reload does not apply, so a later history step would
-                //         reload the document anyway. The UI process clears its own.
+                //         reload the document anyway. The UI process clears its own, and ends a reload with no result
+                //         once the navigable no longer displays the document that asked for it.
                 reloading_entry->document_state()->set_reload_pending(false);
             }),
         });
@@ -2901,7 +2911,7 @@ void finalize_a_cross_document_navigation(GC::Ref<LocalNavigable> navigable, Use
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#url-and-history-update-steps
-void perform_url_and_history_update_steps(DOM::Document& document, URL::URL new_url, Optional<StorageSerializationRecord> serialized_data, HistoryHandlingBehavior history_handling)
+void perform_url_and_history_update_steps(DOM::Document& document, URL::URL new_url, Optional<StorageSerializationRecord> serialized_data, HistoryHandlingBehavior history_handling, SameDocumentNavigationKind kind)
 {
     // 1. Let navigable be document's node navigable.
     auto navigable = document.navigable();
@@ -2980,7 +2990,7 @@ void perform_url_and_history_update_steps(DOM::Document& document, URL::URL new_
     // 14. Append the following session history synchronous navigation steps involving navigable to traversable:
     // 1. Finalize a same-document navigation given traversable, navigable, newEntry, entryToReplace,
     //    historyHandling, and "none".
-    navigable->page().history_executor().finalize_same_document_navigation(*navigable, new_entry, entry_to_replace, history_handling, UserNavigationInvolvement::None, move(previous_entry_persisted_state));
+    navigable->page().history_executor().finalize_same_document_navigation(*navigable, new_entry, entry_to_replace, history_handling, UserNavigationInvolvement::None, move(previous_entry_persisted_state), kind);
 
     // 2. Invoke WebDriver BiDi history updated with navigable.
     // NB: The browser process names the navigable and its URL, which is its active document's URL.
@@ -3241,6 +3251,17 @@ static DOM::Element* element_for_async_scroll_node_stable_id(DOM::Document& docu
     return element;
 }
 
+// INTEROP: The text of a text field scrolls in a box inside the field's shadow tree, which authors cannot listen on and
+//          whose scroll events do not leave it. Other engines fire those events at the field instead.
+static DOM::Element& scroll_event_target_for_element(DOM::Element& element)
+{
+    auto* shadow_root = as_if<DOM::ShadowRoot>(element.root());
+    auto* input = shadow_root ? as_if<HTMLInputElement>(shadow_root->host()) : nullptr;
+    if (input && input->text_control_scroll_container().ptr() == &element)
+        return *input;
+    return element;
+}
+
 bool LocalNavigable::store_scroll_offset(Web::AsyncScrollNodeStableID stable_node_id, CSSPixelPoint scroll_offset, Painting::CompositorScrollRequest compositor_scroll_request)
 {
     auto document = active_document();
@@ -3312,7 +3333,7 @@ bool LocalNavigable::store_scroll_offset(Web::AsyncScrollNodeStableID stable_nod
 
         // 3. If (element, "scroll") is already in doc’s pending scroll events, abort these steps.
         // 4. Append (element, "scroll") to doc’s pending scroll events.
-        document->append_pending_scroll_event({ *element, EventNames::scroll });
+        document->append_pending_scroll_event({ scroll_event_target_for_element(*element), EventNames::scroll });
         document->set_needs_repaint(Badge<HTML::LocalNavigable> {}, InvalidateDisplayList::No);
         break;
     }
@@ -3324,11 +3345,9 @@ bool LocalNavigable::store_scroll_offset(Web::AsyncScrollNodeStableID stable_nod
 
 static void queue_async_scroll_operation_promise_resolution(GC::Ref<WebIDL::Promise> promise)
 {
-    auto& realm = promise->promise()->shape().realm();
-    HTML::queue_a_microtask(nullptr, GC::create_function(realm.heap(), GC::captures(promise), [](auto& promise) {
-        auto& realm = promise->promise()->shape().realm();
+    HTML::queue_a_microtask(nullptr, GC::create_function(GC::Heap::the(), GC::captures(promise), [](auto& promise) {
         HTML::TemporaryExecutionContext execution_context {
-            realm,
+            WebIDL::promise_relevant_settings_object(*promise),
             HTML::TemporaryExecutionContext::CallbacksEnabled::Yes
         };
         WebIDL::resolve_promise(promise);
@@ -3434,15 +3453,20 @@ void LocalNavigable::resolve_async_scroll_operation(Compositing::AsyncScrollOper
     // Notifying a scroll's completion can start the next scroll of the same scrolling box, so the finished scroll
     // leaves the list of scrolls in progress before it is reported.
     Optional<FinishedScroll> finished;
+    Optional<Web::AsyncScrollNodeStableID> box_clamped_by_layout;
     m_pending_async_scroll_operations.remove_first_matching([&](auto const& pending) {
         if (pending.operation_id != operation_id)
             return false;
         finished = finished_scroll(pending);
+        if (pending.box_clamped_by_layout)
+            box_clamped_by_layout = pending.stable_node_id;
         return true;
     });
     if (!finished.has_value())
         return;
 
+    if (box_clamped_by_layout.has_value())
+        request_offset_report(*box_clamped_by_layout);
     resolve_promises_of_finished_scroll(finished->promises);
     note_scroll_sequences_may_have_completed();
 }
@@ -3641,7 +3665,10 @@ static GC::Ptr<DOM::EventTarget> scroll_event_target_for_async_scroll_node(DOM::
             return {};
         return document.visual_viewport()->event_target();
     }
-    return element_for_async_scroll_node_stable_id(document, stable_node_id);
+    auto* element = element_for_async_scroll_node_stable_id(document, stable_node_id);
+    if (!element)
+        return {};
+    return scroll_event_target_for_element(*element);
 }
 
 LocalNavigable::ScrollSequence* LocalNavigable::scroll_sequence_for(Web::AsyncScrollNodeStableID stable_node_id)
@@ -3906,7 +3933,7 @@ void LocalNavigable::re_snap_scroll_containers_after_layout_change(Layout::Begun
             ? document->document_element()
             : element_for_async_scroll_node_stable_id(*document, *stable_node_id);
 
-        TemporaryExecutionContext temporary_execution_context { HTML::relevant_realm(*document) };
+        TemporaryExecutionContext temporary_execution_context { document->relevant_settings_object() };
         perform_a_scroll_of_a_scrolling_box(*stable_node_id, {
                                                                  .position = snap_destination.position,
                                                                  .behavior = behavior,
@@ -4069,7 +4096,7 @@ bool LocalNavigable::snap_at_end_of_user_scroll_gesture(ScrollSequence& sequence
     if (snap_destination.position == current_scroll_offset.value())
         return false;
 
-    TemporaryExecutionContext temporary_execution_context { HTML::relevant_realm(*document) };
+    TemporaryExecutionContext temporary_execution_context { document->relevant_settings_object() };
     perform_a_scroll_of_a_scrolling_box(stable_node_id, {
                                                             .position = snap_destination.position,
                                                             .behavior = Bindings::ScrollBehavior::Smooth,
@@ -4646,7 +4673,8 @@ Utf16String LocalNavigable::selected_text() const
     auto range = selection->range();
     if (!range)
         return Utf16String {};
-    return Editing::serialize_range_as_plain_text_for_clipboard(*range);
+    // NB: libweb_rust serializes the range, see Rust/src/editing/clipboard.rs.
+    return Utf16String::adopt_raw(DOM::RustFFI::rust_editing_serialize_range_as_plain_text_for_clipboard(range.ptr()));
 }
 
 Utf16String LocalNavigable::selected_html_for_clipboard() const
@@ -4660,27 +4688,21 @@ Utf16String LocalNavigable::selected_html_for_clipboard() const
         return {};
 
     auto range = selection->range();
-    if (!range)
+    if (!range || range->collapsed())
         return {};
-    return Editing::serialize_range_as_html_for_clipboard(*range);
+    document->update_layout_if_needed_for_node(range->common_ancestor_container(), DOM::UpdateLayoutReason::NavigableSelectedText);
+    // NB: libweb_rust serializes the range, see Rust/src/editing/clipboard.rs.
+    return Utf16String::adopt_raw(DOM::RustFFI::rust_editing_serialize_range_as_html_for_clipboard(range.ptr()));
 }
 
-Utf16String LocalNavigable::cut_selected_text() const
+void LocalNavigable::copy_selection()
 {
-    auto document = active_document();
-    if (!document)
-        return {};
+    (void)m_event_handler.perform_copy_action(EventHandler::ClipboardActionTrigger::User);
+}
 
-    auto* target = document->active_input_events_target();
-    if (!target)
-        return {};
-
-    auto text = selected_text();
-    if (text.is_empty())
-        return {};
-
-    target->handle_delete(UIEvents::InputTypes::deleteByCut);
-    return text;
+void LocalNavigable::cut_selection()
+{
+    (void)m_event_handler.perform_cut_action(EventHandler::ClipboardActionTrigger::User);
 }
 
 void LocalNavigable::select_all()
@@ -4716,11 +4738,11 @@ void LocalNavigable::paste(Utf16View text)
     m_event_handler.perform_paste_action(data_store, nullptr);
 }
 
-void LocalNavigable::paste_from_clipboard(Vector<Clipboard::SystemClipboardItem> const& system_clipboard_data)
+void LocalNavigable::paste_from_clipboard(Vector<Clipboard::SystemClipboardItem> system_clipboard_data)
 {
     // The UI process hands over the system clipboard's contents with its Paste command, keeping every supported
     // clipboard representation — where a bare-text handover would keep only the text.
-    (void)m_event_handler.perform_paste_action(system_clipboard_data);
+    (void)m_event_handler.perform_paste_action(move(system_clipboard_data));
 }
 
 void LocalNavigable::undo()
@@ -4729,7 +4751,7 @@ void LocalNavigable::undo()
     if (!document)
         return;
 
-    (void)Editing::perform_history_action(*document, Editing::HistoryAction::Undo);
+    DOM::RustFFI::rust_editing_perform_history_action(document.ptr(), DOM::RustFFI::HistoryAction::Undo);
 }
 
 void LocalNavigable::redo()
@@ -4738,7 +4760,7 @@ void LocalNavigable::redo()
     if (!document)
         return;
 
-    (void)Editing::perform_history_action(*document, Editing::HistoryAction::Redo);
+    DOM::RustFFI::rust_editing_perform_history_action(document.ptr(), DOM::RustFFI::HistoryAction::Redo);
 }
 
 bool LocalNavigable::dispatch_composition_event(Utf16FlyString const& event_name, Utf16View data)
@@ -4863,8 +4885,7 @@ void LocalNavigable::end_input_method_composition(Optional<Utf16View> final_text
         return;
 
     if (auto document = active_document()) {
-        document->spell_check_controller().did_end_input_method_composition();
-        document->writing_suggestion_controller().did_end_input_method_composition();
+        Editing::queue_editing_tasks(*document, DOM::RustFFI::rust_editing_did_end_input_method_composition(document.ptr(), Editing::editing_services(document.ptr())));
     }
 
     // https://w3c.github.io/uievents/#event-type-compositionend
@@ -4967,8 +4988,8 @@ void LocalNavigable::replace_input_method_marked_text(Utf16View text)
     // of text.
     if (!m_input_method_composition_active) {
         document->set_is_input_method_composing(true);
-        if (auto* controller = document->writing_suggestion_controller_if_exists())
-            controller->did_start_input_method_composition();
+        if (document->editing_follows_caret())
+            DOM::RustFFI::rust_editing_did_start_input_method_composition(document.ptr());
         m_input_method_composition_active = true;
         // https://w3c.github.io/uievents/#events-composition-canceling
         // If the initial compositionstart event is canceled then the text composition session SHOULD be terminated.
@@ -5168,8 +5189,14 @@ void LocalNavigable::stop_loading()
     m_queued_javascript_url_navigations.clear();
 
     // 2. If document's unload counter is 0, and navigable's ongoing navigation is a navigation ID, then set the ongoing navigation for navigable to null.
-    if (document->unload_counter() == 0 && ongoing_navigation().has<Utf16String>())
-        stop_ongoing_navigation();
+    // AD-HOC: Inform the navigation API about aborting navigation in navigable first, even when its ongoing navigation
+    //         is not a navigation ID, so a same-document navigate event is aborted too.
+    //         See https://github.com/whatwg/html/pull/13321
+    if (document->unload_counter() == 0) {
+        inform_the_navigation_api_about_aborting_navigation();
+        if (ongoing_navigation().has<Utf16String>())
+            stop_ongoing_navigation();
+    }
 
     // 3. Abort a document and its descendants given document.
     document->abort_a_document_and_its_descendants();
@@ -5336,11 +5363,175 @@ bool LocalNavigable::active_document_opts_out_of_force_dark() const
     return false;
 }
 
-// Whether the active document's paint goes through the filter: The user has force-dark on, and the document hasn't
-// opted out of it.
+// The color a document shows behind its content: The canvas, unless a box covers the whole document with an opaque
+// background of its own, so that a full-page wrapper decides over the body it hides. A box covering the page only
+// translucently (a backdrop dimming it behind a dialog, e.g.) says nothing about the page's theme. Nothing, where what
+// shows has a background image painting over its color.
+static Optional<Color> visible_page_background(DOM::Document const& document, Layout::BegunRead const& read)
+{
+    Optional<Color> background = document.canvas_background_color(read);
+    auto const* viewport = document.layout_node(read);
+    if (!viewport)
+        return background;
+
+    auto viewport_rect = Painting::absolute_rect(*viewport);
+    auto document_rect = Painting::scrollable_overflow_rect(*viewport).value_or(viewport_rect).united(viewport_rect);
+    auto covers_the_document = [&](Layout::NodeWithStyle const& box) {
+        auto rect = Painting::absolute_border_box_rect(box);
+        return box.is_fixed_position() ? rect.contains(viewport_rect) : rect.contains(document_rect);
+    };
+
+    // The root's and the body's backgrounds are already in the canvas color.
+    auto const* html_element = document.html_element();
+    auto body_background_propagates = document.body_background_propagates_to_canvas(read);
+    auto is_in_the_canvas_color = [&](Layout::Node const& node) {
+        auto const* dom_node = node.dom_node();
+        return dom_node && (dom_node == html_element || (body_background_propagates && dom_node == document.body()));
+    };
+    auto paints_an_image_over_the_canvas = [&](DOM::Element const* element) {
+        auto const* box = element ? element->layout_node(read) : nullptr;
+        return box && is_in_the_canvas_color(*box) && box->has_background_image();
+    };
+    if (paints_an_image_over_the_canvas(html_element) || paints_an_image_over_the_canvas(document.body()))
+        background = {};
+
+    // Of the covering boxes, the one that paints last shows. Two boxes paint in the order of the boxes that stand for
+    // them in the closest stacking context or painting group they share: by stack level, negative z-indices first,
+    // then the boxes that aren't positioned, then the positioned ones and other stacking contexts by z-index, and in
+    // order-modified document order within a level. And a box paints after the background of any group it's in.
+    auto establishes_stacking_context = [](Layout::NodeWithStyle const& box) {
+        return Layout::RustFFI::layout_row_establishes_stacking_context(box.document_host(), Layout::Node::slot_id(&box));
+    };
+    auto order_for_painting = [](Layout::NodeWithStyle const& box) {
+        return Layout::RustFFI::layout_row_order_for_painting(box.document_host(), Layout::Node::slot_id(&box));
+    };
+    struct StackLevel {
+        int tier { 0 };
+        i32 z_index { 0 };
+    };
+    auto stack_level = [&](Layout::NodeWithStyle const& box) -> StackLevel {
+        i32 z_index_value = 0;
+        Optional<i32> z_index;
+        if (Layout::RustFFI::layout_row_effective_z_index(box.document_host(), Layout::Node::slot_id(&box), &z_index_value))
+            z_index = z_index_value;
+        if (z_index.has_value() && *z_index < 0)
+            return { 0, *z_index };
+        if (!z_index.has_value() && !box.is_positioned() && !establishes_stacking_context(box))
+            return { 1, 0 };
+        return { 2, z_index.value_or(0) };
+    };
+    // https://drafts.csswg.org/css-display-3/#order-modified-document-order
+    auto comes_later_in_order_modified_document_order = [&](Layout::NodeWithStyle const& box, Layout::NodeWithStyle const& other) {
+        Vector<Layout::NodeWithStyle const*, 16> other_and_ancestors;
+        for (auto const* node = &other; node; node = node->parent())
+            other_and_ancestors.append(node);
+        Layout::NodeWithStyle const* child = nullptr;
+        for (auto const* node = &box; node; child = node, node = node->parent()) {
+            auto index = other_and_ancestors.find_first_index(node);
+            if (!index.has_value())
+                continue;
+            if (!child)
+                return false;
+            if (*index == 0)
+                return true;
+            auto const& other_child = *other_and_ancestors[*index - 1];
+            if (auto order = order_for_painting(*child), other_order = order_for_painting(other_child); order != other_order)
+                return order > other_order;
+            auto const* dom_node = child->dom_node();
+            auto const* other_dom_node = other_child.dom_node();
+            return !dom_node || !other_dom_node || other_dom_node->is_before(*dom_node);
+        }
+        return true;
+    };
+    // A positioned box that isn't a stacking context paints the boxes in flow inside it along with itself, so it stands
+    // for them, but not for the positioned boxes inside it.
+    auto box_and_painting_groups = [&](Layout::NodeWithStyle const& box) {
+        Vector<Layout::NodeWithStyle const*, 8> chain { &box };
+        for (auto const* ancestor = box.parent(); ancestor; ancestor = ancestor->parent()) {
+            auto const* innermost = chain.last();
+            auto in_flow = !innermost->is_positioned() && !establishes_stacking_context(*innermost);
+            if (establishes_stacking_context(*ancestor) || (in_flow && ancestor->is_positioned()))
+                chain.append(ancestor);
+        }
+        return chain;
+    };
+    Layout::NodeWithStyle const* covering_box = nullptr;
+    auto paints_after_covering_box = [&](Layout::NodeWithStyle const& box) {
+        if (!covering_box)
+            return true;
+        auto covering_chain = box_and_painting_groups(*covering_box);
+        auto chain = box_and_painting_groups(box);
+        if (chain.contains_slow(covering_box))
+            return true;
+        if (covering_chain.contains_slow(&box))
+            return false;
+        for (size_t i = 1; i < chain.size(); ++i) {
+            auto shared = covering_chain.find_first_index(chain[i]);
+            if (!shared.has_value())
+                continue;
+            auto const& covering_stand_in = *covering_chain[*shared - 1];
+            auto const& stand_in = *chain[i - 1];
+            auto covering_level = stack_level(covering_stand_in);
+            auto level = stack_level(stand_in);
+            if (level.tier != covering_level.tier)
+                return level.tier > covering_level.tier;
+            if (level.z_index != covering_level.z_index)
+                return level.z_index > covering_level.z_index;
+            return comes_later_in_order_modified_document_order(stand_in, covering_stand_in);
+        }
+        return true;
+    };
+
+    // Breadth-first, as a covering box can sit inside boxes that don't cover the page (a fixed one inside a collapsed
+    // wrapper or an inline, e.g.). The budget keeps a large page cheap, and a covering box comes near the root in
+    // practice, so past the budget, the covering boxes found so far decide. A translucent box can't cover the page,
+    // and neither can anything inside it. Nor can a transformed, filtered, blended, clipped, or masked box, or anything
+    // inside one, as what it paints doesn't show as its layout rect and colors would.
+    static constexpr size_t box_budget = 256;
+    size_t visited_boxes = 0;
+    Vector<Layout::Node const*, 32> queue { viewport };
+    for (size_t index = 0; index < queue.size(); ++index) {
+        for (auto const* child = queue[index]->first_child(); child; child = child->next_sibling()) {
+            if (!child->is_box() && !child->is_inline_node())
+                continue;
+            if (++visited_boxes > box_budget)
+                return background;
+            auto const& box = as<Layout::NodeWithStyle>(*child);
+            if (box.opacity() != 1 || Layout::RustFFI::layout_row_has_css_transform(box.document_host(), Layout::Node::slot_id(&box))
+                || Layout::RustFFI::layout_row_alters_what_it_paints(box.document_host(), Layout::Node::slot_id(&box)))
+                continue;
+            auto color = box.background_color();
+            if (box.is_box() && (color.alpha() == 255 || box.has_background_image()) && box.visibility() == CSS::Visibility::Visible
+                && !is_in_the_canvas_color(box) && covers_the_document(box)) {
+                if (paints_after_covering_box(box)) {
+                    background = box.has_background_image() ? Optional<Color> {} : color;
+                    covering_box = &box;
+                }
+            }
+            queue.append(&box);
+        }
+    }
+    return background;
+}
+
+// A document whose page background comes out dark has a dark theme of its own, whether or not it declares one: Filtering
+// it would only invert its light text and controls.
+bool LocalNavigable::active_document_is_already_dark() const
+{
+    auto document = active_document();
+    if (!document)
+        return false;
+    Layout::ForcedReadScope read { *document };
+
+    auto background = visible_page_background(*document, read);
+    if (!background.has_value())
+        return false;
+    return Compositing::RustFFI::ladybird_web_force_dark_canvas_is_already_dark(background->red(), background->green(), background->blue());
+}
+
 bool LocalNavigable::force_dark_applies_to_active_document() const
 {
-    return m_force_dark_enabled && !active_document_opts_out_of_force_dark();
+    return m_force_dark_enabled && !active_document_opts_out_of_force_dark() && !active_document_is_already_dark();
 }
 
 bool LocalNavigable::commit_frame(PaintConfig paint_config)
@@ -5361,7 +5552,7 @@ bool LocalNavigable::commit_frame(PaintConfig paint_config)
     Layout::ForcedReadScope read { *document };
     adopt_pending_async_scroll_offsets();
     document->update_highlight_states_if_needed(read);
-    Painting::publish_image_map_area_facts_if_needed(read, *document);
+    DOM::RustFFI::rust_html_publish_image_map_areas_if_needed(document.ptr(), document->layout_node_arena().host(), read);
     // Updating the compositor animations reads the visual context tree, which prepares the paint properties: a
     // preparation can ask for the recording decided below.
     document->update_compositor_animations(read);
@@ -5490,12 +5681,11 @@ void LocalNavigable::arm_clock_lane(TickNow tick_now)
 Compositor::SealedPresentation LocalNavigable::seal_presentation(Layout::BegunRead const& read, DOM::Document& document, PaintConfig const& paint_config, bool records_display_list)
 {
     VERIFY(document.has_committed_viewport_box());
-    auto& paint_state = document.paint_state();
-    bool const sends_visual_context_tree = paint_state.take_visual_context_tree_compositor_update(read);
+    bool const sends_visual_context_tree = Layout::RustFFI::render_state_take_visual_context_tree_compositor_update(document.layout_node_arena().host(), &read);
     // A frame that records nothing takes the render state's tree as it is sampled.
     Optional<u64> visual_context_tree_structural_epoch;
     if (records_display_list)
-        visual_context_tree_structural_epoch = paint_state.visual_context_tree_structural_epoch(read);
+        visual_context_tree_structural_epoch = Layout::RustFFI::render_state_visual_context_tree_structural_epoch(document.layout_node_arena().host(), &read);
     // A keyboard scroll reads the layout, which one the host knows is stale leaves to the next frame that lays it out.
     Optional<Compositing::KeyboardScrollState> keyboard_scroll_state;
     if (is_top_level_traversable() && !document.layout_is_known_stale())
@@ -5550,7 +5740,7 @@ void LocalNavigable::finish_recording_in_flight(RecordingInFlight& in_flight, La
     // it back: the next tree comes with a paint state of its own.
     if (landing == Layout::RustFFI::FfiRecordingLanding::NothingRecorded) {
         if (in_flight.sends_visual_context_tree && document->has_paint_state())
-            document->paint_state().did_update_visual_context_values();
+            Layout::RustFFI::document_host_note_visual_context_tree_needs_compositor_update(document->layout_node_arena().host());
         give_back_unsent_scroll_requests(move(in_flight.scroll_requests));
         if (!has_been_destroyed() && active_document().ptr() == document.ptr())
             event_handler().note_frame_landed(Web::EventHandler::FramePlacement::Unchanged);
@@ -5566,7 +5756,7 @@ void LocalNavigable::finish_recording_in_flight(RecordingInFlight& in_flight, La
         // What the recording made stands as the compositor's frame. One that landed after the host wrote the document's
         // rows leaves no hit-test items standing, as the boxes it shows may be gone.
         auto const hit_test_items_stand = landing == Layout::RustFFI::FfiRecordingLanding::LandedBehindRows ? Painting::HitTestItemsStand::No : Painting::HitTestItemsStand::Yes;
-        Painting::take_recording_trace_if_pending(read, *document);
+        Layout::RustFFI::render_state_take_recording_trace(document.ptr(), document->layout_node_arena().host(), read);
         hit_test_items_adoption = document->adopt_published_recording(hit_test_items_stand, *in_flight.recording);
         document->decode_images_at_sizes_drawn();
     }
@@ -5657,38 +5847,20 @@ bool LocalNavigable::paint_next_frame_if_needed(DOM::UpdateLayoutReason layout_r
     return true;
 }
 
-void LocalNavigable::render_screenshot(NonnullRefPtr<Gfx::Bitmap> target, PaintConfig paint_config, Function<void(Compositor::ScreenshotResult)>&& callback, Gfx::IntPoint origin)
+void LocalNavigable::render_screenshot(Compositing::ScreenshotRequestId request_id, Gfx::IntSize size, PaintConfig paint_config, Function<void(Compositor::ScreenshotResult)>&& callback, Gfx::IntPoint origin)
 {
-    // A screenshot that a lost Compositor process didn't take is taken once more, from the relaunched one.
-    render_screenshot_once(target, paint_config, origin, [weak_this = GC::Weak { *this }, target, paint_config, origin, callback = move(callback)](auto result) mutable {
-        if (!weak_this || weak_this->has_been_destroyed()) {
-            callback(result == Compositor::ScreenshotResult::Taken ? result : Compositor::ScreenshotResult::Failed);
-            return;
-        }
-        // NB: A transport that has closed leaves no connection behind, possibly before the page hears of the loss.
-        if (result == Compositor::ScreenshotResult::Failed && weak_this->has_compositor_context() && !weak_this->compositor_context().has_compositor_connection())
-            weak_this->page().did_lose_compositor();
-        auto compositor_was_lost = result == Compositor::ScreenshotResult::CompositorLost || weak_this->page().is_compositor_lost();
-        if (result == Compositor::ScreenshotResult::Taken || !compositor_was_lost) {
-            callback(result);
-            return;
-        }
-        weak_this->page().when_compositor_reconnects([weak_this, target = move(target), paint_config, origin, callback = move(callback)]() mutable {
-            if (!weak_this || weak_this->has_been_destroyed()) {
-                callback(Compositor::ScreenshotResult::Failed);
-                return;
-            }
-            weak_this->render_screenshot_once(move(target), paint_config, origin, [callback = move(callback)](auto result) {
-                callback(result == Compositor::ScreenshotResult::CompositorLost ? Compositor::ScreenshotResult::Failed : result);
-            });
-        });
-    });
+    paint_config.records_whole_document = true;
+    render_screenshot_frame({ request_id, size, paint_config, origin }, move(callback));
 }
 
-void LocalNavigable::render_screenshot_once(NonnullRefPtr<Gfx::Bitmap> target, PaintConfig paint_config, Gfx::IntPoint origin, Function<void(Compositor::ScreenshotResult)>&& callback)
+void LocalNavigable::render_screenshot_frame(ScreenshotFrame frame, Function<void(Compositor::ScreenshotResult)> callback)
 {
-    if (!has_compositor_context()) {
-        callback(Compositor::ScreenshotResult::Failed);
+    if (has_been_destroyed() || !has_compositor_context()) {
+        fail_screenshot_frame(page(), frame.request_id, move(callback));
+        return;
+    }
+    if (page().is_compositor_lost()) {
+        render_screenshot_frame_once_compositor_reconnects(frame, move(callback));
         return;
     }
 
@@ -5698,20 +5870,30 @@ void LocalNavigable::render_screenshot_once(NonnullRefPtr<Gfx::Bitmap> target, P
         return is<RemoteNavigable>(*navigable);
     });
     if (!has_remote_descendant) {
-        render_screenshot_of_painted_subtree(move(target), paint_config, origin, move(callback));
+        commit_screenshot_frame(frame, move(callback));
         return;
     }
-    compositor_context().prepare_remote_descendants_for_screenshot([weak_this = GC::Weak { *this }, target = move(target), paint_config, origin, callback = move(callback)]() mutable {
-        if (!weak_this || weak_this->has_been_destroyed() || !weak_this->has_compositor_context()) {
-            callback(Compositor::ScreenshotResult::Failed);
+    compositor_context().prepare_remote_descendants_for_screenshot(frame.request_id, [weak_this = GC::Weak { *this }, weak_page = GC::Weak { page() }, frame, callback = move(callback)]() mutable {
+        if (!weak_this) {
+            if (weak_page)
+                fail_screenshot_frame(*weak_page, frame.request_id, move(callback));
             return;
         }
-        weak_this->render_screenshot_of_painted_subtree(move(target), paint_config, origin, move(callback));
+        weak_this->commit_screenshot_frame(frame, move(callback));
     });
 }
 
-void LocalNavigable::render_screenshot_of_painted_subtree(NonnullRefPtr<Gfx::Bitmap> target, PaintConfig paint_config, Gfx::IntPoint origin, Function<void(Compositor::ScreenshotResult)>&& callback)
+void LocalNavigable::commit_screenshot_frame(ScreenshotFrame const& frame, Function<void(Compositor::ScreenshotResult)> callback)
 {
+    if (has_been_destroyed() || !has_compositor_context()) {
+        fail_screenshot_frame(page(), frame.request_id, move(callback));
+        return;
+    }
+    if (page().is_compositor_lost()) {
+        render_screenshot_frame_once_compositor_reconnects(frame, move(callback));
+        return;
+    }
+
     // The compositor composes the display lists this process last published for the navigables of the subtree. A
     // descendant that has not painted since it changed, such as one whose document has just loaded, would be missing
     // from the screenshot, so paint it first as the rendering update would, after preparing the canvases.
@@ -5726,14 +5908,55 @@ void LocalNavigable::render_screenshot_of_painted_subtree(NonnullRefPtr<Gfx::Bit
             navigable->paint_next_frame_if_needed(DOM::UpdateLayoutReason::ProcessScreenshot);
     }
 
-    paint_config.records_whole_document = true;
-    if (!commit_frame(paint_config)) {
-        callback(Compositor::ScreenshotResult::Failed);
+    // A transport that has closed leaves no connection behind, possibly before the page hears of the loss.
+    auto wait_for_lost_compositor = [&] {
+        page().did_lose_compositor();
+        render_screenshot_frame_once_compositor_reconnects(frame, move(callback));
+    };
+    if (!commit_frame(frame.paint_config)) {
+        if (!compositor_context().has_compositor_connection()) {
+            wait_for_lost_compositor();
+            return;
+        }
+        fail_screenshot_frame(page(), frame.request_id, move(callback));
         return;
     }
     // The screenshot is of what the compositor composes, so every frame committed before it is presented first.
     main_thread_event_loop().take_committed_frames_in();
-    compositor_context().request_screenshot(move(target), origin, move(callback));
+    if (!compositor_context().name_screenshot_frame(frame.request_id, frame.size, frame.origin)) {
+        wait_for_lost_compositor();
+        return;
+    }
+
+    // A compositor that replaces a lost one is told of the frame again, until the Browser has the screenshot.
+    page().hold_screenshot_until_finished(frame.request_id, [weak_this = GC::Weak { *this }, frame](Page& page) {
+        if (!weak_this) {
+            fail_screenshot_frame(page, frame.request_id, {});
+            return;
+        }
+        weak_this->render_screenshot_frame(frame, {});
+    });
+    if (callback)
+        callback(Compositor::ScreenshotResult::FrameNamed);
+}
+
+void LocalNavigable::render_screenshot_frame_once_compositor_reconnects(ScreenshotFrame const& frame, Function<void(Compositor::ScreenshotResult)> callback)
+{
+    page().when_compositor_reconnects([weak_this = GC::Weak { *this }, weak_page = GC::Weak { page() }, frame, callback = move(callback)]() mutable {
+        if (!weak_this) {
+            if (weak_page)
+                fail_screenshot_frame(*weak_page, frame.request_id, move(callback));
+            return;
+        }
+        weak_this->render_screenshot_frame(frame, move(callback));
+    });
+}
+
+void LocalNavigable::fail_screenshot_frame(Page& page, Compositing::ScreenshotRequestId request_id, Function<void(Compositor::ScreenshotResult)> callback)
+{
+    page.cancel_screenshot(request_id);
+    if (callback)
+        callback(Compositor::ScreenshotResult::Failed);
 }
 
 void LocalNavigable::abort_in_flight_smooth_scrolls(Web::AsyncScrollNodeStableID stable_node_id)
@@ -5746,6 +5969,11 @@ void LocalNavigable::abort_in_flight_smooth_scrolls(Web::AsyncScrollNodeStableID
 Compositing::ScrollRequest& LocalNavigable::unsent_scroll_request_for(Web::AsyncScrollNodeStableID stable_node_id)
 {
     auto& state = m_scroll_request_states.ensure(stable_node_id);
+    // A request that changes after the page let a wheel step through takes a new id, so the step comes before it.
+    if (state.unsent_request.has_value() && state.last_request_id <= m_last_scroll_request_id_before_wheel_step) {
+        state.last_request_id = ++m_last_scroll_request_id;
+        state.unsent_request->request_id = state.last_request_id;
+    }
     if (!state.unsent_request.has_value()) {
         state.last_request_id = ++m_last_scroll_request_id;
         state.unsent_request = Compositing::ScrollRequest { .stable_node_id = stable_node_id, .request_id = state.last_request_id, .jump_offset = {}, .visual_viewport_scale = {}, .relative_scroll = {}, .relative_scroll_moves_visual_viewport_first = false, .instant_scroll_is_for_user_input = false, .smooth_scroll = {}, .takes_over_from_momentum = false };
@@ -5756,6 +5984,16 @@ Compositing::ScrollRequest& LocalNavigable::unsent_scroll_request_for(Web::Async
     if (m_user_scroll_gesture_hold_of_current_input && m_user_scroll_gesture_hold_of_current_input->takes_over_momentum())
         state.unsent_request->takes_over_from_momentum = true;
     return state.unsent_request.value();
+}
+
+Vector<u64> LocalNavigable::note_wheel_step_let_through(ReadonlySpan<Web::AsyncScrollNodeStableID> scroll_chain)
+{
+    m_last_scroll_request_id_before_wheel_step = m_last_scroll_request_id;
+    Vector<u64> last_scroll_request_ids;
+    last_scroll_request_ids.ensure_capacity(scroll_chain.size());
+    for (auto stable_node_id : scroll_chain)
+        last_scroll_request_ids.unchecked_append(last_scroll_request_id_for(stable_node_id));
+    return last_scroll_request_ids;
 }
 
 u64 LocalNavigable::last_scroll_request_id_for(Web::AsyncScrollNodeStableID stable_node_id) const
@@ -5782,6 +6020,25 @@ void LocalNavigable::drop_unsent_smooth_scroll(Compositing::ScrollRequest& scrol
     if (finished.has_value())
         resolve_promises_of_finished_scroll(finished->promises);
     note_scroll_sequences_may_have_completed();
+}
+
+// NB: The compositor answers every request with where it keeps the box, even one that asks for nothing. So, a request
+//     waiting for the next frame answers this too, and keeps its place among wheel steps. And a request would abort a
+//     smooth scroll of this thread's, so the request waits for the scroll's end instead.
+void LocalNavigable::request_offset_report(Web::AsyncScrollNodeStableID stable_node_id)
+{
+    auto state = m_scroll_request_states.get(stable_node_id);
+    if (state.has_value() && state->unsent_request.has_value())
+        return;
+    bool runs_a_smooth_scroll_of_this_thread = false;
+    for (auto& pending : m_pending_async_scroll_operations) {
+        if (pending.stable_node_id == stable_node_id && pending.operation_id >= Compositing::first_operation_id_the_main_thread_requests) {
+            pending.box_clamped_by_layout = true;
+            runs_a_smooth_scroll_of_this_thread = true;
+        }
+    }
+    if (!runs_a_smooth_scroll_of_this_thread)
+        (void)unsent_scroll_request_for(stable_node_id);
 }
 
 void LocalNavigable::request_scroll_jump(Web::AsyncScrollNodeStableID stable_node_id, ScrollTrigger trigger)
@@ -5883,6 +6140,10 @@ void LocalNavigable::did_store_scroll_offset(Web::AsyncScrollNodeStableID stable
     note_scroll_sequence_moved(stable_node_id);
     if (compositor_scroll_request == Painting::CompositorScrollRequest::None || !has_compositor_context())
         return;
+    if (compositor_scroll_request == Painting::CompositorScrollRequest::OffsetReport) {
+        request_offset_report(stable_node_id);
+        return;
+    }
     request_scroll_jump(stable_node_id, compositor_scroll_request == Painting::CompositorScrollRequest::UserInputJump ? ScrollTrigger::UserInput : ScrollTrigger::Programmatic);
 }
 
@@ -6194,7 +6455,7 @@ bool LocalNavigable::perform_a_scroll_step_for_key_input(Layout::Node& scroll_co
         scroll_viewport_by_delta(destination - step_start, Bindings::ScrollBehavior::Smooth, Painting::ScrollKind::Relative);
         return true;
     }
-    TemporaryExecutionContext temporary_execution_context { HTML::relevant_realm(*document) };
+    TemporaryExecutionContext temporary_execution_context { document->relevant_settings_object() };
     perform_a_scroll_of_a_scrolling_box(*stable_node_id, {
                                                              .position = destination,
                                                              .behavior = Bindings::ScrollBehavior::Smooth,
@@ -6267,7 +6528,7 @@ bool LocalNavigable::perform_a_snapped_relative_user_scroll(Layout::Node& scroll
     if (step_rests_at_its_snap_position)
         return true;
 
-    TemporaryExecutionContext temporary_execution_context { HTML::relevant_realm(*document) };
+    TemporaryExecutionContext temporary_execution_context { document->relevant_settings_object() };
     perform_a_scroll_of_a_scrolling_box(*stable_node_id, {
                                                              .position = snap_destination.position,
                                                              .behavior = Bindings::ScrollBehavior::Smooth,
@@ -6342,7 +6603,7 @@ bool LocalNavigable::scroll_scrolling_box_by_delta(Layout::Node& scrolling_box, 
     Optional<CSSPixelPoint> relative_displacement;
     if (scroll_kind == Painting::ScrollKind::Relative)
         relative_displacement = delta;
-    TemporaryExecutionContext temporary_execution_context { HTML::relevant_realm(*document) };
+    TemporaryExecutionContext temporary_execution_context { document->relevant_settings_object() };
     perform_a_scroll_of_a_scrolling_box(*stable_node_id, {
                                                              .position = position,
                                                              .behavior = Bindings::ScrollBehavior::Smooth,
@@ -6462,7 +6723,7 @@ GC::Ref<WebIDL::Promise> LocalNavigable::perform_a_scroll_of_the_viewport(CSSPix
     // 14. Perform a scroll of the viewport’s scrolling box to its current scroll position + (layout dx, layout dy)
     //     with element as the associated element, and behavior as the scroll behavior. Let scrollPromise1 be the
     //     Promise returned from this step.
-    TemporaryExecutionContext temporary_execution_context { HTML::relevant_realm(*doc) };
+    TemporaryExecutionContext temporary_execution_context { doc->relevant_settings_object() };
     auto layout_viewport_scroll = perform_a_scroll_of_the_layout_viewport({ layout_dx, layout_dy }, behavior, trigger, relative_displacement, scroll_kind, animation_kind, instant_scroll_requester);
 
     // 15. Perform a scroll of vv’s scrolling box to its current scroll position + (visual dx, visual dy) with element
@@ -6523,7 +6784,7 @@ LocalNavigable::PerformedScroll LocalNavigable::perform_a_scroll_of_the_layout_v
         }
     }
 
-    TemporaryExecutionContext temporary_execution_context { HTML::relevant_realm(*doc) };
+    TemporaryExecutionContext temporary_execution_context { doc->relevant_settings_object() };
     return perform_a_scroll_of_a_scrolling_box(viewport_stable_node_id, {
                                                                             .position = new_viewport_scroll_offset.to_type<CSSPixels>(),
                                                                             .behavior = behavior,

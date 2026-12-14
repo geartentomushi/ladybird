@@ -15,15 +15,18 @@ use libjs_rust::api::{
 };
 
 use crate::bindings::callback::CallbackFunction;
+use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
+use crate::bindings::environment_settings_object::{CppEnvironmentSettingsObject, settings_object_of_realm};
 use crate::bindings::global_object::window_from_global_object;
 use crate::bindings::interface::{
     Ref, Wrappable, allocate, cell_into_abi, with_temporary_execution_context_and_callbacks,
 };
 use crate::bindings::promise::{
-    TaskId, TaskSource, WebIdlPromise, create_promise, create_rejected_promise_from_exception, promise_realm,
-    reject_promise, remove_tasks, resolve_promise,
+    TaskId, WebIdlPromise, create_promise, create_rejected_promise_from_exception, promise_realm, reject_promise,
+    reject_promise_with_exception, remove_tasks, resolve_promise,
 };
-use crate::bindings::{CallContext, Exception, WebIdlResult};
+use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
+use crate::bindings::{Exception, WebIdlResult};
 use crate::dom::abort_signal::{AbortAlgorithm, AnyAbortSignal};
 
 use super::task_signal::TaskSignal;
@@ -32,18 +35,17 @@ unsafe extern "C" {
     fn web_bindings_current_scheduling_state() -> *mut c_void;
     fn web_bindings_set_current_scheduling_state(state: *mut c_void) -> *mut c_void;
     fn web_bindings_delay_scheduler_task(
-        global: *mut c_void,
+        settings: *mut c_void,
         milliseconds: u64,
         cell: *mut c_void,
-        run: unsafe extern "C" fn(*mut c_void, *mut c_void),
-        discard: unsafe extern "C" fn(*mut c_void, *mut c_void),
+        run: unsafe extern "C" fn(*mut c_void),
+        discard: unsafe extern "C" fn(*mut c_void),
     );
     fn web_bindings_queue_scheduler_task(
-        global: *mut c_void,
-        source: TaskSource,
+        settings: *mut c_void,
         cell: *mut c_void,
-        run: unsafe extern "C" fn(*mut c_void, *mut c_void),
-        discard: unsafe extern "C" fn(*mut c_void, *mut c_void),
+        run: unsafe extern "C" fn(*mut c_void),
+        discard: unsafe extern "C" fn(*mut c_void),
         priority: unsafe extern "C" fn(*mut c_void) -> u8,
     ) -> u64;
 }
@@ -162,11 +164,11 @@ impl EmbedderValue for ScheduledTask {
 
 impl ScheduledTask {
     fn delay(task: TaskRef, milliseconds: u64) {
-        let global = task.realm.global_object();
-        // SAFETY: The global and task are live. HTML traces the task until the timer runs or is discarded.
+        let settings = settings_object_of_realm(Vm::of_this_thread(), task.realm);
+        // SAFETY: The settings object and task are live. HTML traces the task until the timer runs or is discarded.
         unsafe {
             web_bindings_delay_scheduler_task(
-                global.as_ptr().cast(),
+                settings.as_ptr(),
                 milliseconds,
                 task.as_ptr().cast(),
                 Self::timer_elapsed,
@@ -175,9 +177,9 @@ impl ScheduledTask {
         }
     }
 
-    unsafe extern "C" fn timer_elapsed(vm: *mut c_void, cell: *mut c_void) {
-        // SAFETY: HTML passes the current VM and the live cell that delay() supplied.
-        let (vm, task) = unsafe { (&*vm.cast::<Vm>(), Self::from_abi(cell)) };
+    unsafe extern "C" fn timer_elapsed(cell: *mut c_void) {
+        // SAFETY: HTML passes the live cell that delay() supplied.
+        let (vm, task) = unsafe { (Vm::of_this_thread(), Self::from_abi(cell)) };
         Self::enqueue(vm, task);
     }
 
@@ -185,12 +187,11 @@ impl ScheduledTask {
         if task.steps.borrow().is_none() {
             return;
         }
-        let global = task.realm.global_object();
-        // SAFETY: The global and task are live. HTML traces the task until it runs or is discarded.
+        let settings = settings_object_of_realm(Vm::of_this_thread(), task.realm);
+        // SAFETY: The settings object and task are live. HTML traces the task until it runs or is discarded.
         let id = unsafe {
             web_bindings_queue_scheduler_task(
-                global.as_ptr().cast(),
-                TaskSource::PostedTask,
+                settings.as_ptr(),
                 task.as_ptr().cast(),
                 Self::run,
                 Self::discard,
@@ -210,7 +211,7 @@ impl ScheduledTask {
             remove_tasks(task.realm, &[id]);
         }
         let signal = steps.state.signal.expect("an abort algorithm belongs to a signal");
-        reject_promise(vm, steps.result, signal.reason());
+        reject_promise(vm, steps.result, signal.reason().raw());
     }
 
     unsafe fn from_abi(cell: *mut c_void) -> TaskRef {
@@ -218,9 +219,9 @@ impl ScheduledTask {
         unsafe { Gc::from_non_null(NonNull::new_unchecked(cell.cast())) }
     }
 
-    unsafe extern "C" fn run(vm: *mut c_void, cell: *mut c_void) {
-        // SAFETY: HTML passes the current VM and the live cell that enqueue() supplied.
-        let (vm, task) = unsafe { (&*vm.cast::<Vm>(), Self::from_abi(cell)) };
+    unsafe extern "C" fn run(cell: *mut c_void) {
+        // SAFETY: HTML passes the live cell that enqueue() supplied.
+        let (vm, task) = unsafe { (Vm::of_this_thread(), Self::from_abi(cell)) };
         task.id.set(None);
         let pending = {
             let steps = task.steps.borrow();
@@ -232,9 +233,9 @@ impl ScheduledTask {
         // Invoke callback with « » and "rethrow". Resolve the promise with its result, or reject it with the exception.
         with_temporary_execution_context_and_callbacks(promise_realm(*result), || {
             if let Some(callback) = callback {
-                state.with_current(vm, || match callback.invoke(vm, None, &[]) {
-                    Ok(value) => resolve_promise(vm, *result, value),
-                    Err(error) => reject_promise(vm, *result, error.value()),
+                state.with_current(vm, || match callback.invoke_detached(vm, (), ()) {
+                    Ok(value) => resolve_promise(vm, *result, value.raw()),
+                    Err(error) => reject_promise_with_exception(vm, *result, error),
                 });
             } else {
                 resolve_promise(vm, *result, Value::UNDEFINED);
@@ -245,9 +246,9 @@ impl ScheduledTask {
         });
     }
 
-    unsafe extern "C" fn discard(vm: *mut c_void, cell: *mut c_void) {
-        // SAFETY: HTML passes the current VM and the live cell that enqueue() or delay() supplied.
-        let (vm, task) = unsafe { (&*vm.cast::<Vm>(), Self::from_abi(cell)) };
+    unsafe extern "C" fn discard(cell: *mut c_void) {
+        // SAFETY: HTML passes the live cell that enqueue() or delay() supplied.
+        let (vm, task) = unsafe { (Vm::of_this_thread(), Self::from_abi(cell)) };
         if let Some(steps) = task.steps.replace(None) {
             steps.remove_abort_algorithm(vm);
         }
@@ -268,12 +269,12 @@ impl ScheduledTask {
 
 impl Scheduler {
     // https://wicg.github.io/scheduling-apis/#schedule-a-posttask-task
-    pub(crate) fn post_task(
+    pub(crate) fn post_task<'w>(
         &self,
-        cx: &mut CallContext,
+        cx: &BrandedCallContext<'w>,
         callback: CallbackFunction,
         options: SchedulerPostTaskOptions,
-    ) -> WebIdlResult<WebIdlPromise> {
+    ) -> WebIdlResult<world::Promise<'w>> {
         let signal = options.signal;
         // 4–8. Choose the explicit priority, TaskSignal’s dynamic priority, or "user-visible".
         let priority = match (options.priority, signal) {
@@ -281,7 +282,7 @@ impl Scheduler {
             (None, Some(AnyAbortSignal::TaskSignal(signal))) => PrioritySource::Signal(signal),
             _ => PrioritySource::Fixed(TaskPriority::UserVisible),
         };
-        Ok(self.schedule(
+        Ok(StoredPromise::from(self.schedule(
             cx,
             Some(callback),
             SchedulingState {
@@ -291,29 +292,31 @@ impl Scheduler {
             },
             options.delay,
         ))
+        .load(cx))
     }
 
     // https://wicg.github.io/scheduling-apis/#schedule-a-yield-continuation
-    pub(crate) fn r#yield(&self, cx: &mut CallContext) -> WebIdlResult<WebIdlPromise> {
+    pub(crate) fn r#yield<'w>(&self, cx: &BrandedCallContext<'w>) -> WebIdlResult<world::Promise<'w>> {
         if let Some(window) = window_from_global_object(self.realm.global_object())
             && !window.associated_document().is_fully_active()
         {
-            return Ok(create_rejected_promise_from_exception(
+            return Ok(StoredPromise::from(create_rejected_promise_from_exception(
                 cx.vm(),
                 cx.realm(),
                 Exception::Dom(
                     "NotSupportedError",
                     Utf16String::from_utf8("Cannot yield in a detached document"),
                 ),
-            ));
+            ))
+            .load(cx));
         }
         let state = SchedulingState::current(self.realm).unwrap_or_else(|| SchedulingState::default_for(self.realm));
-        Ok(self.schedule(cx, None, state, 0))
+        Ok(StoredPromise::from(self.schedule(cx, None, state, 0)).load(cx))
     }
 
     fn schedule(
         &self,
-        cx: &CallContext,
+        cx: &BrandedCallContext<'_>,
         callback: Option<CallbackFunction>,
         state: SchedulingState,
         delay: u64,
@@ -322,7 +325,7 @@ impl Scheduler {
         let result = create_promise(vm, cx.realm());
         let signal = state.signal;
         if let Some(signal) = signal.filter(|signal| signal.aborted()) {
-            reject_promise(vm, result, signal.reason());
+            reject_promise(vm, result, signal.reason().raw());
             return result;
         }
 
@@ -371,7 +374,11 @@ impl Scheduler {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn web_rust_scheduler_background_state(vm: &Vm, realm: Gc<Realm>) -> *mut c_void {
+pub extern "C" fn web_rust_scheduler_background_state(
+    settings: &LentCppCell<cpp_class::EnvironmentSettingsObject>,
+) -> *mut c_void {
+    let vm = Vm::of_this_thread();
+    let realm = CppEnvironmentSettingsObject::from_lent(settings).realm();
     SchedulingState::CLASS
         .allocate(vm, |_| SchedulingState {
             realm,
@@ -383,6 +390,10 @@ pub extern "C" fn web_rust_scheduler_background_state(vm: &Vm, realm: Gc<Realm>)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn web_rust_scheduler_create(vm: &Vm, realm: Gc<Realm>) -> *mut c_void {
+pub extern "C" fn web_rust_scheduler_create(
+    settings: &LentCppCell<cpp_class::EnvironmentSettingsObject>,
+) -> *mut c_void {
+    let vm = Vm::of_this_thread();
+    let realm = CppEnvironmentSettingsObject::from_lent(settings).realm();
     cell_into_abi(allocate(vm, |_| Scheduler { realm }))
 }

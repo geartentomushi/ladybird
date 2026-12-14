@@ -512,8 +512,7 @@ void MediaDevices::queue_get_user_media_task(GC::Ref<WebIDL::Promise> promise, A
 
     Platform::EventLoopPlugin::the().deferred_invoke(GC::create_function(GC::Heap::the(), GC::captures(GC::Root(promise), media_devices, move(audio_request), move(audio_input_devices), move(video_request)), [](auto& promise, auto& media_devices, auto& audio_request, auto& audio_input_devices, auto& video_request) {
         auto const& device_id_constraint = audio_request.device_id_constraint;
-        auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
-        HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+        HTML::TemporaryExecutionContext execution_context { WebIDL::promise_relevant_settings_object(*promise), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
         auto reject_not_found = [&](Utf16String const& message) {
             WebIDL::reject_promise(*promise, WebIDL::NotFoundError::create(message));
@@ -582,8 +581,7 @@ void MediaDevices::queue_get_user_media_task(GC::Ref<WebIDL::Promise> promise, A
         // 11.5.1 Request permission to use a PermissionDescriptor with its name member set to the permission name associated with kind.
         auto& settings_object = HTML::relevant_settings_object(*media_devices->m_window);
         PermissionsAPI::request_permission_with_user_prompt(microphone_permission, settings_object, GC::create_function(GC::Heap::the(), GC::captures(promise, media_devices, audio_request, stream, video_request), [](auto& promise, auto& media_devices, auto& audio_request, auto& stream, auto& video_request, PermissionsAPI::PermissionState microphone_permission_result, ByteString const&) {
-            auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
-            HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+            HTML::TemporaryExecutionContext execution_context { WebIDL::promise_relevant_settings_object(*promise), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
             // AD-HOC: The prompt may outlive the document, and capture must not start for one the user has left.
             if (!media_devices->m_window->associated_document().is_fully_active()) {
@@ -601,8 +599,7 @@ void MediaDevices::queue_get_user_media_task(GC::Ref<WebIDL::Promise> promise, A
             // AD-HOC: The input devices' names and ids reach this process only once the Browser has told its AudioServer
             // of the grant, so finalSet is gathered again from a list fetched after it.
             media_devices->run_with_fresh_audio_device_list(GC::create_function(GC::Heap::the(), GC::captures(promise, media_devices, audio_request, stream, video_request), [](auto& promise, auto& media_devices, auto& audio_request, auto& stream, auto& video_request) {
-                auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
-                HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+                HTML::TemporaryExecutionContext execution_context { WebIDL::promise_relevant_settings_object(*promise), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
                 // AD-HOC: The user may have taken the permission away while the device list was fetched, and no track
                 //         is created for a document that may no longer capture.
@@ -680,8 +677,7 @@ void MediaDevices::queue_get_user_media_task(GC::Ref<WebIDL::Promise> promise, A
                 track->set_media_devices({}, *media_devices, granted_device_id);
 
                 track->start_audio_capture(GC::create_function(GC::Heap::the(), GC::captures(promise, media_devices, stream, track, move(granted_device_id), video_request), [](auto& promise, auto& media_devices, auto& stream, auto& track, auto& granted_device_id, auto& video_request, ErrorOr<void> access) {
-                    auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
-                    HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+                    HTML::TemporaryExecutionContext execution_context { WebIDL::promise_relevant_settings_object(*promise), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
                     if (access.is_error()) {
                         WebIDL::reject_promise(*promise, device_access_failure(access.error()));
@@ -736,8 +732,7 @@ void MediaDevices::queue_enumerate_devices_task(GC::Ref<WebIDL::Promise> promise
     GC::Ref<MediaDevices> media_devices = *this;
 
     Platform::EventLoopPlugin::the().deferred_invoke(GC::create_function(GC::Heap::the(), GC::captures(GC::Root(promise), media_devices), [](auto& promise, auto& media_devices) {
-        auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
-        HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+        HTML::TemporaryExecutionContext execution_context { WebIDL::promise_relevant_settings_object(*promise), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
         auto result_list = media_devices->create_list_of_device_info_objects(media_devices->m_stored_device_list);
         resolve_media_device_info_list_promise(*promise, result_list);
@@ -826,12 +821,12 @@ void MediaDevices::run_device_change_notification_steps(Vector<StoredDevice> con
     // 6. Queue a task that fires an event named devicechange, using the DeviceChangeEvent constructor
     //    with devices initialized to newExposedDevices, at mediaDevices.
     // FIXME: Dispatch DeviceChangeEvent with devices once DeviceChangeEvent is implemented in LibWeb.
-    auto& relevant_global_object = HTML::relevant_global_object(*m_window);
+    auto& relevant_settings_object = HTML::relevant_settings_object(*m_window);
     HTML::queue_global_task(HTML::Task::Source::DOMManipulation,
-        HTML::relevant_settings_object(*m_window),
-        GC::create_function(GC::Heap::the(), GC::captures(GC::Ref(*this), GC::Ref(relevant_global_object)), [](auto& media_devices, auto& relevant_global_object) {
+        relevant_settings_object,
+        GC::create_function(GC::Heap::the(), GC::captures(GC::Ref(*this), GC::Ref(relevant_settings_object)), [](auto& media_devices, auto& relevant_settings_object) {
             media_devices->dispatch_event(DOM::Event::create(HTML::EventNames::devicechange,
-                HighResolutionTime::current_high_resolution_time(HTML::relevant_settings_object(*relevant_global_object))));
+                HighResolutionTime::current_high_resolution_time(*relevant_settings_object)));
         }));
 }
 
@@ -946,15 +941,13 @@ void MediaDevices::finish_get_user_media(GC::Ref<WebIDL::Promise> promise, GC::R
     }
 
     // 11.12 Resolve p with stream and abort these steps.
-    auto& realm = WebIDL::promise_relevant_settings_object(promise).realm();
-    HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+    HTML::TemporaryExecutionContext execution_context { WebIDL::promise_relevant_settings_object(promise), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
     resolve_media_stream_promise(promise, stream);
 }
 
 void MediaDevices::fail_get_user_media(WebIDL::Promise& promise, MediaStream& stream, GC::Ref<WebIDL::DOMException> exception)
 {
-    auto& realm = WebIDL::promise_relevant_settings_object(promise).realm();
-    HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+    HTML::TemporaryExecutionContext execution_context { WebIDL::promise_relevant_settings_object(promise), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
     // AD-HOC: The page never sees the stream, so nothing else would stop a microphone it already has a track of.
     for (auto const& track : stream.get_tracks())
@@ -1141,8 +1134,7 @@ void MediaDevices::try_video_candidates(GC::Ref<WebIDL::Promise> promise, GC::Re
                 return;
             }
 
-            auto& realm = WebIDL::promise_relevant_settings_object(*promise).realm();
-            HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+            HTML::TemporaryExecutionContext execution_context { WebIDL::promise_relevant_settings_object(*promise), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
 
             // 11.9.3 Let grantedDevice be finalCandidate's source device.
             // 11.9.4 Using grantedDevice's deviceId, deviceId, set mediaDevices.[[devicesLiveMap]][deviceId]

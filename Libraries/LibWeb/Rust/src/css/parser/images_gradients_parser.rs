@@ -140,7 +140,7 @@ fn parse_image_set(
             let mut resolution_tokens = tokens.clone();
             if resolution.is_none()
                 && let Some(parsed) =
-                    parse_resolution_from_stream(context, property, &mut resolution_tokens, NumericRange::INFINITE)
+                    parse_resolution_from_stream(context, property, &mut resolution_tokens, NumericRange::NON_NEGATIVE)
             {
                 tokens = resolution_tokens;
                 resolution = Some(parsed);

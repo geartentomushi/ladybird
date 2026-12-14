@@ -6,8 +6,9 @@
 
 use libjs_rust::api::Trace;
 
+use crate::bindings::WebIdlResult;
 use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
-use crate::bindings::{CallContext, WebIdlResult};
+use crate::bindings::world::BrandedCallContext;
 use crate::dom::abort_controller::AbortController;
 use crate::dom::abort_signal::AnyAbortSignal;
 
@@ -33,7 +34,7 @@ impl Inherits<AbortController> for TaskController {
 
 impl TaskController {
     // https://wicg.github.io/scheduling-apis/#dom-taskcontroller-taskcontroller
-    pub(crate) fn construct(cx: &mut CallContext, init: TaskControllerInit) -> WebIdlResult<Ref<Self>> {
+    pub(crate) fn construct(cx: &BrandedCallContext<'_>, init: TaskControllerInit) -> WebIdlResult<Ref<Self>> {
         // 1. Let signal be a new TaskSignal object.
         // 2. Set signal’s priority to init["priority"].
         let signal = TaskSignal::create(cx.vm(), cx.realm(), init.priority);
@@ -45,7 +46,7 @@ impl TaskController {
     }
 
     // https://wicg.github.io/scheduling-apis/#dom-taskcontroller-setpriority
-    pub(crate) fn set_priority(&self, cx: &mut CallContext, priority: TaskPriority) -> WebIdlResult<()> {
+    pub(crate) fn set_priority(&self, cx: &BrandedCallContext<'_>, priority: TaskPriority) -> WebIdlResult<()> {
         let AnyAbortSignal::TaskSignal(signal) = self.controller.get_signal(cx)? else {
             unreachable!("a TaskController always owns a TaskSignal");
         };

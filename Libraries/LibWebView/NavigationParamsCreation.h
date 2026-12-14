@@ -16,6 +16,7 @@
 #include <LibFetch/Fetch/Infrastructure/ClientContextSnapshot.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Requests.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
+#include <LibFetch/ServiceWorker/FetchEventChannel.h>
 #include <LibWebCommon/ContentSecurityPolicy/RemoteViolationDirective.h>
 #include <LibWebCommon/HTML/CrossOrigin/OpenerPolicy.h>
 #include <LibWebCommon/HTML/CrossOrigin/OpenerPolicyEnforcementResult.h>
@@ -27,6 +28,7 @@
 #include <LibWebView/Forward.h>
 #include <LibWebView/NavigationParams.h>
 #include <LibWebView/OngoingNavigation.h>
+#include <LibWebView/ServiceWorkerNavigationBody.h>
 
 namespace WebView {
 
@@ -54,6 +56,9 @@ public:
     struct OtherProcessSteps {
         ViolationReporter report_source_violation;
         ViolationReporter report_container_document_violation;
+        // Sets the pending resource-timing start time of the navigable's container, an iframe, to null, if it is for the
+        // navigation with the id.
+        Function<void(Utf16String const& navigation_id)> clear_container_pending_resource_timing_start_time;
         // Takes the text directive user activation of the navigable's active document, and gives it to the steps.
         Function<void(Function<void(bool)>)> take_text_directive_user_activation;
     };
@@ -70,7 +75,6 @@ public:
     RefPtr<Requests::Request> response_body_request() const;
     // The same-site context of the navigation's request, which a download of the response resumes with.
     HTTP::Cookie::SameSiteContext same_site_context() const;
-    RefPtr<WebContentClient> verified_service_worker_response_host() const;
 
     // Stops creating the navigation params unless the completion steps have run. They do not run after it.
     Web::HTML::PendingSessionHistoryEntryDescriptor take_history_entry() { return move(m_population_request.history_entry); }
@@ -88,8 +92,9 @@ private:
     void create_navigation_params_from_a_srcdoc_resource();
     ErrorOr<void> create_navigation_params_by_fetching(RefPtr<Web::Fetch::Infrastructure::ClientContextSnapshot const> source_client_context);
     void fetch_the_next_response();
-    void handle_service_worker_fetch(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>);
-    void dispatch_service_worker_fetch(WebContentClient&, URL::URL const& scope, Web::HTML::WorkerAgentOwnerToken, NonnullRefPtr<Web::Fetch::Infrastructure::Request>, Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>);
+    void cancel_fetch();
+    void handle_fetch(NonnullRefPtr<Web::Fetch::Infrastructure::Request> const&, Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)> on_complete);
+    RefPtr<Web::Fetch::Infrastructure::Response> response_from_fetch_event_result(Web::ServiceWorker::FetchEventResult);
     void set_entry_url(URL::URL const&, bool replaces_fragment);
     void continue_after_response();
     bool should_the_request_be_blocked_by_content_security_policy();
@@ -110,13 +115,15 @@ private:
 
     RefPtr<Web::Fetch::Infrastructure::Request> m_request;
     RefPtr<FetchController> m_fetch_controller;
-    Function<void()> m_abort_service_worker_fetch;
-    Optional<URL::Origin> m_verified_service_worker_origin;
-    WeakPtr<WebContentClient> m_verified_service_worker_host;
     RefPtr<Web::Fetch::Infrastructure::Response const> m_response;
     Web::Fetch::Engine::LocalBodyPresentation m_response_body { Web::Fetch::Engine::NullBody {} };
     Optional<Web::HTML::EnvironmentId> m_reserved_client_id;
+    RefPtr<ReservedClientLifetime const> m_reserved_client_lifetime;
+    Optional<u64> m_navigation_fetch_event;
     Optional<Web::HTML::EnvironmentId> m_service_worker_resulting_client_id;
+    Optional<u64> m_navigation_preload;
+    RefPtr<ServiceWorkerNavigationBody> m_service_worker_response_body;
+    bool m_service_worker_response_has_a_null_body { false };
     Optional<Web::HTML::OpenerPolicyEnforcementResult> m_coop_enforcement_result;
     RefPtr<Web::HTML::PolicyContainer const> m_response_policy_container;
     Web::HTML::SandboxingFlagSet m_final_sandbox_flags {};

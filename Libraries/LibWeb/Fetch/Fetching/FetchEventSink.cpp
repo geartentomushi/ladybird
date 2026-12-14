@@ -184,14 +184,31 @@ void FetchEventSink::handle_event(Engine::EngineEvent event)
                 controller->set_observed_request(activity.request);
             WebDriver::BiDi::receive_network_activity(controller, activity);
         },
-        [&](Engine::Event::HandleFetch& handle_fetch) {
-            ServiceWorker::handle_fetch(controller, move(handle_fetch.request));
-        },
         [&](Engine::Event::ViolationReport const& report) {
             ContentSecurityPolicy::report_a_violation_of_a_request(controller->settings_object(), report.violation);
         },
         [&](Engine::Event::RequestTransmissionEnded const& ended) {
             controller->control_block().settle_network_phases(ended.network_phases);
+        },
+        [&](Engine::Event::HandleFetch& offer) {
+            // https://fetch.spec.whatwg.org/#concept-http-fetch
+            // 3.4. Let fetchResponse be the result of invoking handle fetch for requestForServiceWorker, with
+            //      fetchParams’s controller and fetchParams’s cross-origin isolated capability.
+            auto on_complete = GC::create_function(GC::Heap::the(), GC::captures(controller, offer.continuation_id), [](auto& controller, auto& continuation_id, RefPtr<Infrastructure::Response> response) {
+                // NB: The cancel steps stay, to cancel the body of the response that handle fetch returned.
+                auto fetch_id = controller->started_fetch_id();
+                if (!fetch_id.has_value())
+                    return;
+                controller->started_fetch_executor().post(Engine::Command::ResolveHandleFetch {
+                    .fetch_id = *fetch_id,
+                    .continuation_id = continuation_id,
+                    .response = move(response),
+                });
+            });
+            // NB: A fetch that was stopped, aborted or terminated meanwhile has resolved its wait already.
+            if (!controller->control_block().is_ongoing())
+                return;
+            controller->set_handle_fetch_cancel_steps(ServiceWorker::handle_fetch(controller->page(), move(offer.fetch_params), move(offer.request), on_complete));
         },
         [&](Engine::Event::EndOfBody const& end_of_body) {
             controller->did_end_body(end_of_body);

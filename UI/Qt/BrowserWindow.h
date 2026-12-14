@@ -9,6 +9,7 @@
 
 #include <AK/Array.h>
 #include <AK/Optional.h>
+#include <AK/ScopeGuard.h>
 #include <AK/kmalloc.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/HTML/ActivateTab.h>
@@ -45,24 +46,37 @@ class WebContentView;
 class BrowserWindow;
 class DevToolsBanner;
 
-class ExitFullscreenButton : public QPushButton {
+// A toast at the top of the page that says which site went full screen or has control of the pointer, and how to take
+// it back.
+class ExclusiveAccessToast : public QPushButton {
     Q_OBJECT
 
 public:
     AK_ALLOC_WITH_KMALLOC;
 
-    ExitFullscreenButton(QWidget* parent = nullptr);
-    ~ExitFullscreenButton() override = default;
-    void animate_show();
-    // The site that went full screen, which the toast names.
-    void set_host(QString);
+    enum class Notice : u8 {
+        Fullscreen,
+        PointerLock,
+        FullscreenAndPointerLock,
+    };
+
+    ExclusiveAccessToast(QWidget* parent = nullptr);
+    ~ExclusiveAccessToast() override = default;
+    // Shows the toast at the top of the anchor, or of the window.
+    void animate_show(QWidget const* anchor = nullptr);
+    // The site that the toast names, and what it has.
+    void set_notice(QString host, Notice);
+    Notice notice() const { return m_notice; }
 
     virtual QSize sizeHint() const override;
 
 private:
     virtual void paintEvent(QPaintEvent*) override;
+    QString message() const;
+    QString action() const;
 
     QString m_host;
+    Notice m_notice { Notice::Fullscreen };
     QPropertyAnimation* m_widget_animation;
     QTimer* m_hide_timer { nullptr };
 };
@@ -76,7 +90,7 @@ public:
     AK_ALLOC_WITH_KMALLOC;
 
     static constexpr int button_animation_time() { return 750; }
-    explicit FullscreenMode(BrowserWindow* window, ExitFullscreenButton* exit_button);
+    explicit FullscreenMode(BrowserWindow* window, ExclusiveAccessToast* toast);
 
     enum class ExitInitiatedBy {
         UI,
@@ -90,6 +104,10 @@ public:
     // that asked for fullscreen that it has it.
     void entered_fullscreen();
     bool is_api_fullscreen() const;
+    // The host that the toast names for the page that went full screen.
+    QString host() const;
+    // The toast's notice for full screen, and for the pointer lock if the page has the pointer locked too.
+    void update_toast_notice();
 signals:
     void on_exit_fullscreen();
 
@@ -102,7 +120,7 @@ private:
     // Called when in fullscreen. Displays exit fullscreen button if mouse comes close to the top of the screen.
     void maybe_animate_show_exit_button(QPointF pos);
     BrowserWindow* m_window;
-    ExitFullscreenButton* m_exit_button;
+    ExclusiveAccessToast* m_toast;
     // Never access this directly. First check m_window->tab_index(m_fullscreen_tab) != -1, to verify it's liveness.
     Tab* m_fullscreen_tab { nullptr };
     FullscreenDebounce m_debounce;
@@ -159,8 +177,11 @@ public:
 
     WebContentView& view() const { return m_current_tab->view(); }
     WebView::IsPrivate is_private() const { return m_is_private; }
+    // The window's name in its reports to the Hub.
+    u64 hub_window_key() const { return m_hub_window_key; }
     SessionStore& session() const;
     Optional<WebView::HistoryEntry> history_entry_for_url(URL::URL const&) const;
+    QIcon favicon_for_unloaded_tab(URL::URL const&, Optional<WebView::HistoryEntry> const&) const;
     Optional<SessionWindowId> session_window_id() const { return m_session_window_id; }
 
     int tab_count() { return m_tabs_container->count(); }
@@ -185,6 +206,8 @@ public:
     void activate_first_unpinned_tab();
 
     Tab& create_new_tab(Web::HTML::ActivateTab activate_tab, TabLocation, Optional<SessionStore::ReopenedTab> = {});
+    // A tab opened in the background waits to load until it's selected, or until the background tab loader gets to it.
+    Tab& create_deferred_tab(Variant<URL::URL, Web::HTML::PreparedNavigationDescriptor> first_load, TabLocation);
     void duplicate_tab(Tab&, Web::HTML::ActivateTab = Web::HTML::ActivateTab::Yes, Optional<i32> history_step = {});
     void open_history_entry_in_new_tab(Tab&, int delta, Web::HTML::ActivateTab);
     void update_tab_audio_button(Tab&);
@@ -194,7 +217,6 @@ public:
 
     enum class PageCardSlot : u8 {
         RestoreSession,
-        Update,
         RebuildNeeded,
     };
     void show_page_card(PageCardSlot, QString const& title, QString const& text, Vector<PageCard::Button>);
@@ -204,6 +226,8 @@ public:
     // Asks every tab's page if the window may close, without closing it, and reports the answer. Once the pages agree,
     // a close() goes straight through.
     void request_close_preflight(Function<void(bool approved)> on_complete);
+    // Whether the user lets the active downloads stop, if closing this window ends them.
+    bool may_stop_active_downloads_on_close();
     // Brings the window forward for a page's beforeunload prompt during an application-wide close check.
     void raise_for_close_prompt();
     // Unminimizes, raises and activates the window, so the user sees it in front.
@@ -217,6 +241,9 @@ public:
     void on_tab_load_start(Tab&);
     void on_tab_navigated_by_user(Tab&);
     FullscreenMode& fullscreen_mode();
+    void did_change_pointer_lock(Tab&);
+    // The host of the page of the current tab that has the pointer locked, if one has.
+    Optional<QString> pointer_lock_host() const;
 
     LadybirdButton& ladybird_button() const { return m_tabs_container->ladybird_button(); }
     static bool has_chrome_in_titlebar();
@@ -245,8 +272,8 @@ public:
         Yes,
     };
     BrowserWindow& detach_tab_to_new_window(int index, QPoint global_position, DetachedWindowFollowsPointer = DetachedWindowFollowsPointer::No);
-    void move_tab_to_window(int index, BrowserWindow& target_window, int target_index);
-    void adopt_tab(Tab&, int index);
+    void move_tab_to_window(int index, BrowserWindow& target_window, int target_index, Web::HTML::ActivateTab = Web::HTML::ActivateTab::Yes);
+    void adopt_tab(Tab&, int index, Web::HTML::ActivateTab = Web::HTML::ActivateTab::Yes);
 
     // A download that failed marks the downloads button until the downloads are looked at.
     void set_failed_download_count(size_t);
@@ -284,7 +311,22 @@ public slots:
     void enter_fullscreen();
     void exit_fullscreen();
 
+public:
+    // Holds the reports of the window back while one action makes several changes to its tabs, such as an insertion and
+    // a selection, and sends one report of all of them as the guard goes, so that the Hub never sees the steps between.
+    [[nodiscard]] auto batch_reports_to_hub()
+    {
+        ++m_hub_report_batch_depth;
+        return ScopeGuard([this] {
+            if (--m_hub_report_batch_depth == 0 && m_hub_report_is_held_back) {
+                m_hub_report_is_held_back = false;
+                report_window_to_hub(exchange(m_held_back_moved_view_id, {}));
+            }
+        });
+    }
+
 private:
+    void update_pointer_lock_toast();
     bool close_tab(int index, SessionStore::KeepForReopening);
     virtual bool event(QEvent*) override;
     virtual bool eventFilter(QObject*, QEvent*) override;
@@ -300,12 +342,16 @@ private:
     virtual void config_variable_changed(WebView::ConfigVariableID) override;
 
     Tab& create_restored_tab(RestoredSessionTab const&, int index, bool defer);
+    Tab& insert_new_tab(Tab&, Web::HTML::ActivateTab, TabLocation, Optional<SessionStore::ReopenedTab>);
     void initialize_tab(Tab*, Optional<SessionStore::ReopenedTab> = {});
     void initialize_tab_view(Tab*);
     void uninitialize_tab(Tab*);
     void update_window_title(QString const&);
     void register_window_with_session_store();
     void sync_session_tab_order();
+    // Sends the Hub a complete report of the window, as each change of its tabs, its state or its focus does, with the
+    // view of the tab that the user moved, if a move made the report.
+    void report_window_to_hub(Optional<u64> moved_view_id = {});
     void begin_window_close_preflight(Function<void(bool approved)> on_complete = {});
 
     void set_current_tab(Tab* tab);
@@ -320,6 +366,7 @@ private:
     QMargins maximized_window_overhang() const;
 #endif
     bool should_draw_window_border() const;
+    QColor window_background() const;
     void update_window_border();
     void report_session_window_geometry();
 
@@ -343,6 +390,7 @@ private:
     void reveal_menu_bar_temporarily();
     void hide_temporary_menu_bar();
     void update_menu_bar_visibility();
+    bool page_is_fullscreen() const;
     void update_menu_bar_window_control_icons();
 
     void update_window_decoration_state();
@@ -369,7 +417,7 @@ private:
     };
     Optional<SidebarLayout> m_sidebar_layout;
     bool m_sidebar_expanded { true };
-    Array<QPointer<PageCard>, 3> m_page_cards;
+    Array<QPointer<PageCard>, 2> m_page_cards;
     QPointer<WebContentView> m_page_cards_view;
     Vector<QPointer<Tab>> m_background_tabs_from_current_tab;
     DevToolsBanner* m_devtools_banner { nullptr };
@@ -393,6 +441,13 @@ private:
     IsPopupWindow m_is_popup_window { IsPopupWindow::No };
 
     Optional<SessionWindowId> m_session_window_id;
+    // The window's name in its reports to the Hub, and whether the window closes, which its last report tells.
+    u64 m_hub_window_key { 0 };
+    bool m_closing_for_hub { false };
+    bool m_reported_closing_to_hub { false };
+    u32 m_hub_report_batch_depth { 0 };
+    bool m_hub_report_is_held_back { false };
+    Optional<u64> m_held_back_moved_view_id;
     size_t m_failed_download_count { 0 };
     size_t m_acknowledged_failed_download_count { 0 };
     Optional<i64> m_window_close_active_tab_index;
@@ -405,7 +460,7 @@ private:
     Function<void(bool approved)> m_window_close_preflight_on_complete;
     bool m_window_close_approved { false };
 
-    ExitFullscreenButton* m_exit_button { nullptr };
+    ExclusiveAccessToast* m_toast { nullptr };
     FullscreenMode* m_fullscreen_mode { nullptr };
     // Determine if window should restore to maximized or normal, when exiting fullscreen.
     bool m_resize_cursor_active { false };

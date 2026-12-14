@@ -848,16 +848,12 @@ fn layer_values_hold_image(handle: &ComputedStyleValueHandle) -> bool {
 }
 
 /// The `<image>` values a style group's payload holds in the properties whose images a layout node
-/// loads and observes. Only the groups holding such properties override the defaults.
-trait StyleGroupImageValues {
-    fn holds_image_values(&self) -> bool {
-        false
-    }
+/// loads and observes.
+trait StyleGroupImageValues: StyleGroupPayload {
+    fn holds_image_values(&self) -> bool;
 
     /// Whether `self` and `new` hold different images, by value.
-    fn image_values_differ(&self, _new: &Self) -> bool {
-        false
-    }
+    fn image_values_differ(&self, new: &Self) -> bool;
 }
 
 fn image_handles_differ(
@@ -936,95 +932,44 @@ impl StyleGroupImageValues for InheritedUIValues {
     }
 }
 
-macro_rules! impl_style_group_without_image_values {
-    ($($type:ty),+ $(,)?) => {
-        $(impl StyleGroupImageValues for $type {})+
-    };
-}
-
-impl_style_group_without_image_values!(
-    SizingValues,
-    AlignmentValues,
-    SVGResetValues,
-    SurroundValues,
-    BoxValues,
-    GridValues,
-    TextResetValues,
-    TransformValues,
-    EffectsValues,
-    AnchorValues,
-    InheritedSVGValues,
-    InheritedTextValues,
-    AnimationValues,
-    ContentValues,
-    MiscInteractionValues,
-    FontValues,
-);
-
-/// The payload must be a live payload of the group's type.
-unsafe fn payload_holds_image_values(group: usize, payload: *const c_void) -> bool {
-    with_style_group_type!(group, Payload => unsafe { payload_ref::<Payload>(payload) }.holds_image_values())
-}
-
-/// Whether any of a record's group payloads holds an `<image>` in a property whose images a layout
-/// node loads and observes: the background and mask layers, the cursor, the border-image source and
-/// the list-style image. Nearly every style holds none, and a record answers that with one flag
-/// instead of materializing its layers to find out.
-///
-/// # Safety
-/// Every non-null payload must be a live payload of the group at its index.
-pub(crate) unsafe fn style_group_payloads_hold_image_values(payloads: &[*const c_void]) -> bool {
-    payloads.iter().enumerate().any(|(group_index, &payload)| {
-        // SAFETY: The caller guarantees live payloads of each group.
-        !payload.is_null() && unsafe { payload_holds_image_values(group_index, payload) }
-    })
-}
-
-/// Whether the group payloads `old` and `new`, of two records, hold different `<image>` values in the properties whose
-/// images a layout node loads and observes, by value. Where they hold the same ones, a box that moves from one
-/// record to the other keeps the images it loads and the facts it paints them with.
-///
-/// # Safety
-/// Every non-null payload must be a live payload of the group at its index.
-pub(crate) unsafe fn style_group_payloads_move_image_values(old: &[*const c_void], new: &[*const c_void]) -> bool {
-    let image_orientation = |payloads: &[*const c_void]| {
-        let payload = payloads[group_index::INHERITED_UI];
-        if payload.is_null() {
-            return crate::css::css_enums::image_orientation::FROM_IMAGE;
-        }
-        // SAFETY: The caller guarantees that the inherited UI payload is live.
-        unsafe { payload_ref::<InheritedUIValues>(payload).image_orientation }
-    };
-    // SAFETY: Both records' payloads are live at their respective indices.
-    if image_orientation(old) != image_orientation(new)
-        && unsafe { style_group_payloads_hold_image_values(old) || style_group_payloads_hold_image_values(new) }
-    {
-        return true;
+impl StyleGroups {
+    /// Whether a layout node loads and observes images from these groups.
+    pub(crate) fn holds_image_values(&self) -> bool {
+        self.image_values_differ_from(None)
     }
 
-    old.iter()
-        .zip(new)
-        .enumerate()
-        .any(|(group_index, (&old_payload, &new_payload))| {
-            if old_payload == new_payload {
-                return false;
-            }
-            if old_payload.is_null() || new_payload.is_null() {
-                // SAFETY: As in `style_group_payloads_hold_image_values`.
-                return [old_payload, new_payload]
-                    .into_iter()
-                    .any(|payload| !payload.is_null() && unsafe { payload_holds_image_values(group_index, payload) });
-            }
-            // SAFETY: As in `style_group_payloads_hold_image_values`.
-            unsafe { payload_image_values_differ(group_index, old_payload, new_payload) }
-        })
-}
+    /// Check just the groups whose images layout observes. A box moving between records with
+    /// equal images keeps the resources it loaded. With no previous record, any image is new.
+    pub(crate) fn image_values_differ_from(&self, old: Option<&Self>) -> bool {
+        fn differs<T: StyleGroupImageValues>(new: &StyleGroups, old: Option<&StyleGroups>) -> bool {
+            let index = StyleGroupIndex::new(T::GROUP_INDEX);
+            let new = new.group(index);
+            let Some(old) = old else {
+                return new.values::<T>().holds_image_values();
+            };
+            let old = old.group(index);
+            old.as_ptr() != new.as_ptr() && old.values::<T>().image_values_differ(new.values::<T>())
+        }
 
-/// Whether `old` and `new`, two live payloads of `group`, hold different images, by identity.
-unsafe fn payload_image_values_differ(group: usize, old: *const c_void, new: *const c_void) -> bool {
-    with_style_group_type!(group, Payload => unsafe {
-        payload_ref::<Payload>(old).image_values_differ(payload_ref::<Payload>(new))
-    })
+        let image_orientation = |groups: &Self| {
+            groups
+                .group(StyleGroupIndex::new(InheritedUIValues::GROUP_INDEX))
+                .values::<InheritedUIValues>()
+                .image_orientation
+        };
+        if let Some(old) = old
+            && image_orientation(old) != image_orientation(self)
+            && (self.holds_image_values() || old.holds_image_values())
+        {
+            return true;
+        }
+        differs::<MiscLayoutValues>(self, old)
+            || differs::<InheritedListTableValues>(self, old)
+            || differs::<InheritedUIValues>(self, old)
+            || differs::<MaskValues>(self, old)
+            || differs::<BackgroundValues>(self, old)
+            || differs::<BorderValues>(self, old)
+    }
 }
 
 /// Whether `payload`, a live payload of the group at `group_index`, holds the group's default
@@ -2548,14 +2493,13 @@ unsafe fn group_with_values(
 
 /// Clamps a border box size by the min and max sizes of a sizing group that resolve against the given basis, as
 /// resizing an element by its resizer does.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_sizing_values_clamp_size(
+pub(crate) fn clamp_size(
     values: &SizingValues,
     basis_width: f64,
     basis_height: f64,
-    width: &mut f64,
-    height: &mut f64,
-) {
+    width: f64,
+    height: f64,
+) -> (f64, f64) {
     use crate::css::css_pixels::CssPixels;
     let clamp = |size: f64, basis: f64, minimum: &ComputedSize, maximum: &ComputedSize| {
         let basis = CssPixels::nearest_value_for(basis);
@@ -2568,8 +2512,10 @@ pub extern "C" fn rust_sizing_values_clamp_size(
         }
         size
     };
-    *width = clamp(*width, basis_width, &values.min_width, &values.max_width);
-    *height = clamp(*height, basis_height, &values.min_height, &values.max_height);
+    (
+        clamp(width, basis_width, &values.min_width, &values.max_width),
+        clamp(height, basis_height, &values.min_height, &values.max_height),
+    )
 }
 
 /// The computed font size of a font group, unrounded, as [`FontValues::font_size_for_lengths`] reads it.
@@ -4642,6 +4588,42 @@ impl GroupValues<'_> {
         &self.writes[start..end]
     }
 
+    /// Reuse the initial SVG paint and baseline fields when the only changes are geometry
+    /// handles. These fields hold the computed values themselves, without further conversion.
+    pub(crate) fn svg_reset_with_geometry(&self, initial: GroupSeed<'_>) -> Option<SVGResetValues> {
+        use crate::css::property_metadata::property_id as prop;
+        const GROUP: usize = group_index::SVG_RESET;
+        let seed = initial.group(GROUP);
+        if self.seeds.pointers[GROUP] != seed.as_ptr()
+            || GROUP_VALUE_LAYOUT.read_groups_of(GROUP) != 1 << GROUP
+            || self
+                .facts
+                .values_read_in_place(GROUP_VALUE_LAYOUT.reads_of(GROUP), 1 << GROUP)
+                .next()
+                .is_some()
+        {
+            return None;
+        }
+        let writes = self.writes_of(GROUP);
+        if writes.is_empty() || writes.iter().any(|write| write.place.handle_offset().is_none()) {
+            return None;
+        }
+        let mut built = seed.values::<SVGResetValues>().clone();
+        for write in writes {
+            let field = match write.place {
+                place if place == GROUP_VALUE_LAYOUT.place_of(prop::CX) => &mut built.cx,
+                place if place == GROUP_VALUE_LAYOUT.place_of(prop::CY) => &mut built.cy,
+                place if place == GROUP_VALUE_LAYOUT.place_of(prop::D) => &mut built.d,
+                place if place == GROUP_VALUE_LAYOUT.place_of(prop::R) => &mut built.r,
+                place if place == GROUP_VALUE_LAYOUT.place_of(prop::X) => &mut built.x,
+                place if place == GROUP_VALUE_LAYOUT.place_of(prop::Y) => &mut built.y,
+                _ => return None,
+            };
+            *field = ComputedStyleValueHandle::from_retained(&write.value);
+        }
+        Some(built)
+    }
+
     /// Whether the groups these hold colors resolved against `currentcolor` in are those of `seed`:
     /// they hold its inherited groups and its recorded specified values.
     fn holds_what_the_current_color_groups_of(&self, seed: &GroupSeed<'_>) -> bool {
@@ -5257,6 +5239,10 @@ impl<'a> GroupValuesWriter<'a> {
 
     pub(crate) fn set_effective_color_scheme(&mut self, scheme: i16) {
         self.effective_color_scheme = scheme;
+    }
+
+    pub(crate) fn effective_zoom(&self) -> f32 {
+        self.effective_zoom
     }
 
     pub(crate) fn set_effective_zoom(&mut self, zoom: f32) {

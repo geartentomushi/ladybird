@@ -19,7 +19,8 @@ use core::mem::ManuallyDrop;
 
 use libjs_rust::api::{GcRefCell, PropertyKey, Root, ThrowCompletionOr, Value, Vm};
 
-use crate::bindings::{CallContext, WebIdlResult};
+use crate::bindings::WebIdlResult;
+use crate::bindings::world::BrandedCallContext;
 
 thread_local! {
     // NB: The root lives as long as the VM of the thread, which keeps its roots until it goes away.
@@ -54,20 +55,6 @@ pub(crate) fn pending_exception() -> Value {
     with_slot(|_, slot| slot.borrow().last().copied()).expect("a JavaScript exception is pending")
 }
 
-/// Takes the pending exception, for C++ code that throws it as a completion, as the generated C++ bindings do.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_bindings_take_pending_exception() -> u64 {
-    take_pending_exception().to_raw()
-}
-
-/// Makes the value that script threw under a call that C++ made the pending exception, for C++ steps that then hand it
-/// up as a WebIDL::PendingJavaScriptException.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_bindings_set_pending_exception(exception: u64) {
-    // SAFETY: C++ passes a live value that script threw.
-    set_pending_exception(unsafe { Value::from_raw(exception) });
-}
-
 /// Discards the pending exception, for C++ steps that do not hand it up.
 #[unsafe(no_mangle)]
 pub extern "C" fn web_bindings_discard_pending_exception() {
@@ -98,7 +85,7 @@ pub extern "C" fn web_bindings_pending_exception_message() -> usize {
 
 /// Whether the steps that a Rust export runs for C++ completed normally. Otherwise, what they threw, thrown in the realm
 /// of the call, becomes the pending exception.
-pub(crate) fn completed_normally<T>(cx: &CallContext, result: WebIdlResult<T>) -> bool {
+pub(crate) fn completed_normally<T>(cx: &BrandedCallContext<'_>, result: WebIdlResult<T>) -> bool {
     match result {
         Ok(_) => true,
         Err(exception) => {

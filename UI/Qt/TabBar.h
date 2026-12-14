@@ -96,6 +96,7 @@ public:
     TabWidget* tab_widget() const { return m_tab_widget; }
     TabLayout tab_layout() const { return m_tab_layout; }
     void set_tab_layout(TabLayout);
+    void set_horizontal_tab_min_width_preset(WebView::HorizontalTabMinWidthPreset);
     // While collapsed vertical tabs only peek open on hover, the pinned tabs keep their rows, one tab each, rather than
     // forming the grid, so no tab moves out from under the pointer.
     void set_pinned_tabs_in_rows(bool);
@@ -202,6 +203,7 @@ private:
         int count { 0 };
         int columns { 1 };
         int tile_width { 0 };
+        int row_pitch { 0 };
         int height { 0 };
         // While the sidebar opens or closes, the tiles move between their grid in the open sidebar, at 0, and the
         // collapsed sidebar's one column, at 1, whose rows are this wide.
@@ -243,10 +245,12 @@ private:
     int horizontal_tab_min_width(int index) const;
     int horizontal_pinned_tab_width(int index) const;
     int horizontal_tab_share() const;
+    int horizontal_tab_min_width_from_preset(int available_width) const;
 
     QPointer<TabWidget> m_tab_widget;
 
     TabLayout m_tab_layout { TabLayout::Horizontal };
+    WebView::HorizontalTabMinWidthPreset m_horizontal_tab_min_width_preset { WebView::HorizontalTabMinWidthPreset::Small };
     bool m_pinned_tabs_in_rows { false };
     WebView::VerticalTabsPosition m_vertical_tabs_position { WebView::VerticalTabsPosition::Left };
     int m_available_width { 0 };
@@ -256,6 +260,8 @@ private:
     int m_hovered_tab_index { -1 };
     int m_hover_animation_tab_index { -1 };
     int m_scroll_offset { 0 };
+    class WheelScrollAnimation;
+    WheelScrollAnimation* m_wheel_scroll_animation { nullptr };
     qreal m_hover_progress { 0.0 };
     QVariantAnimation* m_hover_animation { nullptr };
 
@@ -392,6 +398,8 @@ public:
 signals:
     void current_tab_changed(int index);
     void tab_close_requested(int index);
+    // A tab was added to the tab strip or taken out of it.
+    void tabs_changed();
 
 protected:
     virtual void dragEnterEvent(QDragEnterEvent*) override;
@@ -416,6 +424,7 @@ private:
     bool toolbar_is_in_sidebar() const;
     int vertical_tabs_header_spacing() const;
     int minimum_vertical_tabs_expanded_width() const;
+    int vertical_tabs_expanded_width() const;
 
     void rebuild_layout();
     void rebuild_layout_for_horizontal_tabs();
@@ -424,6 +433,7 @@ private:
     bool bookmarks_are_in_sidebar() const;
     void place_all_tabs_and_sidebar_toggle();
     void place_sidebar_toggle_in_corner();
+    int sidebar_first_footer_button_x() const;
     void place_toolbar_sidebar_buttons();
     void float_sidebar_buttons_while_toggling();
     bool slides_page_with_toggling_sidebar() const;
@@ -488,6 +498,8 @@ private:
     QWidget* m_ladybird_buttons { nullptr };
     ChromeHeaderButton* m_vertical_tabs_toggle_button { nullptr };
     bool m_show_sidebar_button { true };
+    // NB: The home button widens the navigation buttons that the open sidebar holds when everything is in it.
+    bool m_show_home_button { false };
     QToolButton* m_minimize_window_button { nullptr };
     QToolButton* m_maximize_window_button { nullptr };
     QToolButton* m_close_window_button { nullptr };
@@ -545,6 +557,7 @@ private:
     bool m_is_updating_chrome_style { false };
     bool m_tab_updates_deferred { false };
     int m_vertical_tabs_expanded_width { 0 };
+    int m_sidebar_footer_width { 0 };
     int m_vertical_tabs_resize_start_global_x { 0 };
     int m_vertical_tabs_resize_start_width { 0 };
 };

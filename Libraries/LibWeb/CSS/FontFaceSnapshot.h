@@ -61,16 +61,17 @@ public:
         Gfx::PendingFontState rendering_state { Gfx::PendingFontState::Visible };
         Vector<Gfx::UnicodeRange> unicode_ranges;
         double size_adjust { 1 };
-        Optional<double> ascent_override {};
-        Optional<double> descent_override {};
-        Optional<double> line_gap_override {};
+        Gfx::FontMetricsOverrides metrics_overrides;
+        Gfx::ShapeFeatures feature_settings;
+        Gfx::FontVariationSettings variation_settings;
         bool has_urls { false };
         // Its font-display period failed or its load errored, so it contributes nothing.
         bool is_unusable { false };
         bool has_non_default_unicode_range { false };
         // Its font-weight descriptor is auto, so the weights it renders with are those of its font file.
         bool weight_descriptor_is_auto { true };
-        bool width_descriptor_is_auto { true };
+        // The widths of its font-width descriptor, unless that's auto.
+        Optional<FontWidthRange> width_descriptor;
     };
 
     // Each key of the table and the faces registered under it, in order.
@@ -85,7 +86,7 @@ public:
     struct PaletteValues {
         u32 index { 0 };
         Optional<Gfx::Font::PaletteBackground> background;
-        Vector<Gfx::FontPalette::Override> overrides;
+        Vector<Gfx::FontPaletteOverride> overrides;
     };
 
     struct PaletteRuleData : public AtomicRefCounted<PaletteRuleData> {
@@ -140,7 +141,8 @@ public:
         }
         if (scope == m_font_feature_values->scopes.end())
             return *none;
-        auto it = scope->value.find(family);
+        // NB: Family names match ASCII case-insensitively, so the snapshot keys them in lowercase.
+        auto it = scope->value.find(family.to_ascii_lowercase());
         return it == scope->value.end() ? *none : it->value;
     }
     // The shadow tree scopes that declare @font-feature-values of their own.

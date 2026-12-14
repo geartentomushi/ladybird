@@ -7,7 +7,6 @@
 #pragma once
 
 #include <AK/Utf16String.h>
-#include <LibJS/ScriptCompilation.h>
 #include <LibWeb/Export.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/HTML/Scripting/Script.h>
@@ -26,9 +25,9 @@ public:
         No,
         Yes,
     };
-    static GC::Ref<ClassicScript> create(ByteString filename, Utf16String source, EnvironmentSettingsObject&, URL::URL base_url, size_t source_line_number = 1, MutedErrors = MutedErrors::No, ScriptRegistry::IsInlineSource = ScriptRegistry::IsInlineSource::No);
-    static GC::Ref<ClassicScript> create_from_pre_parsed(ByteString filename, JS::SourceCode const&, EnvironmentSettingsObject&, URL::URL base_url, JS::ParsedProgram, MutedErrors = MutedErrors::No);
-    static GC::Ref<ClassicScript> create_from_pre_compiled(ByteString filename, JS::SourceCode const&, EnvironmentSettingsObject&, URL::URL base_url, JS::CompiledProgram, MutedErrors = MutedErrors::No);
+    // NB: A script of world_realm, the realm of a wrapper world other than the main one whose settings object is the
+    //     given one, has its record in that realm, and reports its errors to the global object of that realm.
+    static GC::Ref<ClassicScript> create(ByteString filename, Utf16String source, EnvironmentSettingsObject&, URL::URL base_url, size_t source_line_number = 1, MutedErrors = MutedErrors::No, ScriptRegistry::IsInlineSource = ScriptRegistry::IsInlineSource::No, GC::Ptr<GC::Cell> world_realm = {});
 
     // Runs the script with rethrow errors set to false, and returns whether its evaluation status is a normal
     // completion.
@@ -38,21 +37,14 @@ public:
     // normal completion whose value is a String.
     Optional<Utf16String> run_for_string_result();
 
-    // FIXME: The console handles the value of the evaluation status of its scripts in C++, which it should leave to
-    //        the Rust bindings.
-    JS::Completion run_with_lexical_environment_override(JS::Environment&);
-
     MutedErrors muted_errors() const { return m_muted_errors; }
 
 private:
-    ClassicScript(URL::URL base_url, ByteString filename, EnvironmentSettingsObject&);
-    ClassicScript(URL::URL base_url, ByteString filename, Utf16String display_filename, EnvironmentSettingsObject&);
-
-    static GC::Ref<ClassicScript> allocate(ByteString filename, EnvironmentSettingsObject&, URL::URL base_url, MutedErrors);
+    ClassicScript(URL::URL base_url, Utf16String filename, EnvironmentSettingsObject&, MutedErrors);
 
     virtual bool is_classic_script() const final { return true; }
 
-    MutedErrors m_muted_errors { MutedErrors::No };
+    MutedErrors m_muted_errors;
 };
 
 }

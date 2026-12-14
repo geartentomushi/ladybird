@@ -29,20 +29,17 @@
 #include <LibGC/Heap.h>
 #include <LibGC/RootHashMap.h>
 #include <LibGC/RootVector.h>
-#include <LibJS/Breakpoint.h>
 #include <LibJS/CyclicModule.h>
 #include <LibJS/Embedding/Layout.h>
 #include <LibJS/Export.h>
 #include <LibJS/Heap/Cell.h>
 #include <LibJS/Heap/EngineCell.h>
-#include <LibJS/Runtime/Agent.h>
 #include <LibJS/Runtime/CommonPropertyNames.h>
 #include <LibJS/Runtime/Completion.h>
 #include <LibJS/Runtime/Error.h>
 #include <LibJS/Runtime/ErrorTypes.h>
 #include <LibJS/Runtime/ExecutionContext.h>
 #include <LibJS/Runtime/ExternalMemory.h>
-#include <LibJS/Runtime/FunctionKind.h>
 #include <LibJS/Runtime/ModuleRequest.h>
 #include <LibJS/Runtime/Promise.h>
 #include <LibJS/Runtime/PromiseJob.h>
@@ -136,13 +133,6 @@ public:
     [[nodiscard]] Object& global_object() { return realm().global_object(); }
 
     ThrowCompletionOr<Value> run(Script&, GC::Ptr<Environment> lexical_environment_override = nullptr);
-
-    void enable_debugging();
-    void disable_debugging();
-    [[nodiscard]] bool debugging_enabled() const;
-    // The runtime's debugger, which is attached while debugging is enabled. A Debugger handle has the VM's address.
-    [[nodiscard]] Debugger* debugger();
-    [[nodiscard]] Debugger const* debugger() const;
 
     // Stops script on this VM for good: it unwinds past every handler, finally blocks included, up to the native code
     // that ran it, and nothing runs on this VM anymore. Native code sees a thrown exception, and whatever it tries to
@@ -374,8 +364,6 @@ public:
 
     CommonPropertyNames names;
 
-    void set_agent(OwnPtr<Agent>);
-
     // How Error.prototype.stack writes its frames and how Function.prototype.toString writes a built-in function: the
     // embedder's choice, since scripts read both to tell engines apart. This goes for all the VMs of the process, on any
     // thread.
@@ -388,8 +376,6 @@ public:
         MultiLine,  // "function f() {\n    [native code]\n}"
     };
     static void set_source_text_syntaxes(StackFrameSyntax, NativeFunctionSourceSyntax);
-    Agent* agent() { return m_agent; }
-    Agent const* agent() const { return m_agent; }
 
     void save_execution_context_stack();
     void clear_execution_context_stack();
@@ -404,17 +390,6 @@ public:
     Function<void(PromiseJob, GC::Ptr<Realm>, bool inherit_scheduling_state)> host_enqueue_promise_job;
     Function<GC::Ref<JobCallback>(FunctionObject&)> host_make_job_callback;
     Function<bool()> host_promise_job_queue_is_empty;
-
-    // The frames of the execution context stack from the running one down, with where in its source code each one is.
-    [[nodiscard]] Vector<StackTraceElement> stack_trace() const;
-
-    // Whether errors keep at least 200 frames, for a debugger that lists them, even when Error.stackTraceLimit is not a
-    // number. What script can observe stays the same: stack strings show as many frames as Error.stackTraceLimit says,
-    // and ErrorData::script_visible_traceback() has the frames that the error would keep without this.
-    void set_keeps_long_stack_traces(bool);
-
-    // The source range of the innermost frame on the stack that has one, as the first such element of stack_trace().
-    [[nodiscard]] Optional<SourceRange> innermost_source_range() const;
 
 private:
     friend struct HostHookThunks;
@@ -497,7 +472,6 @@ private:
     mutable u32 m_reference_count { 1 };
     GC::Heap* m_heap { nullptr };
     ErrorMessages m_error_messages;
-    OwnPtr<Agent> m_agent;
 };
 
 template<typename GlobalObjectType, typename... Args>

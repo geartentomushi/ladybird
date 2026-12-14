@@ -31,7 +31,6 @@ struct Element::RareData
     mutable OwnPtr<PseudoElementData> pseudo_element_data;
     CustomHighlightStyles custom_highlight_styles;
     Optional<CSS::PseudoElement> associated_shadow_host_pseudo_element;
-    Vector<Utf16FlyString> parts;
 
     // The presentational hints the element last published to its style engine, which only elements whose attributes
     // map to hints have.
@@ -40,14 +39,6 @@ struct Element::RareData
     // https://drafts.csswg.org/css-anchor-position-1/#implicit-anchor-element
     GC::Weak<Element> implicit_anchor_element;
     GC::WeakHashSet<Element> implicit_anchor_dependents;
-
-    // https://html.spec.whatwg.org/multipage/custom-elements.html#custom-element-reaction-queue
-    // All elements have an associated custom element reaction queue, initially empty. Each item in the custom element reaction queue is of one of two types:
-    // NOTE: See the structs at the top of Element.h.
-    OwnPtr<CustomElementReactionQueue> custom_element_reaction_queue;
-
-    // https://dom.spec.whatwg.org/#concept-element-is-value
-    Optional<Utf16FlyString> is_value;
 
     // https://html.spec.whatwg.org/multipage/custom-elements.html#states-set
     GC::Ptr<HTML::CustomStateSet> custom_state_set;
@@ -68,12 +59,6 @@ struct Element::RareData
 
     CSS::ParkedRandomBaseValues random_base_values_without_style_node;
 
-    // https://dom.spec.whatwg.org/#concept-element-custom-element-definition
-    GC::Ptr<HTML::CustomElementDefinition> custom_element_definition;
-
-    // https://dom.spec.whatwg.org/#element-custom-element-registry
-    GC::Ptr<HTML::CustomElementRegistry> custom_element_registry;
-
     // https://html.spec.whatwg.org/multipage/dom.html#dom-dataset-dev
     GC::Ptr<HTML::DOMStringMap> dataset;
 
@@ -84,7 +69,6 @@ struct Element::RareData
     u64 animation_style_generation { 0 };
 
     Optional<Utf16FlyString> name;
-    Optional<Dir> dir;
     CSSPixelPoint scroll_offset;
     // https://drafts.csswg.org/css-conditional-5/#scrolled
     // The edges the most recent relative scroll of this element's scrolling box went toward, as scroll-state(scrolled)

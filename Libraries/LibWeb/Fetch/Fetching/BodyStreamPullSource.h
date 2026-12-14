@@ -48,7 +48,7 @@ class BodyStreamPullSource final : public GC::Cell {
     GC_DECLARE_ALLOCATOR(BodyStreamPullSource);
 
 public:
-    BodyStreamPullSource(JS::Realm&, GC::Ptr<Infrastructure::FetchController>, GC::Ref<Streams::ReadableStream>, NonnullRefPtr<Engine::FetchByteChannel>, BodyStreamWakeSink const&);
+    BodyStreamPullSource(GC::Ptr<Infrastructure::FetchController>, GC::Ref<Streams::ReadableStream>, NonnullRefPtr<Engine::FetchByteChannel>, BodyStreamWakeSink const&);
     virtual ~BodyStreamPullSource() override;
 
     GC::Ref<WebIDL::Promise> pull();
@@ -63,8 +63,6 @@ public:
 
     // Waits for the channel to end, and while the HTML event loop is paused for its bytes too.
     void watch_channel();
-    void set_end_of_body_steps(GC::Ref<GC::Function<void()>> steps) { m_end_of_body_steps = steps; }
-    void set_transport_completion_steps(GC::Ptr<GC::Function<void()>> steps) { m_transport_completion_steps = steps; }
 
     // Reads the resource header once the channel buffers it or ends, leaving its bytes in the channel. It is read
     // before any byte is taken from the channel.
@@ -84,8 +82,6 @@ private:
     void run_pull_task();
     void drain_into_stream();
 
-    // The realm the stream is set up in.
-    GC::Ref<JS::Realm> m_realm;
     // Null for a navigation body adopted from another process.
     GC::Ptr<Infrastructure::FetchController> m_fetch_controller;
     GC::Ref<Streams::ReadableStream> m_stream;
@@ -93,8 +89,6 @@ private:
     BodyStreamWakeToken const m_registry_token { 0 };
 
     GC::Ptr<WebIDL::Promise> m_pending_pull_promise;
-    GC::Ptr<GC::Function<void()>> m_end_of_body_steps;
-    GC::Ptr<GC::Function<void()>> m_transport_completion_steps;
     Optional<Engine::WakeTicket> m_end_ticket;
     Optional<Engine::WakeTicket> m_pull_ticket;
     Optional<Engine::WakeTicket> m_push_ticket;
@@ -106,7 +100,8 @@ private:
     bool m_detached { false };
 };
 
-// The view of a body whose bytes arrive through the channel; its stream's pull source is the channel's consumer.
-WEB_API GC::Ref<Infrastructure::Body> create_body_from_channel(JS::Realm&, GC::Ptr<Infrastructure::FetchController>, NonnullRefPtr<Engine::FetchByteChannel>, GC::Ptr<BodyStreamPullSource>* = nullptr);
+// The view of a body whose bytes arrive through the channel; its stream's pull source is the channel's consumer. The
+// stream is a new ReadableStream, which the body sets up, in the realm that script sees the body in.
+WEB_API GC::Ref<Infrastructure::Body> create_body_from_channel(GC::Ref<Streams::ReadableStream>, GC::Ptr<Infrastructure::FetchController>, NonnullRefPtr<Engine::FetchByteChannel>);
 
 }

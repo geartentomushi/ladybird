@@ -37,7 +37,6 @@ static_assert(to_underlying(Promise::RejectionOperation::Reject) == JS_PROMISE_R
 static_assert(to_underlying(Promise::RejectionOperation::Handle) == JS_PROMISE_REJECTION_OPERATION_HANDLE);
 
 static_assert(sizeof(Value) == sizeof(JSValue));
-static_assert(sizeof(JSScriptOrModule) == sizeof(ScriptOrModule));
 
 #if defined(AK_OS_WINDOWS)
 static thread_local VM* s_the = nullptr;
@@ -65,11 +64,6 @@ static JSExecutionContext* execution_context_to_abi(ExecutionContext& execution_
     return reinterpret_cast<JSExecutionContext*>(&execution_context);
 }
 
-static ExecutionContext* execution_context_from_abi(JSExecutionContext* execution_context)
-{
-    return reinterpret_cast<ExecutionContext*>(execution_context);
-}
-
 static Realm* realm_from_abi(JSRealm* realm)
 {
     return cell_from_abi<Realm>(realm);
@@ -82,33 +76,7 @@ static ReadonlySpan<Value> values_from_abi(JSValue const* values, size_t count)
     return { reinterpret_cast<Value const*>(values), count };
 }
 
-// The runtime lends the source code of a frame for the call, and the SourceRange takes its own reference to it.
-static Optional<SourceRange> source_range_from_abi(JSDebuggerSourceRange const& source_range)
-{
-    if (!source_range.source_code)
-        return {};
-    auto const& source_code = *reinterpret_cast<SourceCode const*>(source_range.source_code);
-    return SourceRange { source_code, Position { source_range.line, source_range.column } };
-}
-
-static StackTraceElement stack_trace_element_from_abi(JSDebuggerStackFrame const& stack_frame)
-{
-    return { execution_context_from_abi(stack_frame.execution_context), source_range_from_abi(stack_frame.source_range) };
-}
-
-// The goal of a spin of the event loop, which the runtime keeps on its own stack, and which holds no cell edges.
-struct SpinGoalCondition {
-    JSGoalCondition condition;
-    void* context;
-};
-
-}
-
-GC_UNTRACED_CAPTURE(JS::SpinGoalCondition);
-
-namespace JS {
-
-// The runtime calls the VM's host hooks and its agent through these, each with the facade's VM or agent as its data.
+// The runtime calls the VM's host hooks through these, each with the facade's VM as its data.
 struct HostHookThunks {
     static VM& vm_of(void* data)
     {
@@ -139,14 +107,6 @@ struct HostHookThunks {
     static JSJobCallback* make_job_callback(void* data, JSVM*, JSObject* callable)
     {
         return cell_to_abi<JSJobCallback>(*vm_of(data).host_make_job_callback(cell_ref_from_abi<FunctionObject>(callable)));
-    }
-
-    static void spin_event_loop_until(void* data, JSVM*, JSGoalCondition goal_condition, void* goal_context)
-    {
-        auto& agent = *static_cast<Agent*>(data);
-        agent.spin_event_loop_until(GC::create_function(VM::the().heap(), GC::captures(SpinGoalCondition { goal_condition, goal_context }), [](SpinGoalCondition& goal) {
-            return goal.condition(goal.context);
-        }));
     }
 };
 
@@ -207,10 +167,10 @@ VM::~VM()
 {
     VERIFY(s_the == this);
 
-    // The hooks and the agent may hold roots, which have to go before the heap does.
+    // The hooks may hold roots, which have to go before the heap does, and the data of the embedder's agent may not
+    // outlive the VM.
     js_vm_set_agent(vm_abi(*this), nullptr);
     js_vm_set_embedder(vm_abi(*this), nullptr, nullptr);
-    m_agent = nullptr;
     clear_host_hooks();
 
     js_vm_destroy_at(vm_abi(*this));
@@ -223,6 +183,24 @@ void VM::unref() const
     VERIFY(m_reference_count > 0);
     if (--m_reference_count == 0)
         delete const_cast<VM*>(this);
+}
+
+// NB: An embedder whose Rust code owns the VM of its thread creates it with js_embedder_create_vm(), which hands out a
+//     reference to it, and gives that reference up with js_embedder_release_vm() on the same thread.
+extern "C" {
+JS_API void js_embedder_create_vm();
+JS_API void js_embedder_release_vm();
+}
+
+void js_embedder_create_vm()
+{
+    auto vm = VM::create();
+    vm->ref();
+}
+
+void js_embedder_release_vm()
+{
+    VM::the().unref();
 }
 
 void VM::install_default_host_hooks()
@@ -263,21 +241,6 @@ ThrowCompletionOr<Value> VM::run(Script& script, GC::Ptr<Environment> lexical_en
     return completion_from_abi<Value>(js_script_run(vm_abi(*this), cell_to_abi<JSScript>(script), abi_lexical_environment_override));
 }
 
-void VM::enable_debugging()
-{
-    js_debugger_enable(vm_abi(*this));
-}
-
-void VM::disable_debugging()
-{
-    js_debugger_disable(vm_abi(*this));
-}
-
-bool VM::debugging_enabled() const
-{
-    return js_debugger_is_enabled(vm_abi(*this));
-}
-
 void VM::request_interrupt()
 {
     js_vm_request_interrupt(vm_abi(*this));
@@ -291,20 +254,6 @@ bool VM::interrupt_requested() const
 bool VM::is_waiting_on_shared_memory() const
 {
     return js_vm_is_waiting_on_shared_memory(vm_abi(*this));
-}
-
-Debugger* VM::debugger()
-{
-    if (!debugging_enabled())
-        return nullptr;
-    return reinterpret_cast<Debugger*>(this);
-}
-
-Debugger const* VM::debugger() const
-{
-    if (!debugging_enabled())
-        return nullptr;
-    return reinterpret_cast<Debugger const*>(this);
 }
 
 GC::Ref<Symbol> VM::well_known_symbol(WellKnownSymbol symbol) const
@@ -344,29 +293,6 @@ void VM::push_execution_context_growing_the_stack(ExecutionContext& execution_co
     js_execution_context_push(vm_abi(*this), execution_context_to_abi(execution_context));
 }
 
-Vector<StackTraceElement> VM::stack_trace() const
-{
-    Vector<StackTraceElement> stack_trace;
-    JSStackTraceSink stack_trace_sink {
-        .context = &stack_trace,
-        .append = [](void* context, JSDebuggerStackFrame const* stack_frame) {
-            static_cast<Vector<StackTraceElement>*>(context)->append(stack_trace_element_from_abi(*stack_frame));
-        },
-    };
-    js_vm_stack_trace(vm_abi(*this), &stack_trace_sink);
-    return stack_trace;
-}
-
-void VM::set_keeps_long_stack_traces(bool keeps_long_stack_traces)
-{
-    js_vm_set_keeps_long_stack_traces(vm_abi(*this), keeps_long_stack_traces);
-}
-
-Optional<SourceRange> VM::innermost_source_range() const
-{
-    return source_range_from_abi(js_vm_innermost_source_range(vm_abi(*this)));
-}
-
 ThrowCompletionOr<GC::Ptr<Environment>> VM::resolve_binding(Utf16FlyString const& name, Strict strict, GC::Ptr<Environment> environment)
 {
     // 1. If env is not present or if env is undefined, then
@@ -394,22 +320,6 @@ Completion VM::throw_engine_error(EngineErrorKind kind, Utf16String message)
 void VM::set_source_text_syntaxes(StackFrameSyntax stack_frames, NativeFunctionSourceSyntax native_functions)
 {
     js_vm_set_source_text_syntaxes(to_underlying(stack_frames), to_underlying(native_functions));
-}
-
-void VM::set_agent(OwnPtr<Agent> agent)
-{
-    m_agent = move(agent);
-    if (!m_agent) {
-        js_vm_set_agent(vm_abi(*this), nullptr);
-        return;
-    }
-
-    JSAgent abi_agent {
-        .can_block = m_agent->can_block() == Agent::CanBlock::Yes,
-        .spin_event_loop_until = HostHookThunks::spin_event_loop_until,
-        .data = m_agent.ptr(),
-    };
-    js_vm_set_agent(vm_abi(*this), &abi_agent);
 }
 
 void VM::save_execution_context_stack()

@@ -5,8 +5,10 @@
  */
 
 #include <LibFetch/Fetch/Infrastructure/FetchTimingInfo.h>
+#include <LibFetch/ServiceWorker/ResponseBodyReader.h>
 #include <LibGC/Heap.h>
 #include <LibWeb/DOM/Document.h>
+#include <LibWeb/Fetch/Fetching/BodyStreamPullSource.h>
 #include <LibWeb/Fetch/Fetching/Fetching.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/Bodies.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/ResponseView.h>
@@ -92,6 +94,14 @@ static ErrorOr<GC::Ref<Fetch::Infrastructure::ResponseView>> create_navigation_r
         return Fetch::Infrastructure::ResponseView::create(response, body_view);
     }
 
+    if (auto* stream = descriptor.body.get_pointer<NavigationResponseBodyStream>()) {
+        auto reader = TRY(ServiceWorker::ResponseBodyReader::create(stream->channel, nullptr, move(stream->bytes_read)));
+        reader->set_response(response);
+        auto channel = reader->channel();
+        response->set_body(Fetch::Infrastructure::ResponseBody { Fetch::Infrastructure::ResponseBody::ReadThroughStream {}, {} });
+        return Fetch::Infrastructure::ResponseView::create(response, Fetch::Fetching::create_body_from_channel(Streams::ReadableStream::create(settings_object), nullptr, move(channel)));
+    }
+
     if (descriptor.body.has<ByteBuffer>()) {
         auto bytes = Core::ImmutableBytes::adopt(move(descriptor.body.get<ByteBuffer>()));
         response->set_body(Fetch::Infrastructure::ResponseBody::from_bytes(move(bytes)));
@@ -132,7 +142,6 @@ ErrorOr<GC::Ref<NavigationParams>> create_navigation_params_from_document(Enviro
     if (auto const* new_window = navigation_params->initialization.window.get_pointer<NewWindow>(); new_window && new_window->has_reserved_environment)
         navigation_params->reserved_environment_target_browsing_context = navigable.active_browsing_context();
     navigation_params->fetch_timing_info = move(fetch_timing_info);
-    navigation_params->may_be_controlled_by_service_worker = document.may_be_controlled_by_service_worker;
     return navigation_params;
 }
 

@@ -512,6 +512,8 @@ impl<'a> SelectorParser<'a> {
                 pseudo_element_count += 1;
             }
         }
+        // https://drafts.csswg.org/css-shadow-1/#slotted-pseudo
+        // The ::slotted() pseudo-element can be followed by a tree-abiding pseudo-element, like ::slotted()::marker.
         let valid_chain = pseudo_element_count == 2
             && match pseudo_elements {
                 [PseudoElementType::Part, target] => target != PseudoElementType::Part,

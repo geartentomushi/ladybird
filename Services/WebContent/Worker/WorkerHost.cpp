@@ -7,11 +7,9 @@
 #include <AK/RefPtr.h>
 #include <LibFetch/HTML/Scripting/RemoteEnvironmentSettings.h>
 #include <LibGC/Heap.h>
-#include <LibHTTP/Header.h>
 #include <LibIPC/File.h>
 #include <LibWeb/Bindings/DedicatedWorkerGlobalScope.h>
 #include <LibWeb/Bindings/MessageEvent.h>
-#include <LibWeb/Bindings/ServiceWorkerGlobalScope.h>
 #include <LibWeb/Bindings/SharedWorkerGlobalScope.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
@@ -25,7 +23,6 @@
 #include <LibWeb/HTML/Scripting/ClassicScript.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/Fetching.h>
-#include <LibWeb/HTML/Scripting/ModuleScript.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/HTML/Scripting/WorkerEnvironmentSettingsObject.h>
 #include <LibWeb/HTML/SharedWorkerGlobalScope.h>
@@ -33,9 +30,7 @@
 #include <LibWeb/HTML/WorkerGlobalScope.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Loader/ResourceLoader.h>
-#include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
-#include <LibWeb/ServiceWorker/ServiceWorkerGlobalScope.h>
-#include <LibWeb/WebIDL/Promise.h>
+#include <LibWeb/ServiceWorker/ServiceWorkerContainer.h>
 #include <LibWebCommon/HTML/PolicyContainers.h>
 #include <WebContent/Worker/PageHost.h>
 #include <WebContent/Worker/WorkerHost.h>
@@ -50,29 +45,6 @@ WorkerHost::WorkerHost(URL::URL url, Web::HTML::WorkerType type, String name)
 }
 
 WorkerHost::~WorkerHost() = default;
-
-void WorkerHost::run_service_worker_lifecycle_step(Web::HTML::ServiceWorkerLifecycleStep step, GC::Ref<GC::Function<void(bool succeeded)>> on_complete)
-{
-    auto* service_worker_global_scope = as_if<Web::ServiceWorker::ServiceWorkerGlobalScope>(m_worker_global_scope.cell());
-    if (!service_worker_global_scope || service_worker_global_scope->is_closing()) {
-        on_complete->function()(false);
-        return;
-    }
-    service_worker_global_scope->run_lifecycle_step(step, on_complete);
-}
-
-void WorkerHost::dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, String resulting_client_id, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal> abort_signal, GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response)
-{
-    auto* service_worker_global_scope = as_if<Web::ServiceWorker::ServiceWorkerGlobalScope>(m_worker_global_scope.cell());
-    if (!service_worker_global_scope || service_worker_global_scope->is_closing()) {
-        if (request->is_navigation_request())
-            on_response->function()(Web::Fetch::Infrastructure::Response::network_error("The service worker is closing"_string));
-        else
-            on_response->function()(nullptr);
-        return;
-    }
-    service_worker_global_scope->dispatch_fetch_event(move(request), move(client_id), move(resulting_client_id), move(abort_signal), on_response);
-}
 
 void WorkerHost::terminate()
 {
@@ -95,7 +67,6 @@ void WorkerHost::run_closing_steps()
     m_worker_global_scope->owner_set().clear();
 
     // AD-HOC: As a document does when it is destroyed, the worker leaves the owner sets of the workers it owns.
-    m_inside_settings->discard_environment();
     m_inside_settings->release_owned_worker_agents();
 
     // AD-HOC: The File API only has these steps for a Document, but the blob URLs of a worker go away with it as well.
@@ -127,10 +98,8 @@ static Web::HTML::WorkerGlobalScope::Owner relevant_owner_to_add(Web::HTML::Seri
 }
 
 // https://html.spec.whatwg.org/multipage/workers.html#run-a-worker
-void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder message_port_data, Web::HTML::SerializedEnvironmentSettingsObject const& outside_settings_snapshot, Web::HTML::RequestCredentials credentials, Web::HTML::AgentType agent_type, URL::Origin origin, Web::HTML::EnvironmentId environment_id, bool has_process_to_itself, Optional<Web::HTML::ServiceWorkerRegistrationSnapshot> service_worker_registration, RefPtr<Web::HTML::DedicatedWorkerThreadLink> thread_link)
+void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder message_port_data, Web::HTML::SerializedEnvironmentSettingsObject const& outside_settings_snapshot, Web::HTML::RequestCredentials credentials, bool is_shared, URL::Origin origin, Web::HTML::EnvironmentId environment_id, bool has_process_to_itself, Optional<Web::ServiceWorker::ServiceWorkerDescriptor> active_service_worker)
 {
-    bool const is_shared = agent_type == Web::HTML::AgentType::SharedWorker;
-    bool const is_service_worker = agent_type == Web::HTML::AgentType::ServiceWorker;
     m_is_shared = is_shared;
 
     // 1. Let is shared be true if worker is a SharedWorker object, and false otherwise.
@@ -146,16 +115,14 @@ void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder mes
     auto agent_cluster_cross_origin_isolation_mode = is_shared ? Web::HTML::CrossOriginIsolationMode::None : outside_settings_snapshot.agent_cluster_cross_origin_isolation_mode;
     // For the global object, if is shared is true, create a new SharedWorkerGlobalScope object.
     // Otherwise, create a new DedicatedWorkerGlobalScope object.
-    GC::Ref<Web::HTML::WorkerGlobalScope> global = is_service_worker
-        ? GC::Ref<Web::HTML::WorkerGlobalScope> { GC::Heap::the().allocate<Web::ServiceWorker::ServiceWorkerGlobalScope>(page) }
-        : is_shared
+    GC::Ref<Web::HTML::WorkerGlobalScope> global = is_shared
         ? GC::Ref<Web::HTML::WorkerGlobalScope> { GC::Heap::the().allocate<Web::HTML::SharedWorkerGlobalScope>(page) }
         : GC::Ref<Web::HTML::WorkerGlobalScope> { GC::Heap::the().allocate<Web::HTML::DedicatedWorkerGlobalScope>(page) };
     auto realm_execution_context = Web::Bindings::create_a_new_javascript_realm(agent_cluster_cross_origin_isolation_mode, global);
 
     // 6. Let worker global scope be the global object of realm execution context's Realm component.
     // NOTE: This is the DedicatedWorkerGlobalScope or SharedWorkerGlobalScope object wrapped in the previous step.
-    auto worker_global_scope = GC::Ref { Web::Bindings::impl_from<Web::HTML::WorkerGlobalScope>(realm_execution_context->realm()->global_object()) };
+    auto worker_global_scope = GC::Ref { as<Web::HTML::WorkerGlobalScope>(Web::Bindings::global_of_realm_execution_context(realm_execution_context)) };
     m_worker_global_scope = worker_global_scope;
 
     // AD-HOC: The spec assumes when setting up the worker environment settings object that the URL is already set on
@@ -177,6 +144,9 @@ void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder mes
     //    unsafeWorkerCreationTime, and let inside settings be the result.
     auto inside_settings = Web::HTML::WorkerEnvironmentSettingsObject::setup(page, move(realm_execution_context), outside_settings_snapshot, unsafe_worker_creation_time, move(origin), move(environment_id));
     m_inside_settings = inside_settings;
+
+    // NB: The Hub determines the worker's active service worker.
+    inside_settings->active_service_worker = move(active_service_worker);
 
     // AD-HOC: Create a console object for the worker.
     Web::HTML::install_worker_debug_console_client(*inside_settings);
@@ -209,31 +179,20 @@ void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder mes
         worker_global_scope->set_type(m_type);
     }
 
-    // https://w3c.github.io/ServiceWorker/#run-service-worker-algorithm
-    // Set workerGlobalScope's service worker to serviceWorker.
-    if (is_service_worker && service_worker_registration.has_value())
-        static_cast<Web::ServiceWorker::ServiceWorkerGlobalScope&>(*worker_global_scope).set_up_service_worker(*service_worker_registration, move(thread_link));
-
     // 11. Let destination be "sharedworker" if is shared is true, and "worker" otherwise.
     auto destination = is_shared ? Web::Fetch::Infrastructure::Request::Destination::SharedWorker
                                  : Web::Fetch::Infrastructure::Request::Destination::Worker;
-    if (is_service_worker)
-        destination = Web::Fetch::Infrastructure::Request::Destination::ServiceWorker;
 
     // In both cases, let performFetch be the following perform the fetch hook given request, isTopLevel, and processCustomFetchResponse:
-    Web::HTML::PerformTheFetchHook perform_fetch = GC::create_function(inside_settings->heap(), GC::captures(inside_settings, outside_settings, worker_global_scope, is_shared, is_service_worker, has_process_to_itself), [](auto& inside_settings, auto& outside_settings, auto& worker_global_scope, auto& is_shared, auto& is_service_worker, auto& has_process_to_itself, NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, Web::HTML::TopLevelModule is_top_level, Web::HTML::ProcessCustomFetchResponse process_custom_fetch_response) -> Web::WebIDL::ExceptionOr<void> {
+    Web::HTML::PerformTheFetchHook perform_fetch = GC::create_function(inside_settings->heap(), GC::captures(inside_settings, outside_settings, worker_global_scope, is_shared, has_process_to_itself), [](auto& inside_settings, auto& outside_settings, auto& worker_global_scope, auto& is_shared, auto& has_process_to_itself, NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, Web::HTML::TopLevelModule is_top_level, Web::HTML::ProcessCustomFetchResponse process_custom_fetch_response) {
         Web::Fetch::Infrastructure::FetchAlgorithms::Input fetch_algorithms_input { Web::Fetch::Engine::BodyIntent::ConsumeForCallback };
 
         // 1. If isTopLevel is false, fetch request with processResponseConsumeBody set to processCustomFetchResponse,
         //    and abort these steps.
         if (is_top_level == Web::HTML::TopLevelModule::No) {
-            if (is_service_worker) {
-                static_cast<Web::ServiceWorker::ServiceWorkerGlobalScope&>(*worker_global_scope).fetch_script(move(request), process_custom_fetch_response, true);
-                return {};
-            }
             fetch_algorithms_input.process_response_consume_body = process_custom_fetch_response;
             Web::Fetch::Fetching::fetch(*inside_settings, request, Web::Fetch::Infrastructure::FetchAlgorithms::create(move(fetch_algorithms_input)));
-            return {};
+            return;
         }
 
         // 2. Set request's reserved client to inside settings.
@@ -241,7 +200,7 @@ void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder mes
 
         // 3. Fetch request with processResponseConsumeBody set to the following steps given response response and
         //    null, failure, or a byte sequence bodyBytes:
-        fetch_algorithms_input.process_response_consume_body = GC::create_function(GC::Heap::the(), GC::captures(worker_global_scope, process_custom_fetch_response, inside_settings, outside_settings, is_shared, is_service_worker, has_process_to_itself), [](auto& worker_global_scope, auto& process_custom_fetch_response, auto& inside_settings, auto& outside_settings, auto& is_shared, auto& is_service_worker, auto& has_process_to_itself, GC::Ref<Web::Fetch::Infrastructure::ResponseView> response, Web::Fetch::Infrastructure::FetchAlgorithms::BodyBytes body_bytes) {
+        fetch_algorithms_input.process_response_consume_body = GC::create_function(GC::Heap::the(), GC::captures(worker_global_scope, process_custom_fetch_response, inside_settings, outside_settings, is_shared, has_process_to_itself), [](auto& worker_global_scope, auto& process_custom_fetch_response, auto& inside_settings, auto& outside_settings, auto& is_shared, auto& has_process_to_itself, GC::Ref<Web::Fetch::Infrastructure::ResponseView> response, Web::Fetch::Infrastructure::FetchAlgorithms::BodyBytes body_bytes) {
             // 1. Set worker global scope's url to response's URL.
             worker_global_scope->set_url(response->url().value_or({}));
 
@@ -269,15 +228,6 @@ void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder mes
             if (Web::HTML::is_compatible_with_cross_origin_isolation(worker_global_scope->policy_container()->embedder_policy.value) && is_shared)
                 inside_settings->set_agent_cluster_cross_origin_isolation_mode(has_process_to_itself ? Web::HTML::CrossOriginIsolationMode::Concrete : Web::HTML::CrossOriginIsolationMode::Logical);
 
-            // AD-HOC: The Service Workers spec never sets a service worker's cross-origin isolation, but its agent is in
-            //         an agent cluster of its own, as a shared worker's is. So this applies the step above to a service
-            //         worker too. It runs on a thread of the process of the client that started it, so it can only be
-            //         "concrete" if that client's agent cluster is.
-            if (Web::HTML::is_compatible_with_cross_origin_isolation(worker_global_scope->policy_container()->embedder_policy.value) && is_service_worker) {
-                auto const client_is_concrete = outside_settings->settings.agent_cluster_cross_origin_isolation_mode == Web::HTML::CrossOriginIsolationMode::Concrete;
-                inside_settings->set_agent_cluster_cross_origin_isolation_mode(client_is_concrete ? Web::HTML::CrossOriginIsolationMode::Concrete : Web::HTML::CrossOriginIsolationMode::Logical);
-            }
-
             // 6. If the result of checking a global object's embedder policy with worker global scope, outside settings,
             //    and response is false, then set response to a network error.
             if (!worker_global_scope->check_embedder_policy(outside_settings->settings.policy_container.embedder_policy))
@@ -303,17 +253,12 @@ void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder mes
             // 10. Run processCustomFetchResponse with response and bodyBytes.
             process_custom_fetch_response->function()(response, body_bytes);
         });
-        if (is_service_worker) {
-            static_cast<Web::ServiceWorker::ServiceWorkerGlobalScope&>(*worker_global_scope).fetch_script(move(request), *fetch_algorithms_input.process_response_consume_body);
-            return {};
-        }
         Web::Fetch::Fetching::fetch(*inside_settings, request, Web::Fetch::Infrastructure::FetchAlgorithms::create(move(fetch_algorithms_input)));
-        return {};
     });
 
     // In both cases, let onComplete given script be the following steps:
     RefPtr<WorkerHost> protected_this { *this };
-    auto on_complete = GC::create_function(GC::Heap::the(), GC::captures(protected_this, page, inside_settings, worker_global_scope, move(message_port_data), outside_settings_snapshot, m_url, is_shared, is_service_worker), [](auto& protected_this, auto& page, auto& inside_settings, auto& worker_global_scope, auto& message_port_data, auto& outside_settings_snapshot, auto& url, auto& is_shared, auto& is_service_worker, GC::Ptr<Web::HTML::Script> script) {
+    auto on_complete = GC::create_function(GC::Heap::the(), GC::captures(protected_this, page, inside_settings, worker_global_scope, move(message_port_data), outside_settings_snapshot, m_url, is_shared), [](auto& protected_this, auto& page, auto& inside_settings, auto& worker_global_scope, auto& message_port_data, auto& outside_settings_snapshot, auto& url, auto& is_shared, GC::Ptr<Web::HTML::Script> script) {
         // NB: A worker that was told to close while it fetched its script never runs it.
         if (worker_global_scope->is_closing())
             return;
@@ -347,8 +292,7 @@ void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder mes
             inside_port = Web::HTML::MessagePort::create_from_transfer(*inside_settings, move(message_port_data));
 
             // 1. Set inside port's message event target to worker global scope.
-            if (!is_service_worker)
-                inside_port->set_message_event_target(*worker_global_scope);
+            inside_port->set_message_event_target(*worker_global_scope);
 
             // 2. Set worker global scope's inside port to inside port.
             worker_global_scope->set_internal_port(*inside_port);
@@ -371,16 +315,13 @@ void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder mes
 
         // 10. If script is a classic script, then run the classic script script.
         //     Otherwise, it is a module script; run the module script script.
-        auto* classic_script = as_if<Web::HTML::ClassicScript>(*script);
-        bool succeeded = classic_script ? classic_script->run() : as<Web::HTML::ModuleScript>(*script).run();
-        // FIXME: Wait for the evaluation promise of a module service worker that uses top-level await.
-        if (is_service_worker && !succeeded) {
-            as<WebWorker::PageHost>(page->client()).did_fail_loading_worker_script();
-            return;
-        }
+        if (auto* classic_script = as_if<Web::HTML::ClassicScript>(*script))
+            (void)classic_script->run();
+        else
+            as<Web::HTML::ModuleScript>(*script).run();
         protected_this->notify_script_ran();
 
-        as<WebWorker::PageHost>(page->client()).did_finish_loading_worker_script(Web::HTML::is_secure_context(*inside_settings));
+        as<WebWorker::PageHost>(page->client()).did_finish_loading_worker_script(Web::HTML::is_secure_context(*inside_settings), inside_settings->creation_url);
 
         // FIXME: 11. Enable outside port's port message queue.
 
@@ -399,8 +340,9 @@ void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder mes
             protected_this->flush_pending_shared_worker_connections();
         }
 
-        // FIXME: 14. Enable the client message queue of the ServiceWorkerContainer object whose associated service
-        //     worker client is worker global scope's relevant settings object.
+        // 14. Enable the client message queue of the ServiceWorkerContainer object whose associated service worker
+        //     client is worker global scope's relevant settings object.
+        Web::ServiceWorker::enable_client_message_queue(*inside_settings);
 
         // 15. Event loop: Run the responsible event loop specified by inside settings until it is destroyed.
         // NB: The event loop runs on from here, and the steps after it are in run_closing_steps().
@@ -412,19 +354,13 @@ void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder mes
         // -> "classic":
         //    Fetch a classic worker script given url, outside settings, destination, inside settings, and with
         //    onComplete and performFetch as defined below.
-        if (auto err = Web::HTML::fetch_classic_worker_script(m_url, outside_settings, destination, inside_settings, perform_fetch, on_complete); err.is_error()) {
-            dbgln("Failed to run worker script");
-            on_complete->function()(nullptr);
-        }
+        Web::HTML::fetch_classic_worker_script(m_url, outside_settings, destination, inside_settings, perform_fetch, on_complete);
     } else {
         // -> "module":
         //    Fetch a module worker script graph given url, outside settings, destination, the value of the credentials
         //    member of options, inside settings, and with onComplete and performFetch as defined below.
         VERIFY(m_type == Web::HTML::WorkerType::Module);
-        if (auto err = Web::HTML::fetch_module_worker_script_graph(m_url, outside_settings, destination, inside_settings, perform_fetch, on_complete, static_cast<Web::Fetch::Infrastructure::Request::CredentialsMode>(credentials)); err.is_error()) {
-            dbgln("Failed to run worker script");
-            on_complete->function()(nullptr);
-        }
+        Web::HTML::fetch_module_worker_script_graph(m_url, outside_settings, destination, inside_settings, perform_fetch, on_complete, static_cast<Web::Fetch::Infrastructure::Request::CredentialsMode>(credentials));
     }
 }
 

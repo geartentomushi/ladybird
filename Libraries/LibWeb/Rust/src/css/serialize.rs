@@ -395,6 +395,93 @@ pub(crate) fn normalized_component_values_equal(
     first_sink.content_equals(&second_sink)
 }
 
+/// Whether two component value lists are the same text: their original text when both keep it, else their normalized
+/// serialization.
+pub(crate) fn component_values_text_equal(
+    first: &[crate::css::parser::component_value::ComponentValue],
+    second: &[crate::css::parser::component_value::ComponentValue],
+) -> bool {
+    if keeps_source_text(first) && keeps_source_text(second) {
+        source_texts_equal(first, second)
+    } else {
+        normalized_component_values_equal(first, second)
+    }
+}
+
+/// Whether every token of component values, and the opening and closing of every function and block, keeps its text.
+fn keeps_source_text(values: &[crate::css::parser::component_value::ComponentValue]) -> bool {
+    use crate::css::parser::component_value::ComponentKind;
+    values.iter().all(|value| match &value.kind {
+        ComponentKind::Token(_) => value.original_source_text.len() != 0,
+        ComponentKind::Function { values, .. } | ComponentKind::SimpleBlock { values, .. } => {
+            value.opening_source_length != 0
+                && value.closing_source_length != 0
+                && value.opening_source_length + value.closing_source_length <= value.original_source_text.len()
+                && keeps_source_text(values)
+        }
+    })
+}
+
+/// Whether component values that keep their text are the same tokens, each spelled the same. A function or block
+/// compares its own opening and closing text, and the values it holds now, which substitution may have replaced.
+fn source_texts_equal(
+    first: &[crate::css::parser::component_value::ComponentValue],
+    second: &[crate::css::parser::component_value::ComponentValue],
+) -> bool {
+    use crate::css::css_tokenizer::ParserTokenKind;
+    use crate::css::parser::component_value::{ComponentKind, ComponentValue, source_is_whitespace};
+    fn opening(value: &ComponentValue) -> impl Iterator<Item = u16> + '_ {
+        value.original_source_text.iter().take(value.opening_source_length)
+    }
+    fn closing(value: &ComponentValue) -> impl Iterator<Item = u16> + '_ {
+        let length = value.original_source_text.len();
+        value
+            .original_source_text
+            .iter()
+            .skip(length - value.closing_source_length)
+    }
+    first.len() == second.len()
+        && first
+            .iter()
+            .zip(second)
+            .all(|(first, second)| match (&first.kind, &second.kind) {
+                // NB: A whitespace token that stands for a comment is not spelled the same wherever the engine rewrote
+                //     it, so it matches any whitespace token.
+                (
+                    ComponentKind::Token(ParserTokenKind::Whitespace),
+                    ComponentKind::Token(ParserTokenKind::Whitespace),
+                ) if !source_is_whitespace(&first.original_source_text)
+                    || !source_is_whitespace(&second.original_source_text) =>
+                {
+                    true
+                }
+                (ComponentKind::Token(_), ComponentKind::Token(_)) => {
+                    first.original_source_text.iter().eq(second.original_source_text.iter())
+                }
+                (
+                    ComponentKind::Function {
+                        values: first_values, ..
+                    },
+                    ComponentKind::Function {
+                        values: second_values, ..
+                    },
+                )
+                | (
+                    ComponentKind::SimpleBlock {
+                        values: first_values, ..
+                    },
+                    ComponentKind::SimpleBlock {
+                        values: second_values, ..
+                    },
+                ) => {
+                    opening(first).eq(opening(second))
+                        && closing(first).eq(closing(second))
+                        && source_texts_equal(first_values, second_values)
+                }
+                _ => false,
+            })
+}
+
 pub(crate) fn original_component_values_source(
     values: &[crate::css::parser::component_value::ComponentValue],
 ) -> Option<Vec<u16>> {
@@ -1953,11 +2040,23 @@ pub(crate) fn serialize_style_value(sink: &mut TextSink, value: &StyleValueData,
                 }
                 5 => {
                     sink.push_ascii("polygon(");
-                    let mut first = true;
+                    let mut prelude = TextSink::new();
                     if *fill_rule == 1 {
-                        sink.push_ascii("evenodd");
-                        first = false;
+                        prelude.push_ascii("evenodd");
                     }
+                    if v0.optional_data().is_some() {
+                        let mut radius = TextSink::new();
+                        serialize_style_value(&mut radius, v0.data(), mode);
+                        if !sink_is_ascii_str(&radius, "0px") {
+                            if *fill_rule == 1 {
+                                prelude.push_ascii(" ");
+                            }
+                            prelude.push_ascii("round ");
+                            prelude.push_sink(&radius);
+                        }
+                    }
+                    let mut first = prelude.len() == 0;
+                    sink.push_sink(&prelude);
                     for point in points.as_slice() {
                         if !first {
                             sink.push_ascii(", ");
@@ -2019,16 +2118,34 @@ pub(crate) fn serialize_style_value(sink: &mut TextSink, value: &StyleValueData,
                         else {
                             unreachable!("Transformation style values must have valid value graphs");
                         };
-                        if x > 0.0 && y == 0.0 && z == 0.0 {
-                            sink.push_ascii("x ");
-                            return serialize_style_value(sink, angle, mode);
-                        }
-                        if x == 0.0 && y > 0.0 && z == 0.0 {
-                            sink.push_ascii("y ");
-                            return serialize_style_value(sink, angle, mode);
-                        }
-                        if x == 0.0 && y == 0.0 && z > 0.0 {
-                            return serialize_style_value(sink, angle, mode);
+                        // https://drafts.csswg.org/css-transforms-2/#individual-transforms
+                        // If the axis is parallel with the x or y axes, it must serialize as the appropriate keyword.
+                        // If a rotation about the z axis (that is, in 2D) is specified, the property must serialize as
+                        // just an <angle>.
+                        // NB: An axis that points the other way negates the angle, as in other engines. A calculated
+                        //     angle keeps the axis instead.
+                        let keyword = match (x != 0.0, y != 0.0, z != 0.0) {
+                            (true, false, false) => Some(("x ", x)),
+                            (false, true, false) => Some(("y ", y)),
+                            (false, false, true) => Some(("", z)),
+                            _ => None,
+                        };
+                        if let Some((keyword, component)) = keyword {
+                            if component > 0.0 {
+                                sink.push_ascii(keyword);
+                                return serialize_style_value(sink, angle, mode);
+                            }
+                            if let StyleValueData::Angle { value, unit } = angle {
+                                sink.push_ascii(keyword);
+                                return serialize_style_value(
+                                    sink,
+                                    &StyleValueData::Angle {
+                                        value: -value,
+                                        unit: *unit,
+                                    },
+                                    mode,
+                                );
+                            }
                         }
                         for value in [x, y, z] {
                             serialize_a_number(sink, value, mode);
@@ -2916,6 +3033,18 @@ fn serialize_color_component(
             }
             if let Some(clamp_max) = clamp_max {
                 resolved = resolved.min(clamp_max);
+            }
+            // https://drafts.csswg.org/css-values-4/#calc-serialize
+            // NB: Calculations clamp an infinite result to the range of a float, so a calculated component at either
+            //     end of that range was infinite, and serializes as such.
+            let is_calculated = matches!(value, StyleValueData::Calculated { .. });
+            if is_calculated && resolved >= f64::from(f32::MAX) {
+                sink.push_ascii("calc(infinity)");
+                return;
+            }
+            if is_calculated && resolved <= f64::from(f32::MIN) {
+                sink.push_ascii("calc(-infinity)");
+                return;
             }
             serialize_a_number(sink, resolved, mode);
         }

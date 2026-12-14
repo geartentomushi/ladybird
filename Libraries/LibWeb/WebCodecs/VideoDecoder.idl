@@ -1,7 +1,7 @@
 // https://w3c.github.io/webcodecs/#videodecoder-interface
 [Exposed=(Window,DedicatedWorker), SecureContext, RustBindings]
 interface VideoDecoder : EventTarget {
-    constructor(VideoDecoderInit init);
+    [NeedsSettingsObject] constructor(VideoDecoderInit init);
 
     readonly attribute CodecState state;
     readonly attribute unsigned long decodeQueueSize;
@@ -13,7 +13,7 @@ interface VideoDecoder : EventTarget {
     undefined reset();
     undefined close();
 
-    static Promise<VideoDecoderSupport> isConfigSupported(VideoDecoderConfig config);
+    [NeedsSettingsObject] static Promise<VideoDecoderSupport> isConfigSupported(VideoDecoderConfig config);
 };
 
 // https://w3c.github.io/webcodecs/#dictdef-videodecoderinit
@@ -35,7 +35,6 @@ dictionary VideoDecoderSupport {
 };
 
 // https://w3c.github.io/webcodecs/#dictdef-videodecoderconfig
-[GenerateToValue]
 dictionary VideoDecoderConfig {
     required DOMString codec;
     // FIXME: This should be an AllowSharedBufferSource.
@@ -52,7 +51,6 @@ dictionary VideoDecoderConfig {
 };
 
 // https://w3c.github.io/webcodecs/#dictdef-videocolorspaceinit
-[GenerateToValue]
 dictionary VideoColorSpaceInit {
     VideoColorPrimaries? primaries = null;
     VideoTransferCharacteristics? transfer = null;

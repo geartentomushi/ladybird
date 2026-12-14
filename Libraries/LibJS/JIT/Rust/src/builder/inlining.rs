@@ -158,6 +158,7 @@ fn can_inline(callee: &Function<'_>, virtual_arguments: bool, derived_construct:
                 | OpCode::EnterWithOwnEnvironments
                 | OpCode::CreateArguments
                 | OpCode::CreateRestParams
+                | OpCode::CallWithRestArguments
                 | OpCode::CallDirectEval
                 | OpCode::CallDirectEvalWithArgumentArray
                 | OpCode::Debugger
@@ -434,13 +435,45 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
 
     /// A frame state of the function being walked at its current
     /// instruction, resuming with `mode`, for the slots in `live`: every one
-    /// is listed, with its value (`frame_state_values()`) or as held by
+    /// is listed, with its value or as held by
     /// frame memory. The destination of a `ResumeAfter` has the value it had
     /// before the instruction, which is what the frame needs if the
     /// instruction did not write it (see `ir::FrameState`).
     pub(super) fn new_frame_state(&self, live: &ZoneBitSet<'_>, mode: ResumeMode) -> FrameState<'z> {
-        let values = self.frame_state_values(live);
-        let in_frame = self.frame_state_in_frame(live);
+        let function = &self.function;
+        let layout = function.layout;
+        let mut in_frame = ZoneVec::new_in(self.graph.zone);
+        // Virtual frames need a value for every live slot except the exception register.
+        // Leave room for the closure and any arguments beyond the tracked slots too.
+        let capacity = function.inline.as_ref().map_or(0, |call| {
+            live.count() + usize::from(call.closure.is_some()) + call.untracked_arguments.len()
+        });
+        let mut values = ZoneVec::with_capacity_in(capacity, self.graph.zone);
+        let exception = layout.tracked_index(Operand::from_raw(crate::bytecode::EXCEPTION_REGISTER));
+        for slot in live.iter() {
+            let SlotState { node, in_sync } = self.frame.slots[slot];
+            if in_sync && !function.is_virtual() {
+                // NB: Exits never clear the reserved registers, which frames keep.
+                if slot >= crate::bytecode::RESERVED_REGISTER_COUNT as usize {
+                    in_frame.push(layout.operand_for_tracked_index(slot).raw());
+                }
+            } else if Some(slot) != exception {
+                // Only the runtime writes the exception register when a handler catches an exception.
+                values.push((layout.operand_for_tracked_index(slot).raw(), node));
+            }
+        }
+        // An inlined call's legacy `arguments` also shows arguments that are not live here.
+        for (operand, node) in self.legacy_argument_values() {
+            let argument = operand - layout.arguments_base();
+            if argument >= layout.number_of_arguments
+                || !live.contains((layout.registers_and_locals_count + argument) as usize)
+            {
+                values.push((operand, node));
+            }
+        }
+        if let Some(closure) = function.inline.as_ref().and_then(|call| call.closure) {
+            values.push((CALLEE_SLOT, closure));
+        }
         FrameState {
             executable: self.function.index,
             pc: self.function.pc,
@@ -484,61 +517,6 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         }
         self.release_slot_set(live);
         self.graph.add_frame_state(frame_state)
-    }
-
-    /// The slots in `live` whose value frame memory holds, which a frame
-    /// state of the function being walked lists without a value: the
-    /// compiled function's slots that are in sync. Reserved registers are
-    /// not listed.
-    fn frame_state_in_frame(&self, live: &ZoneBitSet<'_>) -> ZoneVec<'z, u32> {
-        if self.function.is_virtual() {
-            return ZoneVec::new_in(self.graph.zone);
-        }
-        // NB: Exits never clear the reserved registers, which frames keep.
-        ZoneVec::from_iter_in(
-            live.iter()
-                .filter(|slot| {
-                    *slot >= crate::bytecode::RESERVED_REGISTER_COUNT as usize && self.frame.slots[*slot].in_sync
-                })
-                .map(|slot| self.function.layout.operand_for_tracked_index(slot).raw()),
-            self.graph.zone,
-        )
-    }
-
-    /// The values a frame state of the function being walked lists for the
-    /// slots in `live`: those frame memory does not hold, or every one for
-    /// virtual frames, but the exception register. Inlined callees that are
-    /// not strict list all their passed arguments too, since their legacy
-    /// `arguments` shows them in the frames exits and slow paths materialize.
-    fn frame_state_values(&self, live: &ZoneBitSet<'_>) -> ZoneVec<'z, (u32, NodeId)> {
-        let is_virtual = self.function.is_virtual();
-        // NB: Only the runtime writes the exception register (materialized frames start with it empty): when a
-        //     handler of the frame catches an exception, before a leave writes the rest of the frame, which must keep
-        //     it. Compiled code only ever holds what frame memory holds.
-        let exception_register = self
-            .function
-            .layout
-            .tracked_index(Operand::from_raw(crate::bytecode::EXCEPTION_REGISTER));
-        let mut values = ZoneVec::from_iter_in(
-            live.iter()
-                .filter(|slot| Some(*slot) != exception_register)
-                .filter_map(|slot| {
-                    let SlotState { node, in_sync } = self.frame.slots[slot];
-                    (is_virtual || !in_sync).then(|| (self.function.layout.operand_for_tracked_index(slot).raw(), node))
-                }),
-            self.graph.zone,
-        );
-        for (operand, node) in self.legacy_argument_values() {
-            if !values.iter().any(|(slot, _)| *slot == operand) {
-                values.push((operand, node));
-            }
-        }
-        // NB: Exits materialize frames of inlined closures with the closure
-        //     that was called.
-        if let Some(closure) = self.function.inline.as_ref().and_then(|call| call.closure) {
-            values.push((CALLEE_SLOT, closure));
-        }
-        values
     }
 
     /// For an inlined callee with legacy `arguments`: the values of
@@ -1043,7 +1021,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         Ok(Flow::Continue)
     }
 
-    /// Inlines a `Call`, if its callee is a function the code knows, or its feedback saw a single callee that qualifies,
+    /// Inlines a `Call`, if its callee is a function the code knows, or its feedback saw closures of a single function that qualifies,
     /// or a single function its callee forwarded every call to: through
     /// `Function.prototype.call` (`f.call(this_arg, ...)`), through
     /// `Function.prototype.apply` with the arguments object the code never
@@ -1065,53 +1043,42 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         if let Some(flow) = self.try_inline_closure_call(instruction)? {
             return Ok(Some(flow));
         }
+        let call_site = |builder: &Self, index, callback| InlinedCallSite {
+            callback,
+            ..InlinedCallSite::new(
+                index,
+                InlineValue::Operand(*this_value),
+                builder.inline_operands(arguments),
+                *argument_count,
+                *dst,
+            )
+        };
         // NB: A callee the code knows exactly is what the call calls, whatever callees its feedback saw.
         if let Some(index) = self.constant_inlinable_function(*callee) {
             let callback = self
                 .call_feedback(*call_feedback)
                 .filter(|feedback| feedback.inline_executable == Some(index))
                 .and_then(|feedback| forwarded_callback(&feedback));
-            let call = InlinedCallSite {
-                callback,
-                ..InlinedCallSite::new(
-                    index,
-                    InlineValue::Operand(*this_value),
-                    self.inline_operands(arguments),
-                    *argument_count,
-                    *dst,
-                )
-            };
+            let call = call_site(self, index, callback);
             if let Some(flow) = self.inline_call(call)? {
                 return Ok(Some(flow));
             }
         }
+        let checked_call = |builder: &mut Self, index, closures, callback| {
+            let call = call_site(builder, index, callback);
+            let call = builder.checked_call_target(call, *callee, closures)?;
+            builder.inline_call(call)
+        };
         // NB: The feedback of a builtin's calls comes from all its callers,
         //     whose callbacks it calls, so it says nothing about this one.
         //     Calls of its callback inline what its call site passed it.
-        if self.function.executable.builtin {
+        if self.function.executable.is_inlined_builtin() {
             let callback = self.function.inline.as_ref().and_then(|call| call.callback);
             let callback_argument = Operand::from_raw(self.function.layout.arguments_base());
             let Some(callback) = callback.filter(|_| *callee == callback_argument) else {
                 return Ok(None);
             };
-            let closure = if callback.closures {
-                Some(self.read(*callee)?)
-            } else {
-                None
-            };
-            let call = InlinedCallSite {
-                callee: closure.is_none().then_some(*callee),
-                closure,
-                check_closure: closure.is_some(),
-                ..InlinedCallSite::new(
-                    callback.index,
-                    InlineValue::Operand(*this_value),
-                    self.inline_operands(arguments),
-                    *argument_count,
-                    *dst,
-                )
-            };
-            return self.inline_call(call);
+            return checked_call(self, callback.index, callback.closures, None);
         }
         if let Some(flow) = self.try_inline_callee_cases(instruction)? {
             return Ok(Some(flow));
@@ -1120,19 +1087,8 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             return Ok(None);
         };
         if let Some(index) = feedback.inline_executable {
-            let callback = forwarded_callback(&feedback);
-            let call = InlinedCallSite {
-                callee: Some(*callee),
-                callback,
-                ..InlinedCallSite::new(
-                    index,
-                    InlineValue::Operand(*this_value),
-                    self.inline_operands(arguments),
-                    *argument_count,
-                    *dst,
-                )
-            };
-            return self.inline_call(call);
+            let closures = feedback.flags & call_feedback_flags::POLYMORPHIC != 0;
+            return checked_call(self, index, closures, forwarded_callback(&feedback));
         }
         if feedback.forwarded.is_none()
             && let Some(flow) = self.try_inline_constant_callee(instruction)?
@@ -1157,7 +1113,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
                     return Ok(None);
                 }
                 let call = InlinedCallSite::through_call(index, arguments, *argument_count, *dst, self.work);
-                self.forwarded_call_target(call, *this_value, forwarded_closures)?
+                self.checked_call_target(call, *this_value, forwarded_closures)?
             }
             Forwarding::Apply => {
                 let [this, forwarded_arguments] = *arguments else {
@@ -1177,7 +1133,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
                     None => return Ok(None),
                 };
                 let call = InlinedCallSite::forwarded(index, InlineValue::Operand(*this), arguments, count, *dst);
-                self.forwarded_call_target(call, *this_value, forwarded_closures)?
+                self.checked_call_target(call, *this_value, forwarded_closures)?
             }
             Forwarding::Bound => {
                 let Some(bound_function) = feedback.target else {
@@ -1227,10 +1183,9 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         self.inline_call(call)
     }
 
-    /// `call`, a call through `Function.prototype.call` or `apply` of the
-    /// function in `function`, checking it is the function the calls went
-    /// to, or with `closures`, any closure of that function's code.
-    fn forwarded_call_target(
+    /// Check the callee against the observed target, or for multiple closures
+    /// of the same function, check their shared code and use the actual closure.
+    fn checked_call_target(
         &mut self,
         call: InlinedCallSite<'a>,
         function: Operand,
@@ -1310,13 +1265,8 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
     /// methods a property lookup found for the shapes it switched on.
     fn callee_cases(&self, callee: Operand) -> Option<ZoneVec<'a, (u64, Option<u32>)>> {
         let node = self.peek(callee)?.node;
-        // NB: Phis of loop headers get the inputs of their back edges later.
-        let block = &self.graph.blocks[self.block.index()];
-        if block.is_loop_header || !block.phis.contains(&node) {
-            return None;
-        }
         let mut cases = ZoneVec::new_in(self.work);
-        for input in &self.graph.node(node).inputs {
+        for input in self.current_phi_inputs(node)? {
             let bits = self.graph.constant_value(*input)?;
             if value::tag(bits) != value::OBJECT_TAG {
                 return None;
@@ -1980,30 +1930,10 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             return Ok(false);
         }
         let object = self.read(result)?;
-        let allocation = self.graph.unrefined(object);
-        let Op::AllocateObject {
-            shape: allocated_shape,
-            property_count,
-            reserve,
-        } = self.graph.node(allocation).op
-        else {
-            return Ok(false);
-        };
         let added_count = added_fields.iter().map(|(offset, _, _)| offset + 1).max().unwrap_or(0);
-        let reserve = reserve.max(added_count);
-        if self
-            .runtime
-            .object_allocation
-            .size_class_for(snapshot, reserve)
-            .is_none()
-        {
+        if !self.try_reserve_properties(object, added_count) {
             return Ok(false);
         }
-        self.graph.nodes[allocation.index()].op = Op::AllocateObject {
-            shape: allocated_shape,
-            property_count,
-            reserve,
-        };
 
         // NB: The shape check exits before `this` is bound, to the BindThisFromSuperCall in the interpreter.
         let object = self.check_shapes(
@@ -2338,11 +2268,16 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         let instruction_count = decoded.instructions.len();
         let limits = snapshot.options.inlining;
         // NB: Builtins are always inlined (see the snapshot's inlining rules).
+        // A call of a freshly allocated closure can eliminate the allocation as well as the call.
+        // Let it use the last of the budget even if the body takes us over by part of one callee.
+        let fresh_closure = closure && !checks_callee;
+        let budget = limits.budget_instructions as usize;
         let within_budget = callee_executable.builtin
             || crate::bytecode::inlining_size(decoded.instructions) <= limits.always_inlined_instructions as usize
             || (kind != InlinedCallKind::Call && instruction_count <= limits.max_construct_instructions as usize)
             || (instruction_count <= limits.max_instructions as usize
-                && self.inlined_instructions + instruction_count <= limits.budget_instructions as usize);
+                && (self.inlined_instructions + instruction_count <= budget
+                    || (fresh_closure && self.inlined_instructions < budget)));
         if !within_budget {
             return None;
         }
@@ -2474,7 +2409,11 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             }
         };
 
-        self.embed(function.function);
+        // NB: A closure check uses the shared code. Its frames carry the actual callee,
+        //     so embedding the sampled closure would only keep its environment alive.
+        if !check_closure {
+            self.embed(function.function);
+        }
         // NB: The code uses the executable as a constant, for its caches, which collections move.
         self.embed(callee_executable.cell);
         // NB: Frames of inlined calls without a closure start with the words of the function (see
@@ -2484,23 +2423,26 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         {
             self.embed_frame_fields(fields);
         }
-        if let Some(closure) = closure
-            && check_closure
-        {
-            self.embed(function.shared_data);
-            self.emit_checked(
-                Op::CheckClosure {
-                    shared_data: function.shared_data,
-                },
-                &[closure],
-                None,
-            );
-        }
-        let expected_callee = expected_callee.unwrap_or(function.function);
-        self.embed(expected_callee);
+        // NB: The inlined callee reads its environments from the closure, so it takes the checked closure: nothing may
+        //     move those reads to where the check has not run (see "Refinements" in `Op`).
+        let closure = match closure {
+            Some(closure) if check_closure => {
+                self.embed(function.shared_data);
+                Some(self.emit_checked(
+                    Op::CheckClosure {
+                        shared_data: function.shared_data,
+                    },
+                    &[closure],
+                    None,
+                ))
+            }
+            closure => closure,
+        };
         // NB: A callee folded to this function (a method from a prototype)
         //     needs no check.
         if let Some(callee) = callee {
+            let expected_callee = expected_callee.unwrap_or(function.function);
+            self.embed(expected_callee);
             self.check_callee(callee, expected_callee)?;
         }
         // NB: super() creates `this` of a derived constructor.
@@ -2607,6 +2549,9 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             derived_construct,
         });
 
+        // NB: Charge the callee before its nested calls can spend the same budget.
+        self.inlined_instructions += instruction_count;
+
         // NB: Walk the callee's bytecode, then continue in the caller.
         callee_function.start_walk();
         let caller = core::mem::replace(&mut self.function, callee_function);
@@ -2618,7 +2563,6 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         let caller = self.callers.pop().expect("the caller was suspended");
         let callee_function = core::mem::replace(&mut self.function, caller);
         result?;
-        self.inlined_instructions += instruction_count;
 
         let call = callee_function.inline.expect("inlined functions have a call");
         let Some(continuation) = call.continuation else {
@@ -2665,6 +2609,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             match self.graph.constant_value(value) {
                 Some(value::EMPTY) => self.constant(value::UNDEFINED),
                 Some(_) => value,
+                None if self.graph.node(value).op.never_empty() => value,
                 None => self.emit(Op::EmptyToUndefined, &[value], Some(Repr::Tagged)),
             }
         };

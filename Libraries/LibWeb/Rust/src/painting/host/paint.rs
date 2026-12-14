@@ -103,12 +103,8 @@ pub struct FfiRecordingInputs {
     pub drag_image_rect: used_values::FfiCssPixelRect,
     // Per-document facts the host resolves once per recording.
     pub caret: FfiCaretPaint,
-    pub focused_text_control: FfiFocusedTextControlSelection,
-    pub focused_area_outline: FfiFocusedAreaOutline,
     pub inspector_highlight_label: FfiInspectorHighlightLabel,
     pub grid_label_fonts: FfiOverlayLabelFonts,
-    pub text_fragment_indications: *const FfiTextFragmentIndicationRange,
-    pub text_fragment_indication_count: usize,
     pub dims_page_for_find_in_page: bool,
     pub find_in_page_dim_opacity: f32,
     pub find_in_page_current_match_scale: f32,
@@ -125,27 +121,23 @@ pub struct FfiRecordingInputs {
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct FfiAsyncScrollingMetadata {
-    pub has_document_id: bool,
     pub document_id: i64,
-    pub viewport_rect: IntRect,
-    pub wheel_event_listener_state_generation: u64,
-    pub has_blocking_wheel_event_listeners: bool,
-    pub has_blocking_wheel_event_region_covering_viewport: bool,
     pub viewport_keeps_horizontal_scrolls: bool,
     pub viewport_keeps_vertical_scrolls: bool,
     pub device_pixels_per_css_pixel: f64,
 }
 
 impl FfiAsyncScrollingMetadata {
-    fn to_metadata(self) -> libcompositing_rust::ipc_types::Compositing_AsyncScrollingMetadata {
+    fn to_metadata(
+        self,
+        inputs: &FfiRecordingInputs,
+    ) -> libcompositing_rust::ipc_types::Compositing_AsyncScrollingMetadata {
         libcompositing_rust::ipc_types::Compositing_AsyncScrollingMetadata {
-            document_id: self
-                .has_document_id
-                .then_some(crate::painting::display_list::commands::UniqueNodeId(self.document_id)),
-            viewport_rect: self.viewport_rect,
-            wheel_event_listener_state_generation: self.wheel_event_listener_state_generation,
-            has_blocking_wheel_event_listeners: self.has_blocking_wheel_event_listeners,
-            has_blocking_wheel_event_region_covering_viewport: self.has_blocking_wheel_event_region_covering_viewport,
+            document_id: Some(crate::painting::display_list::commands::UniqueNodeId(self.document_id)),
+            viewport_rect: inputs.device_viewport_rect,
+            wheel_event_listener_state_generation: inputs.wheel_event_listener_state_generation,
+            has_blocking_wheel_event_listeners: inputs.has_blocking_wheel_event_region_covering_viewport,
+            has_blocking_wheel_event_region_covering_viewport: inputs.has_blocking_wheel_event_region_covering_viewport,
             viewport_keeps_horizontal_scrolls: self.viewport_keeps_horizontal_scrolls,
             viewport_keeps_vertical_scrolls: self.viewport_keeps_vertical_scrolls,
             device_pixels_per_css_pixel: self.device_pixels_per_css_pixel,
@@ -169,19 +161,21 @@ impl FfiRecordingInputs {
     ///
     /// Nonempty arrays and byte buffers must be aligned, valid and immutable for this call. Fonts
     /// for enabled overlays must point to live `Gfx::Font`s.
-    pub(crate) unsafe fn recording_inputs(&self) -> crate::painting::record::inputs::UnframedRecordingInputs {
+    pub(crate) unsafe fn recording_inputs(
+        &self,
+        document_facts: crate::dom::highlight_states::DocumentRecordingFacts,
+    ) -> crate::painting::record::inputs::UnframedRecordingInputs {
         use crate::painting::force_dark::ForceDarkSettings;
         use crate::painting::record::inputs::{
-            CaretPaint, CaretTarget, DragImageOverlay, FocusedAreaOutline, FocusedTextControlSelection, GridOverlays,
-            InspectorHighlight, RecordingInputs, UnframedRecordingInputs,
+            CaretPaint, CaretTarget, DragImageOverlay, GridOverlays, InspectorHighlight, RecordingInputs,
+            UnframedRecordingInputs,
         };
 
         // SAFETY: The caller lends these arrays and buffers for this call.
-        let (grid_overlays, flex_overlays, text_fragment_indications) = unsafe {
+        let (grid_overlays, flex_overlays) = unsafe {
             (
                 ak::slice_from_raw_parts(self.grid_overlays, self.grid_overlay_count),
                 ak::slice_from_raw_parts(self.flex_overlays, self.flex_overlay_count),
-                ak::slice_from_raw_parts(self.text_fragment_indications, self.text_fragment_indication_count),
             )
         };
         let caret = self.caret;
@@ -193,7 +187,6 @@ impl FfiRecordingInputs {
             }),
             FfiCaretPaintKind::EmptyInline => Some(CaretTarget::EmptyInline(caret.block)),
         };
-        let control = self.focused_text_control;
         UnframedRecordingInputs(RecordingInputs {
             device_pixels_per_css_pixel: 0.0,
             uncaptured: crate::painting::record::inputs::UncapturedContentInputs {
@@ -235,7 +228,7 @@ impl FfiRecordingInputs {
             surface_clear_color: self.surface_clear_color.get(),
             async_scrolling_metadata: self
                 .has_async_scrolling_metadata
-                .then(|| self.async_scrolling_metadata.to_metadata()),
+                .then(|| self.async_scrolling_metadata.to_metadata(self)),
             window_is_focused: self.window_is_focused,
             outline_auto_color: self.outline_auto_color,
             selection_background_from_palette: self.selection_background_from_palette,
@@ -292,16 +285,9 @@ impl FfiRecordingInputs {
                 blink_cycle_start_time_ns: caret.blink_cycle_start_time_ns,
                 should_blink: caret.should_blink,
             }),
-            focused_text_control: (control.start != control.end).then_some(FocusedTextControlSelection {
-                text_node: control.text_node,
-                start: control.start,
-                end: control.end,
-            }),
-            focused_area_outline: (self.focused_area_outline.area != 0).then_some(FocusedAreaOutline {
-                image: self.focused_area_outline.image,
-                area: self.focused_area_outline.area,
-            }),
-            text_fragment_indications: text_fragment_indications.to_vec().into(),
+            focused_text_control: document_facts.focused_text_control,
+            focused_area_outline: document_facts.focused_area_outline,
+            text_fragment_indications: document_facts.text_fragment_indications,
             dims_page_for_find_in_page: self.dims_page_for_find_in_page,
             find_in_page_dim_opacity: self.find_in_page_dim_opacity,
             find_in_page_current_match_scale: self.find_in_page_current_match_scale,
@@ -333,26 +319,6 @@ pub struct FfiCaretPaint {
     pub color: Color,
     pub blink_cycle_start_time_ns: i64,
     pub should_blink: bool,
-}
-
-/// The focused text control's selection, keyed by its primary layout text node. Equal start
-/// and end offsets mean no selection.
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct FfiFocusedTextControlSelection {
-    pub text_node: crate::layout::node_data::NodeSlotId,
-    pub start: usize,
-    pub end: usize,
-}
-
-/// The focus ring of a focused image-map area, painted by the image whose rendering makes the
-/// area's shape focusable, along the shape the image's map gives the area its style-tree identity
-/// names. An identity of zero means no focus ring.
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct FfiFocusedAreaOutline {
-    pub image: crate::layout::node_data::NodeSlotId,
-    pub area: u32,
 }
 
 /// The platform default font at an overlay label's CSS size and at that size in device pixels.
@@ -410,7 +376,6 @@ pub struct FfiFlexOverlayInput {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
-#[expect(dead_code, reason = "C++ constructs the variants")]
 pub enum FfiImageContentKind {
     #[default]
     None,
@@ -435,26 +400,6 @@ pub struct FfiImageContent {
     pub vector_content_identity: u64,
     pub vector_has_active_view_box: bool,
     pub frame: *const c_void,
-}
-
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct FfiLayerImagePaintFacts {
-    pub is_paintable: bool,
-    pub is_external_svg_mask: bool,
-    pub natural: FfiNaturalSize,
-    pub has_image_set_selected_option: bool,
-    pub image_set_selected_option_index: u32,
-    pub content: FfiImageContent,
-    pub single_pixel_color: OptionalColor,
-}
-
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct FfiLayerImagePaintFactsEntry {
-    pub list: FfiLayerImageList,
-    pub computed_index: u32,
-    pub facts: FfiLayerImagePaintFacts,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -489,7 +434,6 @@ pub struct FfiVideoPaintFacts {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
-#[expect(dead_code, reason = "C++ constructs the variants")]
 pub enum FfiSvgGradientSpreadMethod {
     #[default]
     Pad,
@@ -499,7 +443,6 @@ pub enum FfiSvgGradientSpreadMethod {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
-#[expect(dead_code, reason = "C++ constructs the variants")]
 pub enum FfiSvgGradientKind {
     #[default]
     Linear,
@@ -574,8 +517,8 @@ pub struct FfiVectorImageRenderRequest {
     pub svg_mask_image_geometry: FfiSvgMaskImageGeometry,
     pub owner: crate::layout::node_data::NodeSlotId,
     pub is_replaced_content: bool,
-    pub list: FfiLayerImageList,
-    pub computed_index: u32,
+    /// For an image of a background, mask or border image layer, the C++ HTML::DecodedImageData of the image, or null.
+    pub layer_image_data: *mut core::ffi::c_void,
     pub css_width: crate::css::css_pixels::CssPixels,
     pub css_height: crate::css::css_pixels::CssPixels,
     pub raster_scale: f32,
@@ -597,6 +540,7 @@ pub struct FfiFormControlPaintFacts {
 #[repr(C)]
 pub struct FfiCanvasPaintFacts {
     pub has_content: bool,
+    pub has_context: bool,
     pub content_width: i32,
     pub content_height: i32,
     pub canvas_id: u64,
@@ -670,15 +614,6 @@ pub struct FfiSnapDestination<'a> {
     pub evaluated_y: bool,
     pub snapped_areas_x: ak::Span<'a, FfiSnapAreaIdentity>,
     pub snapped_areas_y: ak::Span<'a, FfiSnapAreaIdentity>,
-}
-
-#[repr(C)]
-pub struct FfiSnapAreaDomRelations {
-    pub context: *mut c_void,
-    pub area_contains_focused_node: unsafe extern "C" fn(*mut c_void, FfiSnapAreaIdentity) -> bool,
-    pub area_contains_targeted_element: unsafe extern "C" fn(*mut c_void, FfiSnapAreaIdentity) -> bool,
-    pub element_of_area_is_ancestor_of_element_of:
-        unsafe extern "C" fn(*mut c_void, FfiSnapAreaIdentity, FfiSnapAreaIdentity) -> bool,
 }
 
 /// How a recording that is published has the host render its SVG images. The fields are private: the callback is

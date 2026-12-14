@@ -114,6 +114,8 @@
 
         const preload = registration.navigationPreload;
         println("Enabled in worker: " + (await preload.getState()).enabled);
+        await preload.setHeaderValue(" custom\t");
+        println(`Header value after setHeaderValue(" custom\\t"): "${(await preload.getState()).headerValue}"`);
         await preload.setHeaderValue("  from page  ");
 
         const iframe = document.createElement("iframe");

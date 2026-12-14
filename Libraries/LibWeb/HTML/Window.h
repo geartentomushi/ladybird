@@ -15,9 +15,6 @@
 #include <AK/Utf16FlyString.h>
 #include <AK/Variant.h>
 #include <LibGC/Heap.h>
-#include <LibJS/Forward.h>
-#include <LibJS/Runtime/Completion.h>
-#include <LibJS/Runtime/Value.h>
 #include <LibWeb/Bindings/Forward.h>
 #include <LibWeb/Bindings/IdleRequest.h>
 #include <LibWeb/DOM/EventTarget.h>
@@ -49,11 +46,7 @@ namespace Web::Bindings {
 
 class WrapperWorld;
 
-WEB_API HTML::Window* window_from_global_object(JS::Object&);
-WEB_API HTML::Window const* window_from_global_object(JS::Object const&);
-WEB_API JS::HostObject& platform_object_for_window(HTML::Window&, JS::Realm&);
-WEB_API WebIDL::ExceptionOr<void> initialize_window_web_interfaces(HTML::Window&);
-WEB_API WebIDL::ExceptionOr<void> initialize_window_web_interfaces(HTML::Window&, JS::Realm&);
+WEB_API WebIDL::ExceptionOr<void> initialize_window_web_interfaces(HTML::Window&, GC::Cell& realm_execution_context);
 
 }
 
@@ -62,25 +55,6 @@ namespace Web::HTML {
 class IdleCallback;
 using AnimationFrameCallbackHandler = GC::Ref<GC::Function<void(double)>>;
 using IdleCallbackHandler = GC::Ref<GC::Function<void(GC::Ref<RequestIdleCallback::IdleDeadline>)>>;
-
-// https://html.spec.whatwg.org/multipage/webappapis.html#specifier-resolution-record
-// A specifier resolution record is a struct. It has the following items:
-struct SpecifierResolution {
-    // A serialized base URL
-    //    A string-or-null that represents the base URL of the specifier, when one exists.
-    Optional<Utf16String> serialized_base_url;
-
-    // A specifier
-    //     A string representing the specifier.
-    Utf16String specifier;
-
-    // A specifier as a URL
-    //     A URL-or-null that represents the URL in case of a URL-like module specifier.
-    //
-    // NOTE: Implementations can replace specifier as a URL with a boolean that indicates that the specifier is either
-    //       bare or URL-like that is special.
-    bool specifier_is_null_or_url_like_that_is_special { false };
-};
 
 // The kind of a named item of a Window or a Document that C++ hands the Rust bindings, see
 // Bindings/Rust/src/html/named_items.rs.
@@ -92,20 +66,17 @@ enum class NamedItemKind : u8 {
 
 class WEB_API AK_COMPACT_EMPTY_BASES Window final
     : public DOM::EventTarget
-    , public GlobalEventHandlers
     , public WindowOrWorkerGlobalScopeMixin {
     WEB_WRAPPABLE(Window, DOM::EventTarget);
     GC_DECLARE_ALLOCATOR(Window);
 
-    friend WebIDL::ExceptionOr<void> Bindings::initialize_window_web_interfaces(Window&);
-    friend WebIDL::ExceptionOr<void> Bindings::initialize_window_web_interfaces(Window&, JS::Realm&);
+    friend WebIDL::ExceptionOr<void> Bindings::initialize_window_web_interfaces(Window&, GC::Cell&);
 
 public:
     [[nodiscard]] static GC::Ref<Window> create();
 
     ~Window();
 
-    JS::Realm& principal_realm() const;
     EnvironmentSettingsObject& relevant_settings_object() const;
     void set_environment_settings_object(Badge<WindowEnvironmentSettingsObject>, WindowEnvironmentSettingsObject&);
 
@@ -133,9 +104,6 @@ public:
 
     GC::Ptr<LocalNavigable> navigable() const;
 
-    void append_resolved_module(SpecifierResolution resolution) { m_resolved_module_set.append(move(resolution)); }
-    Vector<SpecifierResolution> const& resolved_module_set() const { return m_resolved_module_set; }
-
     WebIDL::ExceptionOr<GC::Ptr<WindowProxy>> window_open_steps(Utf16View url, Utf16View target, Utf16View features);
 
     struct OpenedWindow {
@@ -145,9 +113,8 @@ public:
     };
     WebIDL::ExceptionOr<OpenedWindow> window_open_steps_internal(Utf16View url, Utf16View target, Utf16View features);
 
-    DOM::Event* current_event() { return m_current_event.ptr(); }
-    DOM::Event const* current_event() const { return m_current_event.ptr(); }
-    void set_current_event(DOM::Event* event);
+    DOM::Event* current_event(Bindings::WrapperWorld const&) const;
+    void set_current_event(Bindings::WrapperWorld&, DOM::Event* event);
 
     void query_media_features(Span<CSS::Parser::ValueParserFFI::FfiMediaFeatureValue>) const;
 
@@ -217,7 +184,7 @@ public:
 
     void queue_posted_message(SerializedTransferRecord, Variant<Utf16String, URL::Origin> const& target_origin, URL::Origin const& source_origin, GC::Ptr<WindowProxy> source);
 
-    Variant<GC::Ref<DOM::Event>, Empty> event() const;
+    Variant<GC::Ref<DOM::Event>, Empty> event(Bindings::WrapperWorld const&) const;
 
     [[nodiscard]] GC::Ref<CSS::CSSStyleProperties> get_computed_style(DOM::Element&, Optional<Utf16String> const& pseudo_element) const;
 
@@ -225,6 +192,7 @@ public:
     [[nodiscard]] GC::Ref<CSS::Screen> screen();
     [[nodiscard]] GC::Ptr<CSS::VisualViewport> visual_viewport();
 
+    void update_layout_that_sizes_viewport();
     i32 inner_width() const;
     i32 inner_height() const;
 
@@ -323,15 +291,9 @@ private:
     GC::Ptr<WindowEnvironmentSettingsObject> m_environment_settings_object;
 
     GC::Ptr<DOM::Event> m_current_event;
-
-    // https://html.spec.whatwg.org/multipage/webappapis.html#resolved-module-set
-    // A global object has a resolved module set, a set of specifier resolution records, initially empty.
-    //
-    // NOTE: The resolved module set ensures that module specifier resolution returns the same result when called
-    //       multiple times with the same (referrer, specifier) pair. It does that by ensuring that import map rules
-    //       that impact the specifier in its referrer's scope cannot be defined after its initial resolution. For now,
-    //       only Window global objects have their module set data structures modified from the initial empty one.
-    Vector<SpecifierResolution> m_resolved_module_set;
+    // AD-HOC: The current event of each world other than the main one, as script of a world sees an event only while a
+    //         listener of its own world runs. At least one other browser keeps the current event for each world too.
+    HashMap<GC::Ref<Bindings::WrapperWorld>, GC::Ref<DOM::Event>> m_current_event_of_other_worlds;
 
     GC::Ptr<CSS::Screen> m_screen;
     GC::Ptr<Navigator> m_navigator;

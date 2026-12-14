@@ -14,10 +14,9 @@
 #include <LibIPC/File.h>
 #include <LibIPC/Transport.h>
 #include <LibIPC/TransportHandle.h>
-#include <LibJS/HostClassBuilder.h>
-#include <LibWeb/Bindings/Intrinsics.h>
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/Bindings/Wrappable.h>
+#include <LibWeb/FileAPI/Blob.h>
 #include <LibWeb/HTML/ImageBitmap.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/StructuredSerialize.h>
@@ -55,11 +54,11 @@ TransferDataEncoder* web_structured_serialize_transfer_data_holder_create(Readon
 void web_structured_serialize_transfer_data_holder_take(TransferDataEncoder*, void*, ReceiveTransferPayload);
 bool web_structured_serialize_validate_shared_memory(Core::Handle::NativeType, size_t);
 SerializedTransferRecord* web_structured_serialize_transfer_record_create(ReadonlyBytes, void* side_table, Core::Handle::NativeType const*, size_t const*, size_t, Core::Handle::NativeType, TransferDataEncoder* const*, size_t);
+void web_structured_serialize_transfer_record_append_shared_blob_bytes(SerializedTransferRecord*, void* owner);
 void web_structured_serialize_transfer_record_destroy(SerializedTransferRecord*);
-void web_structured_serialize_transfer_record_take(SerializedTransferRecord*, void*, void (*)(void*, ReadonlyBytes, void const* side_table, Core::Handle::NativeType const*, size_t const*, size_t, Core::Handle::NativeType), void (*)(void*, TransferDataEncoder*));
+void web_structured_serialize_transfer_record_take(SerializedTransferRecord*, void*, void (*)(void*, ReadonlyBytes, void const* side_table, Core::Handle::NativeType const*, size_t const*, size_t, Core::Handle::NativeType), void (*)(void*, TransferDataEncoder*), void (*)(void*, void* owner));
 ReceivedImageBitmapSharedPixels* web_structured_serialize_shared_pixels_create(Core::Handle::NativeType const*, size_t const*, size_t);
 void web_structured_serialize_shared_pixels_destroy(ReceivedImageBitmapSharedPixels*);
-void web_structured_serialize_transferred_values_append(Vector<GC::Root<JS::Object>>*, JSObject*);
 }
 
 // The same-agent SharedArrayBuffer aliases of an IPCSerializationRecord, which the Rust side table that this owns keeps
@@ -144,7 +143,7 @@ bool web_structured_serialize_cpp_interface_name(Bindings::Wrappable* wrappable,
 
 bool web_structured_serialize_is_exposed(u16 interface_name, EnvironmentSettingsObject* settings_object)
 {
-    return Bindings::is_exposed(static_cast<Bindings::InterfaceName>(interface_name), settings_object->realm());
+    return Bindings::is_exposed(static_cast<Bindings::InterfaceName>(interface_name), *settings_object);
 }
 
 // AD-HOC: Gather the pixels of the transferred ImageBitmaps in one buffer of shared memory. Without it, as when there
@@ -220,13 +219,19 @@ SerializedTransferRecord* web_structured_serialize_transfer_record_create(Readon
     return record;
 }
 
+// Takes over the owner of the bytes.
+void web_structured_serialize_transfer_record_append_shared_blob_bytes(SerializedTransferRecord* record, void* owner)
+{
+    record->shared_blob_bytes.append(FileAPI::take_shared_blob_bytes(owner));
+}
+
 void web_structured_serialize_transfer_record_destroy(SerializedTransferRecord* record)
 {
     delete record;
 }
 
 // Rust copies the SharedArrayBuffers out of the side table before this returns.
-void web_structured_serialize_transfer_record_take(SerializedTransferRecord* record, void* context, void (*receive)(void*, ReadonlyBytes, void const*, Core::Handle::NativeType const*, size_t const*, size_t, Core::Handle::NativeType), void (*append_holder)(void*, TransferDataEncoder*))
+void web_structured_serialize_transfer_record_take(SerializedTransferRecord* record, void* context, void (*receive)(void*, ReadonlyBytes, void const*, Core::Handle::NativeType const*, size_t const*, size_t, Core::Handle::NativeType), void (*append_holder)(void*, TransferDataEncoder*), void (*append_shared_blob_bytes)(void*, void*))
 {
     Vector<Core::Handle::NativeType> descriptors;
     Vector<size_t> sizes;
@@ -237,7 +242,10 @@ void web_structured_serialize_transfer_record_take(SerializedTransferRecord* rec
     receive(context, record->serialized.data.span(), rust_side_table_of(record->serialized), descriptors.data(), sizes.data(), descriptors.size(), record->shared_store_lifeline.handle.native());
     for (auto& holder : record->transfer_data_holders)
         append_holder(context, new TransferDataEncoder(move(holder)));
+    for (auto& bytes : record->shared_blob_bytes)
+        append_shared_blob_bytes(context, FileAPI::hand_over_shared_blob_bytes(move(bytes)));
     record->shared_buffers.clear();
+    record->shared_blob_bytes.clear();
 }
 
 ReceivedImageBitmapSharedPixels* web_structured_serialize_shared_pixels_create(Core::Handle::NativeType const* descriptors, size_t const* sizes, size_t count)
@@ -260,9 +268,4 @@ ReceivedImageBitmapSharedPixels* web_structured_serialize_shared_pixels_create(C
 void web_structured_serialize_shared_pixels_destroy(ReceivedImageBitmapSharedPixels* received_shared_pixels)
 {
     delete received_shared_pixels;
-}
-
-void web_structured_serialize_transferred_values_append(Vector<GC::Root<JS::Object>>* transferred_values, JSObject* value)
-{
-    transferred_values->append(GC::make_root(*JS::HostABI::object_from_abi(value)));
 }

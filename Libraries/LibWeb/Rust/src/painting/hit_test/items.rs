@@ -95,6 +95,18 @@ fn svg_hit_areas(pointer_events: u8, visibility_is_visible: bool, fill_is_none: 
     }
 }
 
+/// Whether `node` is inert. A pseudo-element's box has no DOM node of its own, so it is inert when the element that
+/// generates it, whose box it is in, is.
+fn is_inert(arena: &impl PaintRead, mut node: NodeSlotId) -> bool {
+    while let Some(row) = arena.node(node) {
+        if row.generated_for() == 0 {
+            return row.dom_paint_facts() & DomPaintFact::Inert as u8 != 0;
+        }
+        node = row.parent();
+    }
+    false
+}
+
 pub(crate) fn hit_test_facts(arena: &impl PaintRead, paintable: NodeSlotId) -> HitTestFacts {
     let Some(row) = arena.node(paintable) else {
         return HitTestFacts::default();
@@ -126,7 +138,7 @@ pub(crate) fn hit_test_facts(arena: &impl PaintRead, paintable: NodeSlotId) -> H
     };
     HitTestFacts {
         visible_for_hit_testing: arena.paintable_row_is_populated(paintable)
-            && row.dom_paint_facts() & DomPaintFact::Inert as u8 == 0
+            && !is_inert(arena, paintable)
             && style.pointer_events() != css_enums::pointer_events::NONE,
         has_resizer: crate::painting::chrome_geometry::has_resizer(arena, paintable),
         could_be_scrolled_horizontally: wheel_axes.horizontal,
@@ -687,6 +699,7 @@ impl<'a, R: PaintRead, S: HitTestItemSink> HitTestItems<'a, R, S> {
             || parent_style.effects().opacity == 0.0
             || parent_style.pointer_events() == css_enums::pointer_events::NONE
             || row.dom_paint_facts() & DomPaintFact::Inert as u8 != 0
+            || is_inert(self.rows, parent)
         {
             return None;
         }

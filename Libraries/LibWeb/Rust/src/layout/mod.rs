@@ -27,6 +27,7 @@ pub(crate) mod fragment_overflow;
 pub(crate) mod fragment_tree;
 pub(crate) mod fragmentation;
 pub(crate) mod generated_content;
+pub(crate) mod generated_image;
 pub mod geometry;
 pub mod grid_formatting_context;
 mod host_tables;
@@ -47,6 +48,7 @@ mod memo_invalidations;
 pub(crate) mod memory_report;
 pub mod node_data;
 pub(crate) mod node_facts;
+pub mod paint_timing;
 mod parallel_layout;
 mod pass_column;
 pub(crate) mod tree_shape;
@@ -66,6 +68,7 @@ pub(crate) mod run_state;
 pub(crate) mod script_entries;
 pub(crate) mod shell_reads;
 pub(crate) mod sizing_context;
+pub(crate) mod style_images;
 pub(crate) mod style_snapshot;
 pub(crate) mod style_values;
 pub mod svg_formatting_context;
@@ -74,7 +77,7 @@ pub(crate) mod text_chunker;
 pub(crate) mod text_emphasis;
 pub(crate) mod text_queries;
 mod text_transform;
-mod trace;
+pub(crate) mod trace;
 mod tree_builder;
 pub(crate) mod tree_mutation;
 pub(crate) mod tree_plan;
@@ -96,11 +99,11 @@ pub(crate) use crate::layout::layout_node_arena::MainThreadFfiEntry as ArenaMain
 pub(crate) use crate::layout::layout_node_arena::{
     HostStyle, LayoutNodeArena, LiveRow, PublishedBoundRows, RowsVersion, SLOTS_PER_CHUNK, SampleKind, StyleRelayout,
 };
-use crate::layout::node_data::AncestorFact;
 use crate::layout::node_data::NodeData;
 use crate::layout::node_data::NodeFlag;
 use crate::layout::node_data::NodeKind;
 use crate::layout::node_data::NodeSlotId;
+use crate::layout::node_data::{AncestorFact, ElementFact};
 pub(crate) use abspos_inputs::AbsposAxisAlignment;
 pub(crate) use box_alignment::AxisEdge;
 pub(crate) use formatting_context::{

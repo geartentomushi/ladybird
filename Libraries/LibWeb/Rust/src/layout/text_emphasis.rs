@@ -125,7 +125,7 @@ impl<'a> Mark<'a> {
     }
 
     pub(crate) fn shape(&self, font: &FontHandle) -> ShapedText {
-        shape_text(font, self.text, TextType::Common, 0.0, 0.0, 0.0)
+        shape_text(font, self.text, TextType::Common, 0.0, 0.0, 0.0, Default::default())
     }
 
     pub(crate) fn upright_ink(&self, font: &FontHandle, shape: &ShapedText) -> Option<UprightInk> {

@@ -46,7 +46,7 @@ enum Compositing::ScrollAnimationKind : u8 {
 }
 
 [ExistingCpp]
-enum Compositing::AsyncScrollOperationTracking : u8 {
+enum Compositing::AsyncScrollOperationTracking : i32 {
     No,
     Yes,
 }
@@ -74,7 +74,7 @@ enum Compositing::SmoothScrollInitiator : u8 {
 }
 
 [ExistingCpp]
-enum Compositing::WebGL::WebGLVersion : u8 {
+enum Compositing::WebGL::WebGLVersion : i32 {
     WebGL1,
     WebGL2,
 }
@@ -226,6 +226,8 @@ struct Compositing::WheelStepLetThrough {
     // The scroll containers around the target of the step, innermost first, ending at the viewport.
     Vector<Web::AsyncScrollNodeStableID> scroll_chain;
     Optional<u64> listener_generation_when_dispatched;
+    // For each box of the scroll chain, the last scroll request the page made for it before it let the step through.
+    Vector<u64> last_scroll_request_ids;
 }
 
 enum Compositing::VisualContextNodeKind : u8 {

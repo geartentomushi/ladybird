@@ -15,7 +15,7 @@ use std::net::IpAddr;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use libdns_rust::resolver::LookupOptions;
+use libdns_rust::resolver::{LookupOptions, ServerTransport};
 use libhttp_rust::disk_cache::DiskCache;
 use libhttp_rust::header::Header;
 use libhttp_rust::http::{is_forbidden_method, is_header_name, is_header_value, is_method};
@@ -35,19 +35,23 @@ use crate::client::{Client, PendingWebSocket, post};
 use crate::curl::Multi;
 use crate::curl_sys::CURL;
 use crate::debug::{REQUESTSERVER_DEBUG, REQUESTSERVER_WIRE_DEBUG};
-use crate::dns::{DnsSettings, Resolver};
+use crate::dns::{self, DnsSettings, Resolver};
 use crate::ipc_types::{
     HTTP_Cookie_IncludeCredentials, HTTP_Cookie_PartitionContext, HTTP_Header, HTTP_Proxy, HTTP_ProxyType,
     IPC_TransportHandle, RequestServer_IsPrivate, RequestServer_RequestType, RequestServer_SiteBinding,
     Requests_CacheAccessBucket, Requests_CacheSizes, Requests_ExportedRequest, Requests_NetworkError,
-    Requests_RequestTimingInfo, URL_URL, UnixDateTime, request_client, request_server, request_server_control,
+    Requests_RequestTimingInfo, URL_URL, request_client, request_server, request_server_control,
     request_server_control_client,
 };
 use crate::network_usage::NetworkUsageMonitor;
-use crate::request::{FetchParameters, Request, RequestRef, TransferLeaseKey, build_curl_resolve_list};
+use crate::request::{
+    FetchParameters, Request, RequestRef, TransferLeaseKey, WebRequestDecision, WebRequestHints,
+    WebRequestInterception, build_curl_resolve_list,
+};
 use crate::resource_substitution::ResourceSubstitutionMap;
 use crate::stats_log::{self, StatsLog};
 use crate::websocket::{CookieContext, WebSocket};
+use crate::websocket_web_request::{WebSocketWebRequest, WebSocketWebRequestStep};
 use crate::wire_log::EventLoopWatch;
 use libwebsocket_rust::{CloseStatusCode, Error as WebSocketError, Message as WebSocketMessage, ReadyState};
 
@@ -164,6 +168,12 @@ pub enum Transfer {
     WebSocket(Weak<WebSocket>),
 }
 
+/// What waits for a decision of the webRequest listeners of extensions.
+enum WebRequestAwaitingDecision {
+    Request { client_id: i32, request_id: u64 },
+    WebSocket { client_id: i32, websocket_id: u64 },
+}
+
 pub struct Server {
     control: Arc<Transport>,
     is_control_open: Cell<bool>,
@@ -187,6 +197,11 @@ pub struct Server {
     pub event_loop_watch: Rc<EventLoopWatch>,
 
     next_cookie_request_id: Cell<u64>,
+    web_request_interception: Cell<WebRequestInterception>,
+    next_web_request_id: Cell<u64>,
+    /// The requests and WebSockets that wait for what the webRequest listeners of extensions decide, by the ID that the
+    /// UI process answers with.
+    web_requests_awaiting_decision: RefCell<HashMap<u64, WebRequestAwaitingDecision>>,
     next_response_storage_request_id: Cell<u64>,
 
     pub proxy_configuration: RefCell<ProxyConfiguration>,
@@ -205,7 +220,7 @@ pub struct Server {
     private_resolver: RefCell<Weak<Resolver>>,
 
     /// The names that the UI process is resolving for the service.
-    system_resolutions: RefCell<HashMap<u64, oneshot::Sender<Option<Vec<IpAddr>>>>>,
+    system_resolutions: RefCell<HashMap<u64, oneshot::Sender<Option<SystemResolution>>>>,
     /// Lookups that were canceled, whose answers will still arrive.
     cancelled_system_resolutions: RefCell<HashSet<u64>>,
     next_system_resolution_id: Cell<u64>,
@@ -361,6 +376,34 @@ impl Server {
             }
         });
         *self.disk_cache_size_report_timer.borrow_mut() = Some(timer);
+    }
+
+    pub fn web_request_interception(&self) -> WebRequestInterception {
+        self.web_request_interception.get()
+    }
+
+    /// The IDs start at 1, as 0 names no decision.
+    pub fn allocate_web_request_id(&self) -> u64 {
+        let id = self.next_web_request_id.get() + 1;
+        self.next_web_request_id.set(id);
+        id
+    }
+
+    pub fn wait_for_web_request_decision(&self, web_request_id: u64, client_id: i32, request_id: u64) {
+        self.web_requests_awaiting_decision.borrow_mut().insert(
+            web_request_id,
+            WebRequestAwaitingDecision::Request { client_id, request_id },
+        );
+    }
+
+    pub fn wait_for_websocket_web_request_decision(&self, web_request_id: u64, client_id: i32, websocket_id: u64) {
+        self.web_requests_awaiting_decision.borrow_mut().insert(
+            web_request_id,
+            WebRequestAwaitingDecision::WebSocket {
+                client_id,
+                websocket_id,
+            },
+        );
     }
 
     pub fn allocate_cookie_request_id(&self) -> u64 {
@@ -629,13 +672,61 @@ impl Server {
                 let mut settings = self.dns_settings.borrow().clone();
                 settings.server_hostname = Some(String::from_utf8_lossy(&server.host_or_address.0).into_owned());
                 settings.port = server.port;
-                settings.use_dns_over_tls = server.use_tls;
+                settings.transport = if server.use_tls {
+                    ServerTransport::Tls
+                } else {
+                    ServerTransport::Udp
+                };
+                settings.https_path = String::new();
                 settings.validate_dnssec_locally = server.validate_dnssec_locally;
                 if settings == *self.dns_settings.borrow() {
                     return;
                 }
                 *self.dns_settings.borrow_mut() = settings;
                 self.reset_resolvers();
+            }
+            Message::SetDnsOverHttpsServer(server) => {
+                let mut settings = self.dns_settings.borrow().clone();
+                settings.server_hostname = Some(String::from_utf8_lossy(&server.host_or_address.0).into_owned());
+                settings.port = server.port;
+                settings.transport = ServerTransport::Https;
+                settings.https_path = String::from_utf8_lossy(&server.path.0).into_owned();
+                settings.validate_dnssec_locally = server.validate_dnssec_locally;
+                if settings == *self.dns_settings.borrow() {
+                    return;
+                }
+                *self.dns_settings.borrow_mut() = settings;
+                self.reset_resolvers();
+            }
+            Message::SetDnsExceptions(message) => {
+                let domains: Vec<String> = message
+                    .domains
+                    .iter()
+                    .map(|domain| String::from_utf8_lossy(&domain.0).into_owned())
+                    .collect();
+                if domains == self.dns_settings.borrow().system_resolver_domains {
+                    return;
+                }
+                self.dns_settings.borrow_mut().system_resolver_domains = domains;
+                self.reset_resolvers();
+            }
+            Message::DetectDnsServer(message) => {
+                let detection_id = message.detection_id;
+                let host = String::from_utf8_lossy(&message.host.0).into_owned();
+                let port = message.port;
+                // Preserve local name overrides during detection.
+                let loopback_domains = self.dns_settings.borrow().loopback_domains.clone();
+                let this = Rc::downgrade(self);
+                tokio::task::spawn_local(async move {
+                    let Some(this) = this.upgrade() else {
+                        return;
+                    };
+                    let server = dns::detect_server(&this, &host, port, &loopback_domains).await;
+                    this.post_to_control(request_server_control_client::messages::DetectedDnsServer {
+                        detection_id,
+                        server: ByteString(server.unwrap_or_default().into_bytes()),
+                    });
+                });
             }
             Message::SetUseSystemDns(_) => {
                 self.dns_settings.borrow_mut().server_hostname = None;
@@ -668,8 +759,13 @@ impl Server {
                         })
                         .collect()
                 });
+                // NB: A host name is at most 253 characters long.
+                let canonical_name = resolved
+                    .canonical_name
+                    .and_then(|name| String::from_utf8(name.0).ok())
+                    .filter(|name| !name.is_empty() && name.len() <= 253);
                 // NB: The receiver is gone if the resolver was dropped in the meantime.
-                let _ = resolution.send(addresses);
+                let _ = resolution.send(addresses.map(|addresses| (addresses, canonical_name)));
             }
             Message::LookedUpKnownHstsHost(looked_up) => {
                 let Some(client) = self.clients.borrow().get(&looked_up.client_id).cloned() else {
@@ -690,14 +786,61 @@ impl Server {
             }
             Message::RemoveCacheEntriesAccessedSince(message) => {
                 if let Some(disk_cache) = &self.options.disk_cache {
-                    disk_cache.remove_entries_accessed_since(message.since.0);
+                    disk_cache.remove_entries_accessed_since(message.since);
                 }
                 self.alternative_services
                     .borrow_mut()
-                    .remove_entries_received_since(message.since.0);
+                    .remove_entries_received_since(message.since);
                 self.post_to_control(request_server_control_client::messages::RemovedCacheEntries {
                     clear_cache_request_id: message.clear_cache_request_id,
                 });
+            }
+            Message::SetWebRequestInterception(message) => {
+                self.web_request_interception.set(WebRequestInterception {
+                    before_request: message.before_request,
+                    before_send_headers: message.before_send_headers,
+                    headers_received: message.headers_received,
+                    finished: message.finished,
+                });
+            }
+            Message::DecidedWebRequest(decided) => {
+                let Some(awaiting) = self
+                    .web_requests_awaiting_decision
+                    .borrow_mut()
+                    .remove(&decided.web_request_id)
+                else {
+                    self.control_did_misbehave("Unexpected webRequest decision");
+                    return;
+                };
+                let decision = WebRequestDecision {
+                    web_request_id: decided.web_request_id,
+                    cancel: decided.cancel,
+                    redirect_url: decided.redirect_url,
+                    headers: decided.replaces_headers.then_some(decided.headers),
+                    extension_request_id: decided.extension_request_id,
+                };
+                // NB: The request or WebSocket may have stopped while it waited.
+                match awaiting {
+                    WebRequestAwaitingDecision::Request { client_id, request_id } => {
+                        let request = self
+                            .clients
+                            .borrow()
+                            .get(&client_id)
+                            .and_then(|client| client.requests.borrow().get(&request_id).cloned());
+                        if let Some(request) = request {
+                            request.borrow_mut().notify_web_request_decided(decision);
+                        }
+                    }
+                    WebRequestAwaitingDecision::WebSocket {
+                        client_id,
+                        websocket_id,
+                    } => {
+                        let client = self.clients.borrow().get(&client_id).cloned();
+                        if let Some(client) = client {
+                            client.websocket_web_request_decided(self, websocket_id, decision);
+                        }
+                    }
+                }
             }
             Message::SetDiskCacheSettings(message) => {
                 if let Some(disk_cache) = &self.options.disk_cache {
@@ -709,7 +852,7 @@ impl Server {
                     .options
                     .disk_cache
                     .as_ref()
-                    .map(|disk_cache| disk_cache.estimate_cache_size_accessed_since(message.since.0))
+                    .map(|disk_cache| disk_cache.estimate_cache_size_accessed_since(message.since))
                     .unwrap_or_default();
                 self.post_to_control(request_server_control_client::messages::EstimatedCacheSize {
                     cache_size_estimation_id: message.cache_size_estimation_id,
@@ -724,14 +867,14 @@ impl Server {
                     .options
                     .disk_cache
                     .as_ref()
-                    .map(|disk_cache| disk_cache.access_profile(message.granularity.0))
+                    .map(|disk_cache| disk_cache.access_profile(message.granularity))
                     .unwrap_or_default();
                 self.post_to_control(request_server_control_client::messages::RetrievedCacheAccessProfile {
                     access_profile_request_id: message.access_profile_request_id,
                     buckets: buckets
                         .into_iter()
                         .map(|bucket| Requests_CacheAccessBucket {
-                            last_access_time: UnixDateTime(bucket.last_access_time),
+                            last_access_time: bucket.last_access_time,
                             size: bucket.size,
                         })
                         .collect(),
@@ -739,7 +882,7 @@ impl Server {
             }
             Message::RemoveCacheEntriesAccessedBefore(message) => {
                 if let Some(disk_cache) = &self.options.disk_cache {
-                    disk_cache.remove_entries_accessed_before(message.before.0);
+                    disk_cache.remove_entries_accessed_before(message.before);
                 }
             }
             Message::SetPerformanceMonitorEnabled(message) => self.set_performance_monitor_enabled(message.enabled),
@@ -794,8 +937,14 @@ impl Server {
                     }
                 }
             }
-            Message::StopRequest(request) => {
-                let request = client.requests.borrow_mut().remove(&request.request_id);
+            Message::StopRequest(message) => {
+                let request = client.requests.borrow_mut().remove(&message.request_id);
+                // NB: A request that another client adopted goes on.
+                if let Some(request) = request.as_ref().filter(|request| Rc::strong_count(request) == 1) {
+                    request
+                        .borrow_mut()
+                        .report_web_request_stopped(message.follows_redirect);
+                }
                 if let Some(transfer_lease) = request.as_ref().and_then(|request| request.borrow().transfer_lease()) {
                     self.transfer_leases.borrow_mut().remove(&transfer_lease);
                 }
@@ -842,7 +991,11 @@ impl Server {
                 self.keep_request(&client, request.request_id, connect_request);
             }
             Message::ResolveHost(request) => {
-                let options = self.lookup_options();
+                let options = LookupOptions {
+                    cache_only: request.cache_only,
+                    bypass_cache: request.bypass_cache,
+                    ..self.lookup_options()
+                };
                 // Whatever connects to the host would bypass a proxy, and a proxy that resolves names would never see
                 // this lookup, so nothing is looked up while one is configured.
                 let is_proxied = !self.proxy_configuration.borrow().is_empty();
@@ -853,13 +1006,17 @@ impl Server {
                     let host = String::from_utf8(request.host.0)
                         .ok()
                         .filter(|host| !is_proxied && !host.is_empty() && host.len() <= 253);
-                    let addresses = match host {
-                        Some(host) => resolver
-                            .lookup(&host, options)
-                            .await
-                            .map(|result| result.addresses())
-                            .unwrap_or_default(),
-                        None => Vec::new(),
+                    // NB: The canonical name is the one that the aliases of the host lead to, or the host itself.
+                    let (addresses, canonical_name) = match host {
+                        Some(host) => match resolver.lookup(&host, options).await {
+                            Ok(result) => {
+                                let name = result.canonical_name().to_string();
+                                let name = name.strip_suffix('.').unwrap_or(&name).to_owned();
+                                (result.addresses(), name)
+                            }
+                            Err(_) => (Vec::new(), host),
+                        },
+                        None => (Vec::new(), String::new()),
                     };
                     let Some(client) = client.upgrade() else {
                         return;
@@ -870,6 +1027,7 @@ impl Server {
                             .into_iter()
                             .map(|address| ByteString(address.to_string().into_bytes()))
                             .collect(),
+                        canonical_name: ByteString(canonical_name.into_bytes()),
                     });
                 });
             }
@@ -937,10 +1095,7 @@ impl Server {
                 websocket.send(&WebSocketMessage::new(data, send.is_text));
             }
             Message::WebsocketClose(close) => {
-                client
-                    .websocket_cookie_requests
-                    .borrow_mut()
-                    .remove(&close.websocket_id);
+                client.forget_websocket_before_connecting(self, close.websocket_id);
                 if client.pending_websockets.borrow_mut().remove(&close.websocket_id) {
                     client.fail_websocket(close.websocket_id, WebSocketError::CouldNotEstablishConnection);
                     return;
@@ -962,8 +1117,13 @@ impl Server {
     fn websocket_connect(self: &Rc<Self>, client: &Rc<Client>, connect: request_server::messages::WebsocketConnect) {
         let websocket_id = connect.websocket_id;
 
+        // NB: A WebSocket that was closed while its hosts were looked up keeps its ID until the lookup ends.
         if client.pending_websockets.borrow().contains(&websocket_id)
             || client.websockets.borrow().contains_key(&websocket_id)
+            || client
+                .websocket_lookup_web_requests
+                .borrow()
+                .contains_key(&websocket_id)
         {
             client.did_misbehave("reused live WebSocket ID");
             return;
@@ -980,6 +1140,11 @@ impl Server {
         }
 
         let fail = || client.fail_websocket(websocket_id, WebSocketError::CouldNotEstablishConnection);
+
+        if !connect.web_request_type.0.is_empty() && connect.web_request_type.0 != b"websocket" {
+            client.did_misbehave("invalid webRequest type of a WebSocket");
+            return;
+        }
 
         // https://websockets.spec.whatwg.org/#concept-websocket-establish
         // 1. Let requestURL be a copy of url, with its scheme set to "http", if url’s scheme is "ws"; otherwise to
@@ -1039,9 +1204,26 @@ impl Server {
             (connect.include_credentials == HTTP_Cookie_IncludeCredentials::Yes).then(|| CookieContext {
                 url: connect.url.clone(),
                 path: url.serialize_path().to_owned(),
-                partition_context: partition_context.clone(),
+                partition_context,
                 same_site_context,
             });
+
+        // NB: The webRequest listeners of extensions see the opening handshake as a request of the document that
+        //     opens the WebSocket, unless the browser itself opens it.
+        let web_request = (!connect.web_request_type.0.is_empty()).then(|| {
+            WebSocketWebRequest::new(
+                WebRequestHints {
+                    resource_type: connect.web_request_type.0,
+                    document_url: connect.web_request_document_url,
+                    document_id: connect
+                        .web_request_document_namespace_id
+                        .zip(connect.web_request_document_local_id),
+                    chain_id: 0,
+                },
+                connect.url,
+                connect.originating_page_id,
+            )
+        });
 
         let pending = PendingWebSocket {
             url,
@@ -1051,36 +1233,11 @@ impl Server {
             headers,
             originating_page_id: connect.originating_page_id,
             cookie_context,
+            web_request,
         };
 
         client.pending_websockets.borrow_mut().insert(websocket_id);
-
-        // NB: A WebSocket of the browser itself can be to a service that must not learn who the user is.
-        if connect.include_credentials == HTTP_Cookie_IncludeCredentials::No {
-            client.connect_websocket(self, websocket_id, pending);
-            return;
-        }
-
-        let cookie_request_id = self.allocate_cookie_request_id();
-        client
-            .websocket_cookie_requests
-            .borrow_mut()
-            .insert(websocket_id, (cookie_request_id, pending));
-
-        let is_sent = self.post_to_control(request_server_control_client::messages::RetrieveHttpCookie {
-            client_id: client.id,
-            request_id: websocket_id,
-            request_type: RequestServer_RequestType::WebSocket,
-            cookie_request_id,
-            url: connect.url,
-            partition_context,
-            same_site_context,
-        });
-        if !is_sent {
-            client.websocket_cookie_requests.borrow_mut().remove(&websocket_id);
-            client.pending_websockets.borrow_mut().remove(&websocket_id);
-            fail();
-        }
+        client.open_pending_websocket(self, websocket_id, pending, WebSocketWebRequestStep::BeforeRequest);
     }
 
     /// Stores a request that a client started, unless it has completed already.
@@ -1199,6 +1356,14 @@ impl Server {
                 address_selection_hint: request.address_selection_hint,
                 notify_on_cache_miss: request.notify_on_cache_miss,
                 originating_page_id: Some(request.originating_page_id),
+                web_request: (!request.web_request_type.0.is_empty()).then_some(WebRequestHints {
+                    resource_type: request.web_request_type.0,
+                    document_url: request.web_request_document_url,
+                    document_id: request
+                        .web_request_document_namespace_id
+                        .zip(request.web_request_document_local_id),
+                    chain_id: request.web_request_chain_id,
+                }),
             },
         );
         self.keep_request(client, request_id, fetch);
@@ -1313,12 +1478,32 @@ impl Server {
 
         // NB: Requests that other clients adopted still run in this client's multi handle, and keep the client alive.
         let requests = std::mem::take(&mut *client.requests.borrow_mut());
+        for request in requests.values() {
+            // NB: A request that another client adopted goes on.
+            if Rc::strong_count(request) == 1 {
+                request.borrow_mut().report_web_request_stopped(false);
+            }
+        }
         drop(requests);
         let revalidation_requests = std::mem::take(&mut *client.revalidation_requests.borrow_mut());
         drop(revalidation_requests);
+        // NB: The extensions that saw the request of a WebSocket that did not connect yet learn that it stopped.
         client.pending_websockets.borrow_mut().clear();
-        client.websocket_cookie_requests.borrow_mut().clear();
+        client.stop_lookup_web_requests(self);
+        let waiting_websockets: Vec<u64> = client
+            .websocket_cookie_requests
+            .borrow()
+            .keys()
+            .chain(client.websocket_web_requests.borrow().keys())
+            .copied()
+            .collect();
+        for websocket_id in waiting_websockets {
+            client.forget_websocket_before_connecting(self, websocket_id);
+        }
         let websockets = std::mem::take(&mut *client.websockets.borrow_mut());
+        for websocket in websockets.values() {
+            websocket.stop_web_request();
+        }
         drop(websockets);
         client.cancel_aia_fetches(self);
         client.pending_known_hsts_host_lookups.borrow_mut().clear();
@@ -1402,12 +1587,12 @@ impl Server {
     }
 
     /// Asks the UI process to look a name up with the system resolver. Returns the ID of the lookup and a receiver for
-    /// its addresses (`None` if the lookup failed), or `None` if the UI process is gone.
+    /// its addresses and canonical name (`None` if the lookup failed), or `None` if the UI process is gone.
     pub fn resolve_with_system_resolver(
         &self,
         host: &str,
         ipv6: bool,
-    ) -> Option<(u64, oneshot::Receiver<Option<Vec<IpAddr>>>)> {
+    ) -> Option<(u64, oneshot::Receiver<Option<SystemResolution>>)> {
         let resolution_id = self
             .next_system_resolution_id
             .replace(self.next_system_resolution_id.get() + 1);
@@ -1432,6 +1617,10 @@ impl Server {
         }
     }
 }
+
+/// The addresses that the system resolver found for a name, and the canonical name that the aliases of the name lead
+/// to, if it told it.
+pub type SystemResolution = (Vec<IpAddr>, Option<String>);
 
 /// Waits until the system asks the process to quit.
 #[cfg(unix)]
@@ -1488,6 +1677,9 @@ pub async fn run(control: Transport, options: Options) {
         transfers: RefCell::default(),
         event_loop_watch: Rc::default(),
         next_cookie_request_id: Cell::new(0),
+        web_request_interception: Cell::new(WebRequestInterception::default()),
+        next_web_request_id: Cell::new(0),
+        web_requests_awaiting_decision: RefCell::new(HashMap::new()),
         next_response_storage_request_id: Cell::new(0),
         proxy_configuration: RefCell::default(),
         proxy_resolve_entries: RefCell::default(),

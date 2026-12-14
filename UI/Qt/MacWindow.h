@@ -23,6 +23,10 @@ class QMargins;
 class QWheelEvent;
 class QWidget;
 
+#if defined(AK_OS_MACOS) && defined(__OBJC__)
+@class NSView;
+#endif
+
 namespace Ladybird {
 
 #if defined(AK_OS_MACOS)
@@ -36,6 +40,8 @@ void make_appkit_window_resizable(QWidget&);
 void keep_appkit_window_visible_while_inactive(QWidget&);
 // For windows that animate their own showing and hiding.
 void disable_appkit_window_animations(QWidget&);
+void show_appkit_link_cursor(bool is_over_link);
+int appkit_window_corner_radius();
 void ensure_appkit_window_is_exposed(QWidget&);
 void set_appkit_window_content_aspect_ratio(QWidget&, Gfx::IntSize);
 // The Core Animation layer that shows the widget's own surface, or null if the widget has no native window.
@@ -56,6 +62,11 @@ enum class AppKitScrollMomentumTransition {
 Optional<AppKitScrollMomentumTransition> take_appkit_scroll_momentum_transition_for(QWheelEvent const&);
 u64 appkit_scroll_gesture_of(QWheelEvent const&);
 void* latest_appkit_scroll_event_of_fingers_in(u64 gesture);
+// The NSView of the widget, made at once. Only the cocoa platform backs a widget with one: under another, as the offscreen
+// platform, the window ID is no view at all, and this is nil.
+#    ifdef __OBJC__
+NSView* appkit_view_of(QWidget&);
+#    endif
 void make_appkit_window_first_responder(QWidget&);
 void install_appkit_first_responder_repair();
 // Rounds the corners of a native child widget's view, which shows what is below it through them, and outlines it.

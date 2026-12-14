@@ -65,10 +65,6 @@ impl ScriptOrModuleSlot {
     pub fn word(&self) -> u64 {
         self.0.get()
     }
-
-    pub fn from_word(word: u64) -> Self {
-        Self(Cell::new(word))
-    }
 }
 
 /// Mirrors JS::ExecutionContext field for field: the interpreter builds whole frames inline, so a field it does not
@@ -132,6 +128,11 @@ pub struct ExecutionContext {
 
 impl ExecutionContext {
     pub const NO_YIELD_CONTINUATION: u32 = u32::MAX;
+
+    /// Whether the code of the context stopped at a yield or an await that it resumes from, rather than completing.
+    pub fn is_suspended(&self) -> bool {
+        self.yield_continuation.get() != Self::NO_YIELD_CONTINUATION
+    }
 }
 
 const _: () = assert!(align_of::<ExecutionContext>() == size_of::<Value>());

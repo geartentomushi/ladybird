@@ -29,7 +29,7 @@ dictionary UALowEntropyJSON {
 
 [Exposed=(Window,Worker), RustBindings]
 interface NavigatorUAData {
-    [CachedAccessor] readonly attribute FrozenArray<NavigatorUABrandVersion> brands;
+    [CachedAccessor, ImplementedIn=Rust] readonly attribute FrozenArray<NavigatorUABrandVersion> brands;
     readonly attribute boolean mobile;
     readonly attribute DOMString platform;
     [NeedsCallerRealm, CreatesPromise] Promise<UADataValues> getHighEntropyValues(sequence<DOMString> hints);

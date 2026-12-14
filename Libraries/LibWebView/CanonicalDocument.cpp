@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibURL/ExtensionScheme.h>
 #include <LibURL/Site.h>
 #include <LibWebView/BlobURLStore.h>
 #include <LibWebView/CanonicalBrowsingContext.h>
@@ -11,6 +12,7 @@
 #include <LibWebView/CanonicalDocument.h>
 #include <LibWebView/CanonicalEnvironmentSettingsObject.h>
 #include <LibWebView/CanonicalWindow.h>
+#include <LibWebView/Extension.h>
 #include <LibWebView/PartitionedRequestServerClient.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
@@ -44,23 +46,30 @@ CanonicalDocument::CanonicalDocument(Web::HTML::CrossProcessId id, URL::URL crea
     , m_relevant_global_object(move(relevant_global_object))
     , m_active_sandboxing_flag_set(active_sandboxing_flag_set)
     , m_is_initial_about_blank(is_initial_about_blank)
+    , m_extension_load_serial(Extension::last_load_serial())
 {
     if (m_creation_url.scheme() == "about"sv && m_creation_url.path_segment_count() == 1) {
         if (auto page = WebUI::page_for_host(m_creation_url.path_segments().first()); page.has_value() && page->type != WebUI::PageType::Static)
             m_web_ui_host = MUST(String::from_utf8(page->host));
     }
+    if (!m_origin.is_opaque() && URL::is_extension_scheme(m_origin.scheme().value_or({})))
+        m_extension_uuid = m_origin.host().serialize();
 }
 
 CanonicalDocument::~CanonicalDocument() = default;
 
-ErrorOr<NonnullRefPtr<PartitionedRequestServerClient>> CanonicalDocument::subframe_navigation_client(BrowsingSession& session, Optional<NavigationRequestSites> const& sites, Optional<u64> performance_owner)
+ErrorOr<NonnullRefPtr<PartitionedRequestServerClient>> CanonicalDocument::subframe_navigation_client(BrowsingSession& session, Optional<NavigationRequestSites> const& sites, Optional<u64> performance_owner, NavigationFrame const& frame)
 {
     VERIFY(is_top_level());
     if (!sites.has_value() || is_local_file_content())
-        return PartitionedRequestServerClient::connect(session, sites, performance_owner);
+        return PartitionedRequestServerClient::connect(session, sites, performance_owner, frame);
 
-    if (!m_subframe_navigation_client || m_subframe_navigation_client->sites() != sites || !m_subframe_navigation_client->client().is_open())
-        m_subframe_navigation_client = TRY(PartitionedRequestServerClient::connect(session, sites, performance_owner));
+    if (!m_subframe_navigation_client || m_subframe_navigation_client->sites() != sites || !m_subframe_navigation_client->client().is_open()
+        || m_subframe_navigation_client_frame_id != frame.frame_id || m_subframe_navigation_client_parent_frame_id != frame.parent_frame_id) {
+        m_subframe_navigation_client = TRY(PartitionedRequestServerClient::connect(session, sites, performance_owner, frame));
+        m_subframe_navigation_client_frame_id = frame.frame_id;
+        m_subframe_navigation_client_parent_frame_id = frame.parent_frame_id;
+    }
     return *m_subframe_navigation_client;
 }
 
@@ -116,8 +125,6 @@ void CanonicalDocument::set_host(RefPtr<WebContentPage> host)
         m_host->client().request_server_site_bindings().bind_sites_of(*this);
         if (auto site = URL::Site::serialize_for_partitioning(m_origin); site.has_value())
             m_host->client().did_host_document_of_site(site.release_value());
-        if (!m_origin.is_opaque())
-            m_host->client().did_host_document_of_origin(m_origin);
         m_host->client().note_hosted_document(*this);
     }
 }
@@ -132,6 +139,12 @@ void CanonicalDocument::determine_whether_it_is_local_file_content(BlobURLStore 
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#make-active
+void CanonicalDocument::did_get_content_scripts(HashTable<u64> extensions_with_content_scripts)
+{
+    m_extension_load_serial = Extension::last_load_serial();
+    m_extensions_with_content_scripts = move(extensions_with_content_scripts);
+}
+
 void CanonicalDocument::make_active()
 {
     // 1. Let window be document's relevant global object.

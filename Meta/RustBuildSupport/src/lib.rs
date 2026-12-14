@@ -63,6 +63,8 @@ pub fn find_in_vcpkg_dependencies(paths: &[&str]) -> Option<PathBuf> {
         let Ok(triplets) = fs::read_dir(build.path().join("vcpkg_installed")) else {
             continue;
         };
+        let compiles_to_bitcode = fs::read_to_string(build.path().join("build-vcpkg-variables.cmake"))
+            .is_ok_and(|variables| variables.contains("set(LADYBIRD_VCPKG_LTO ON)"));
         for triplet in triplets.flatten() {
             if !triplet.file_name().to_str().is_some_and(is_triplet_for_target) {
                 continue;
@@ -72,12 +74,12 @@ pub fn find_in_vcpkg_dependencies(paths: &[&str]) -> Option<PathBuf> {
                 .map(|path| triplet.path().join(path))
                 .find(|path| path.exists())
             {
-                candidates.push(path);
+                candidates.push((compiles_to_bitcode, path));
             }
         }
     }
     candidates.sort();
-    candidates.into_iter().next()
+    candidates.into_iter().next().map(|(_, path)| path)
 }
 
 /// Places `library` and the files it loads at runtime where binaries that cargo runs find them.
@@ -146,6 +148,57 @@ pub fn link_library_for_tests(environment_variable: &str, vcpkg_paths: &[&str], 
     };
     let (kind, name) = place_library_for_tests(&library);
     println!("cargo::rustc-link-lib={kind}={name}");
+}
+
+// The path that the environment variable holds, unless it is unset or empty.
+pub fn non_empty_environment_path(name: &str) -> Option<PathBuf> {
+    println!("cargo::rerun-if-env-changed={name}");
+    env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+}
+
+// Whether the directory holds the shared library of Ladybird's build that is named by what follows "liblagom-". On
+// Windows, that is the import library that the linker reads, which is not in the directory of the DLL.
+pub fn has_lagom_library(library_directory: &Path, library: &str) -> bool {
+    if env::var("CARGO_CFG_WINDOWS").is_ok() {
+        return library_directory.join(format!("lagom-{library}.lib")).exists();
+    }
+    ["so", "dylib"].iter().any(|extension| {
+        library_directory
+            .join(format!("liblagom-{library}.{extension}"))
+            .exists()
+    })
+}
+
+// Links the shared libraries of Ladybird's build in the directory, named by what follows "liblagom-", into the
+// binaries that cargo links for the crate.
+pub fn link_lagom_libraries(library_directory: &Path, libraries: &[&str]) {
+    // Every crate depends on the ak crate, which calls into liblagom-ak. GNU ld does not find those symbols through
+    // the libraries that need liblagom-ak themselves.
+    let ak = (!libraries.contains(&"ak")).then_some(&"ak");
+    let libraries = libraries.iter().chain(ak);
+
+    if env::var("CARGO_CFG_WINDOWS").is_ok() {
+        println!("cargo::rustc-link-search=native={}", library_directory.display());
+        for library in libraries {
+            println!("cargo::rustc-link-lib=dylib=lagom-{library}");
+        }
+        return;
+    }
+
+    // Linked with rustc-link-lib, the libraries would also be linked into the binaries of the crates that depend on
+    // this one, which have no rpath to find them.
+    let linux = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux");
+    println!("cargo::rustc-link-arg=-L{}", library_directory.display());
+    println!("cargo::rustc-link-arg=-Wl,-rpath,{}", library_directory.display());
+    if linux {
+        println!("cargo::rustc-link-arg=-Wl,--no-as-needed");
+    }
+    for library in libraries {
+        println!("cargo::rustc-link-arg=-llagom-{library}");
+    }
+    if linux {
+        println!("cargo::rustc-link-arg=-Wl,--as-needed");
+    }
 }
 
 fn place(source: &Path, destination: &Path) {

@@ -92,22 +92,33 @@ impl VectorImageRenderRequest {
         self
     }
 
-    pub(crate) fn to_ffi(self) -> FfiVectorImageRenderRequest {
-        let (owner, is_replaced_content, list, computed_index) = match self.source {
+    /// The request as the host reads it, which finds the image data of a layer's image among the style images of
+    /// `host_tables`.
+    pub(crate) fn to_ffi(self, host_tables: Option<&crate::layout::HostTables>) -> FfiVectorImageRenderRequest {
+        let (owner, is_replaced_content, layer_image_data) = match self.source {
             VectorImageSource::Layer {
                 owner,
                 list,
                 computed_index,
-            } => (owner, false, list, computed_index),
-            VectorImageSource::ReplacedContent { owner } => (owner, true, FfiLayerImageList::Background, 0),
+            } => {
+                let image_data = host_tables
+                    .and_then(|tables| {
+                        let style_images = tables.style_images.borrow();
+                        style_images
+                            .get(&owner)
+                            .map(|images| images.layer_image_data(list, computed_index))
+                    })
+                    .unwrap_or(core::ptr::null_mut());
+                (owner, false, image_data)
+            }
+            VectorImageSource::ReplacedContent { owner } => (owner, true, core::ptr::null_mut()),
         };
         FfiVectorImageRenderRequest {
             svg_mask_image_mode: self.svg_mask_image_mode,
             svg_mask_image_geometry: self.svg_mask_image_geometry,
             owner,
             is_replaced_content,
-            list,
-            computed_index,
+            layer_image_data,
             css_width: CssPixels::from_raw(self.css_width_raw),
             css_height: CssPixels::from_raw(self.css_height_raw),
             raster_scale: self.raster_scale(),

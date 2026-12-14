@@ -102,10 +102,11 @@ struct ViolationReport {
     ContentSecurityPolicy::RequestViolation violation;
 };
 
-// Asks the fetch's agent to run handle fetch for the request, which HTTP fetch waits for until the agent answers with
-// ServiceWorkerFetchResolved.
+// Asks the fetch's agent to run handle fetch for the request, and to resolve the continuation with what it returns.
 struct HandleFetch {
+    ContinuationId continuation_id;
     NonnullRefPtr<Infrastructure::Request> request;
+    NonnullRefPtr<Infrastructure::FetchParams const> fetch_params;
 };
 
 // The fetch's last event: its engine will send nothing more for it.

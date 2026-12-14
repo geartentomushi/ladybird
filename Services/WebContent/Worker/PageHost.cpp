@@ -6,7 +6,6 @@
 
 #include <LibCore/EventLoop.h>
 #include <LibGC/Heap.h>
-#include <LibWeb/ServiceWorker/FetchEventAbortSignal.h>
 #include <LibWebCommon/HTML/WorkerAgentTypes.h>
 #include <WebContent/Worker/ConnectionFromClient.h>
 #include <WebContent/Worker/DedicatedWorkerThreadLink.h>
@@ -102,12 +101,28 @@ Optional<Web::Permissions::PermissionSnapshot> PageHost::page_did_request_permis
 
 // NB: The sync requests below fail once the worker is terminated or loses its connection, and the empty answers they
 //     fall back to grant nothing.
+Vector<HTTP::Cookie::Cookie> PageHost::page_did_request_all_cookies_cookiestore(Web::HTML::EnvironmentId const& environment_id, URL::URL const& url)
+{
+    auto response = m_client.send_sync_but_allow_failure<Messages::WebWorkerClient::DidRequestAllCookiesCookiestore>(environment_id, url);
+    if (!response)
+        return {};
+    return response->take_cookies();
+}
+
 HTTP::Cookie::VersionedCookie PageHost::page_did_request_cookie(Optional<Web::HTML::EnvironmentId> const&, URL::URL const& url, HTTP::Cookie::Source source)
 {
     auto response = m_client.send_sync_but_allow_failure<Messages::WebWorkerClient::DidRequestCookie>(url, source);
     if (!response)
         return {};
     return response->take_cookie();
+}
+
+void PageHost::page_did_set_cookie(Optional<Web::HTML::EnvironmentId> const& environment_id, URL::URL const& url, HTTP::Cookie::ParsedCookie const& cookie, HTTP::Cookie::Source source)
+{
+    if (!environment_id.has_value() || source != HTTP::Cookie::Source::NonHttp)
+        return;
+    // The Hub stores the cookie before replying, so a request made after the set observes it.
+    (void)m_client.send_sync_but_allow_failure<Messages::WebWorkerClient::DidSetCookie>(*environment_id, url, cookie);
 }
 
 void PageHost::page_did_report_worker_exception(Utf16String const& message, Utf16String const& filename, u32 lineno, u32 colno)
@@ -136,9 +151,30 @@ void PageHost::page_did_close_shared_worker()
     (void)m_client.send_sync_but_allow_failure<Messages::WebWorkerClient::DidCloseSharedWorker>();
 }
 
+void PageHost::page_did_schedule_service_worker_job(Web::ServiceWorker::ServiceWorkerJobRequest const& request)
+{
+    m_client.async_did_schedule_service_worker_job(request);
+}
+
+void PageHost::page_did_request_service_worker_registration(Web::HTML::EnvironmentId const& environment_id, Web::ServiceWorker::ServiceWorkerRequestId request_id, URL::URL const& client_url)
+{
+    m_client.async_did_request_service_worker_registration(environment_id, request_id, client_url);
+}
+
+void PageHost::page_did_request_service_worker_registrations(Web::HTML::EnvironmentId const& environment_id, Web::ServiceWorker::ServiceWorkerRequestId request_id)
+{
+    m_client.async_did_request_service_worker_registrations(environment_id, request_id);
+}
+
 void PageHost::request_file(Web::FileRequest request)
 {
     m_client.request_file(move(request));
+}
+
+// NB: The Hub knows the worker that asks, so it needs no document.
+void PageHost::request_extension_resource(URL::URL const& url, Optional<Web::HTML::CrossProcessId>, Optional<URL::URL> const& url_that_redirected, StringView web_request_type, ExtensionResourceCallback on_complete)
+{
+    m_client.request_extension_resource(url, url_that_redirected, web_request_type, move(on_complete));
 }
 
 Web::FileSystem::Response PageHost::page_did_request_file_system_operation(Web::HTML::EnvironmentSettingsObject const& environment, Web::FileSystem::Request const& request)
@@ -181,33 +217,6 @@ RefPtr<Web::HTML::DedicatedWorkerThreadLink> PageHost::start_dedicated_worker(We
     return move(started_thread.value().link);
 }
 
-bool PageHost::can_hand_fetches_to_owners_service_worker() const
-{
-    return m_client.dedicated_worker_thread_link();
-}
-
-void PageHost::hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request> request, String client_id, bool is_worker_script_fetch, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal> const& abort_signal, GC::Ref<GC::Function<void(RefPtr<Web::Fetch::Infrastructure::Response>)>> on_response)
-{
-    auto* link = m_client.dedicated_worker_thread_link();
-    if (!link) {
-        on_response->function()(nullptr);
-        return;
-    }
-    auto fetch_id = m_next_fetch_handed_to_owner_id++;
-    m_fetches_handed_to_owner.set(fetch_id, { on_response, is_worker_script_fetch });
-    link->hand_fetch_to_owners_service_worker(move(request), move(client_id), is_worker_script_fetch, abort_signal, fetch_id);
-}
-
-void PageHost::did_handle_fetch_in_owner(u64 fetch_id, bool is_controlled, RefPtr<Web::Fetch::Infrastructure::Response> response)
-{
-    auto fetch = m_fetches_handed_to_owner.take(fetch_id);
-    if (!fetch.has_value())
-        return;
-    if (fetch->is_worker_script_fetch)
-        m_is_controlled_by_owners_service_worker = is_controlled;
-    fetch->on_response->function()(move(response));
-}
-
 void PageHost::ensure_compositor_host()
 {
     if (m_compositor_host)
@@ -225,9 +234,9 @@ void PageHost::compositor_process_reconnected()
     page().notify_all_canvas_elements_of_lost_backing_storage();
 }
 
-void PageHost::did_finish_loading_worker_script(bool worker_is_secure_context)
+void PageHost::did_finish_loading_worker_script(bool worker_is_secure_context, Optional<URL::URL> creation_url)
 {
-    m_client.async_did_finish_loading_worker_script(worker_is_secure_context);
+    m_client.async_did_finish_loading_worker_script(worker_is_secure_context, move(creation_url));
 }
 
 void PageHost::did_fail_loading_worker_script()
@@ -242,6 +251,84 @@ void PageHost::did_fail_loading_worker_script()
     m_client.async_did_fail_loading_worker_script();
 }
 
+void PageHost::did_run_service_worker(Web::ServiceWorker::RunServiceWorkerResult result, Vector<String> event_types_to_handle)
+{
+    m_client.async_did_run_service_worker(result, event_types_to_handle);
+}
+
+void PageHost::did_finish_service_worker_lifecycle_event(Web::ServiceWorker::ServiceWorkerLifecycleEvent event, bool succeeded)
+{
+    m_client.async_did_finish_service_worker_lifecycle_event(event, succeeded);
+}
+
+void PageHost::page_did_request_service_worker_ready(Web::HTML::EnvironmentId const& environment_id, Web::ServiceWorker::ServiceWorkerRequestId request_id, URL::URL const& creation_url)
+{
+    m_client.async_did_request_service_worker_ready(environment_id, request_id, creation_url);
+}
+
+void PageHost::page_did_call_service_worker_skip_waiting(Web::ServiceWorker::ServiceWorkerRequestId request_id)
+{
+    m_client.async_did_call_service_worker_skip_waiting(request_id);
+}
+
+void PageHost::page_did_post_message_to_service_worker(Web::ServiceWorker::ServiceWorkerClientSnapshot source, Web::ServiceWorker::ServiceWorkerId service_worker_id, Web::HTML::SerializedTransferRecord message)
+{
+    m_client.async_did_post_message_to_service_worker(source, service_worker_id, move(message));
+}
+
+void PageHost::page_did_post_message_to_service_worker_client(String client_id, Web::HTML::SerializedTransferRecord message)
+{
+    m_client.async_did_post_message_to_service_worker_client(client_id, move(message));
+}
+
+void PageHost::page_did_release_cache_objects(Web::HTML::EnvironmentId const& environment_id, Vector<u64> const& cache_ids)
+{
+    m_client.async_did_release_cache_objects(environment_id, cache_ids);
+}
+
+Web::HubWillReply PageHost::page_did_request_cache_storage_operation(Web::HTML::EnvironmentId const& environment_id, u64 request_id, Web::ServiceWorker::CacheStorageRequest const& request)
+{
+    m_client.async_did_request_cache_storage_operation(environment_id, request_id, request);
+    return Web::HubWillReply::Yes;
+}
+
+void PageHost::page_did_request_navigation_preload(Web::HTML::EnvironmentId const& environment_id, Web::ServiceWorker::ServiceWorkerRequestId request_id, Web::ServiceWorker::ServiceWorkerRegistrationId registration_id, Web::ServiceWorker::ServiceWorkerNavigationPreloadOperation operation, ByteString header_value)
+{
+    m_client.async_did_request_navigation_preload(environment_id, request_id, registration_id, operation, header_value);
+}
+
+void PageHost::page_did_request_service_worker_clients(Web::ServiceWorker::ServiceWorkerRequestId request_id, String client_id, bool is_get, bool include_uncontrolled, Web::Bindings::ClientType type)
+{
+    m_client.async_did_request_service_worker_clients(request_id, client_id, is_get, include_uncontrolled, type);
+}
+
+Web::HubWillReply PageHost::page_did_request_service_worker_match(Web::ServiceWorker::ServiceWorkerRequestId request_id, Web::HTML::EnvironmentId const& reserved_client, URL::URL const& url)
+{
+    m_client.async_did_request_service_worker_match(request_id, reserved_client, url);
+    return Web::HubWillReply::Yes;
+}
+
+void PageHost::page_did_request_service_worker_claim(Web::ServiceWorker::ServiceWorkerRequestId request_id)
+{
+    m_client.async_did_request_service_worker_claim(request_id);
+}
+
+void PageHost::page_did_request_service_worker_client_navigation(Web::ServiceWorker::ServiceWorkerRequestId request_id, String client_id, URL::URL url)
+{
+    m_client.async_did_request_service_worker_client_navigation(request_id, move(client_id), move(url));
+}
+
+Web::HubWillReply PageHost::page_did_request_service_worker_fetch_channel(Web::ServiceWorker::ServiceWorkerRequestId request_id, Web::HTML::EnvironmentId const& client, Web::ServiceWorker::ServiceWorkerId service_worker_id)
+{
+    m_client.async_did_request_service_worker_fetch_channel(request_id, client, service_worker_id);
+    return Web::HubWillReply::Yes;
+}
+
+void PageHost::did_change_service_worker_pending_events(bool has_pending_events)
+{
+    m_client.async_did_change_service_worker_pending_events(has_pending_events);
+}
+
 PageHost::PageHost(ConnectionFromClient& client)
     : m_client(client)
     , m_page(Web::Page::create(*this))
@@ -249,12 +336,30 @@ PageHost::PageHost(ConnectionFromClient& client)
     setup_palette();
 }
 
-void PageHost::visit_edges(JS::Cell::Visitor& visitor)
+void PageHost::visit_edges(GC::Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
     visitor.visit(m_page);
-    for (auto& fetch : m_fetches_handed_to_owner)
-        visitor.visit(fetch.value.on_response);
+}
+
+void PageHost::page_did_import_service_worker_script(Web::ServiceWorker::ServiceWorkerScriptResource const& script)
+{
+    m_client.async_did_import_service_worker_script(script);
+}
+
+void PageHost::page_did_use_service_worker_script(URL::URL const& url)
+{
+    m_client.async_did_use_service_worker_script(url);
+}
+
+void PageHost::page_did_fetch_imported_service_worker_script_from_network()
+{
+    m_client.async_did_fetch_imported_service_worker_script_from_network();
+}
+
+void PageHost::page_did_fetch_subresource_with_service_worker(Web::HTML::EnvironmentId const& client, Web::ServiceWorker::ServiceWorkerId service_worker_id)
+{
+    m_client.async_did_fetch_subresource_with_service_worker(client, service_worker_id);
 }
 
 }

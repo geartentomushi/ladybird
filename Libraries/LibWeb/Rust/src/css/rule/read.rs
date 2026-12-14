@@ -127,8 +127,7 @@ pub extern "C" fn rust_rule_list_has_counter_style_rules(list: &NativeRuleList) 
     .is_break()
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_rule_list_has_anonymous_layer(list: &NativeRuleList) -> bool {
+pub(crate) fn rule_list_has_anonymous_layer(list: &NativeRuleList) -> bool {
     list.visit_descendant_rules(&mut |rule| {
         let anonymous = match rule {
             RuleRef::Materialized(rule) => match &rule.payload {
@@ -153,13 +152,6 @@ pub extern "C" fn rust_rule_list_has_anonymous_layer(list: &NativeRuleList) -> b
 pub extern "C" fn rust_rule_list_shared_contents_identity(list: &NativeRuleList) -> usize {
     list.shared_contents()
         .map_or(0, |contents| std::sync::Arc::as_ptr(&contents) as usize)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_rule_list_clone_shared_contents(list: &NativeRuleList) -> *const NativeRuleList {
-    list.shared_contents().map_or(std::ptr::null(), |contents| {
-        std::rc::Rc::into_raw(NativeRuleList::from_parsed(contents))
-    })
 }
 
 #[unsafe(no_mangle)]
@@ -307,9 +299,9 @@ impl<'a> RuleRef<'a> {
                 RulePayload::FontFace(block)
                 | RulePayload::FunctionDeclarations(block)
                 | RulePayload::ViewTransition(block)
-                | RulePayload::FontPaletteValues { descriptors: block, .. }
                 | RulePayload::Page { descriptors: block, .. } => Some(block.data()),
                 RulePayload::CounterStyle(rule) => Some(rule.descriptors()),
+                RulePayload::FontPaletteValues(rule) => Some(rule.descriptors()),
                 _ => None,
             },
             Self::Shared(rule, _) => rule.descriptors(),
@@ -380,7 +372,7 @@ impl<'a> RuleRef<'a> {
                 RulePayload::Property(property) => Some(property.name.clone()),
                 RulePayload::Keyframes(name) => Some(name.borrow().clone()),
                 RulePayload::CounterStyle(rule) => Some(rule.name()),
-                RulePayload::FontPaletteValues { name, .. } => Some(name.clone()),
+                RulePayload::FontPaletteValues(rule) => Some(rule.name()),
                 RulePayload::PositionTry { name, .. } => Some(name.clone()),
                 _ => None,
             },

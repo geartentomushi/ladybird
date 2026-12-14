@@ -213,7 +213,7 @@ static GC::Ptr<HTML::Navigable> related_navigable(HTML::EnvironmentSettingsObjec
     //     2. If navigable is not null, append navigable to related navigables.
     // FIXME: 3. Otherwise if the global object specified by settings is a WorkerGlobalScope, for each owner in the global
     //           object's owner set:
-    if (auto* window = HTML::window_from_global_object(settings.global_object()))
+    if (auto* window = as_if<HTML::Window>(settings.global_object_impl()))
         return window->associated_document().navigable();
 
     // 4. Return related navigables.
@@ -330,8 +330,8 @@ static void error_reporting_steps(HTML::EnvironmentSettingsObject& settings, Str
 
 void ensure_console_steps_run_for(DOM::Document& document)
 {
-    // NB: A document that has a console client of its own runs the console steps through it.
-    if (document.console_client())
+    // NB: A document that has a DevTools console runs the console steps through its client.
+    if (document.devtools_console())
         return;
 
     web_bidi_install_console_steps_client(document.relevant_settings_object());

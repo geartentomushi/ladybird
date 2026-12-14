@@ -58,7 +58,6 @@ struct NavigationParams : GC::Cell {
 
     // A window environment reserved during the fetch takes over this target browsing context.
     GC::Ptr<BrowsingContext> reserved_environment_target_browsing_context;
-    bool may_be_controlled_by_service_worker { true };
 
     // null or an algorithm accepting a Document, once it has been created
     GC::Ptr<GC::Function<void(DOM::Document&)>> commit_early_hints { nullptr };

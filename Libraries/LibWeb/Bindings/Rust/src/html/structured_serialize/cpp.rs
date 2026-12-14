@@ -23,6 +23,7 @@ use crate::bindings::Exception;
 use crate::bindings::environment_settings_object::settings_object_of_realm;
 use crate::bindings::interface::implementation_if_wrapper;
 use crate::html::image_bitmap::ImageBitmap;
+use crate::html::structured_serialize::TransferListEntry;
 use crate::html::structured_serialize::message_record::SharedMemory;
 use crate::webidl::dom_exception::{self, DOMExceptionFields};
 
@@ -56,11 +57,6 @@ unsafe extern "C" {
         count: usize,
     ) -> *mut c_void;
     fn web_structured_serialize_shared_pixels_destroy(buffers: *mut c_void);
-    fn web_structured_serialize_transferred_values_append(transferred_values: *mut c_void, value: *mut c_void);
-}
-
-fn object_into_abi<T>(object: Gc<T>) -> *mut c_void {
-    object.as_ptr().cast()
 }
 
 /// The same-agent side table of an HTML::IPCSerializationRecord: the SharedArrayBuffers that the record aliases instead
@@ -185,12 +181,12 @@ impl<'a> ReceivedIPCSerializationRecord<'a> {
 ///         the shared memory of the record of the transfer is the buffer index. Without it, as when there is not enough
 ///         memory for it, the pixels travel inline.
 pub(crate) fn gather_image_bitmap_pixels(
-    transfer_list: &[Gc<Object>],
+    transfer_list: &[impl TransferListEntry],
     buffer_index: u32,
 ) -> (ImageBitmapSharedPixels, Option<SharedMemory>) {
     let frames: Vec<*const c_void> = transfer_list
         .iter()
-        .filter_map(|object| implementation_if_wrapper::<ImageBitmap>(*object))
+        .filter_map(|transferable| implementation_if_wrapper::<ImageBitmap>(transferable.object()))
         .map(|image_bitmap| image_bitmap.raw_frame())
         .filter(|frame| !frame.is_null())
         .collect();
@@ -328,25 +324,6 @@ impl Drop for OwnedSerializedTransferRecord {
         // SAFETY: This owns the record.
         unsafe { web_structured_serialize_transfer_record_destroy(self.0.0.as_ptr()) };
         release_stores_of_lost_messages();
-    }
-}
-
-/// The list of transferred values of a structured deserialization with transfer: a Vector<GC::Root<JS::Object>> that
-/// C++ lends.
-#[derive(Clone, Copy)]
-pub(crate) struct TransferredValues(NonNull<c_void>);
-
-impl TransferredValues {
-    /// # Safety
-    ///
-    /// `transferred_values` must be a list that C++ lends while this is used.
-    pub(crate) unsafe fn from_raw(transferred_values: *mut c_void) -> Self {
-        Self(NonNull::new(transferred_values).expect("C++ lends a list"))
-    }
-
-    pub(crate) fn append(self, value: Gc<Object>) {
-        // SAFETY: The list is lent, and the value is live.
-        unsafe { web_structured_serialize_transferred_values_append(self.0.as_ptr(), object_into_abi(value)) };
     }
 }
 

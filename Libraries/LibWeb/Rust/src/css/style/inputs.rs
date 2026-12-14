@@ -30,12 +30,14 @@ pub enum ReplacedContentInput {
     TextArea { cols: u32, rows: u32 },
     /// An `<input>`'s preferred character count and whether its type makes it a text entry widget.
     /// Number inputs with a range-derived or explicit count reserve space for their stepper too. A file input with
-    /// at most one selected file elides the text that doesn't fit in the middle of its line.
+    /// at most one selected file elides the text that doesn't fit in the middle of its line. A date and time input is
+    /// as wide as its fields.
     Input {
         size: u32,
         is_text_entry: bool,
         include_number_stepper: bool,
         applies_middle_ellipsis: bool,
+        is_sized_by_its_fields: bool,
     },
     /// An `<input>` in the Range state, a slider.
     RangeInput,
@@ -79,6 +81,7 @@ impl ReplacedContentInput {
                 is_text_entry: kind == Kind::TextEntryInput as u8,
                 include_number_stepper: values[1] != 0,
                 applies_middle_ellipsis: values[2] != 0,
+                is_sized_by_its_fields: values[3] != 0,
             },
             kind if kind == Kind::RangeInput as u8 => Self::RangeInput,
             kind if kind == Kind::Canvas as u8 => Self::Canvas {
@@ -429,7 +432,11 @@ impl RetainedState {
             }
         }
         match self.atoms.raw_identities_of(name_atoms) {
-            Some(raws) => resolved.names.extend(raws),
+            Some(raws) => {
+                resolved.names.extend(raws);
+                resolved.names.sort_unstable();
+                resolved.names.dedup();
+            }
             None => resolved.reached_by_any_arrival = true,
         }
         self.relational_arrival_keys = Arc::new(resolved);
@@ -1501,7 +1508,19 @@ impl RetainedState {
         // If the query container does not have a principal box, or the principal box is not a layout containment box,
         // or the query container does not support container size queries on the relevant axes,
         // then the result of evaluating the size feature is unknown.
-        let size_queries_available = !matches!(box_kind, ElementBoxKind::NoBox | ElementBoxKind::SvgForeignObject)
+        // NB: Containment does not apply to the boxes SVG lays out inside an svg element, foreignObject included, so
+        //     they do not support size queries.
+        let is_svg_internal_box = matches!(
+            box_kind,
+            ElementBoxKind::SvgGraphics
+                | ElementBoxKind::SvgText
+                | ElementBoxKind::SvgTextPath
+                | ElementBoxKind::SvgForeignObject
+                | ElementBoxKind::SvgImage
+                | ElementBoxKind::SvgGeometry
+        );
+        let size_queries_available = box_kind != ElementBoxKind::NoBox
+            && !is_svg_internal_box
             && !display.is_none()
             && !display.is_contents()
             && !display.is_table_inside()
@@ -1659,10 +1678,16 @@ impl StyleEngine {
         self.retained.process_style = process;
     }
 
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn new() -> Self {
+        Self::with_process_style(&Arc::default())
+    }
+
+    /// Start with the process's atoms and default groups so each document can use them from the outset.
+    #[must_use]
+    pub(crate) fn with_process_style(process_style: &Arc<super::ProcessStyle>) -> Self {
         let tree = HostTree::new();
-        let process_style = Arc::<super::ProcessStyle>::default();
         Self {
             retained: RetainedState {
                 counters: Counters::new(),
@@ -1671,7 +1696,7 @@ impl StyleEngine {
                 tree,
                 deepest_element: Arc::default(),
                 rules: crate::fork::ForkShared::new(RuleStore::new()),
-                process_style: Arc::clone(&process_style),
+                process_style: Arc::clone(process_style),
                 declaration_block_version: Arc::new(std::sync::atomic::AtomicU32::new(1)),
 
                 document_style_computation_inputs: Default::default(),

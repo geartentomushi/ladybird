@@ -9,7 +9,6 @@
 #include <AK/WeakPtr.h>
 #include <LibGC/Function.h>
 #include <LibGC/Heap.h>
-#include <LibMedia/PlaybackDebugInfo.h>
 #include <LibWeb/CSS/CSSStyleProperties.h>
 #include <LibWeb/CSS/PropertyID.h>
 #include <LibWeb/DOM/BindingsGlue.h>
@@ -27,6 +26,7 @@
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/TimeRanges.h>
 #include <LibWeb/HTML/Window.h>
+#include <LibWeb/MediaClient/RemotePlaybackManager.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/PictureInPicture/PictureInPictureController.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
@@ -254,7 +254,7 @@ void MediaControls::set_up_event_listeners()
         self.update_timeline();
         self.update_timestamp();
         self.update_volume_and_mute_indicator();
-        self.m_playback_debug_info = {};
+        self.m_playback_debug_info = nullptr;
         self.refresh_statistics();
         return true;
     });
@@ -308,7 +308,8 @@ void MediaControls::set_up_event_listeners()
 
     // Timeline scrubbing
     static constexpr auto compute_timeline_progress = [](UIEvents::MouseEventData const& event, DOM::Element& timeline_element) -> double {
-        auto rect = timeline_element.get_bounding_client_rect();
+        CSSPixelRect rect;
+        DOM::RustFFI::rust_dom_element_bounding_client_rect(&timeline_element, &rect);
         return clamp((event.client_x - rect.left().to_double()) / rect.width().to_double(), 0.0, 1.0);
     };
 
@@ -386,7 +387,8 @@ void MediaControls::set_up_event_listeners()
 
     // Volume scrubbing
     static constexpr auto compute_volume = [](UIEvents::MouseEventData const& event, DOM::Element& volume_element) -> Optional<double> {
-        auto rect = volume_element.get_bounding_client_rect();
+        CSSPixelRect rect;
+        DOM::RustFFI::rust_dom_element_bounding_client_rect(&volume_element, &rect);
         if (rect.width() <= 0)
             return {};
         return clamp((event.client_x - rect.left().to_double()) / rect.width().to_double(), 0.0, 1.0);
@@ -955,7 +957,7 @@ void MediaControls::update_statistics_visibility()
             refresh_statistics();
     } else {
         m_statistics_sections.clear();
-        m_playback_debug_info = {};
+        m_playback_debug_info = nullptr;
         if (auto content = m_dom->statistics_content)
             content->remove_all_children();
     }
@@ -967,11 +969,11 @@ void MediaControls::update_statistics_visibility()
         m_media_element->remove_playback_debug_info_listener(*this);
 }
 
-void MediaControls::playback_debug_info_reported(Media::PlaybackDebugInfo const& info)
+void MediaControls::playback_debug_info_reported(NonnullRefPtr<MediaClient::PlaybackDebugInfo> info)
 {
     if (!m_dom->statistics_panel || !m_host->is_showing_statistics() || !m_media_element)
         return;
-    m_playback_debug_info = info;
+    m_playback_debug_info = move(info);
     refresh_statistics();
 }
 
@@ -979,7 +981,7 @@ void MediaControls::refresh_statistics()
 {
     if (!m_dom->statistics_panel || !m_host->is_showing_statistics() || !m_media_element)
         return;
-    show_statistics(describe_media_statistics(*m_media_element, m_playback_debug_info));
+    show_statistics(describe_media_statistics(*m_media_element, m_playback_debug_info.ptr()));
 }
 
 bool MediaControls::is_in_statistics(GC::Ptr<DOM::Node const> node) const

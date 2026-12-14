@@ -123,8 +123,8 @@ impl Inputs {
     /// Any number of tagged values.
     const TAGGED_ANY: Self = Self::AtLeast(&[], Repr::Tagged);
     /// An object and a key, and if the key is the key of a for-in loop's property iterator cache at an index, that
-    /// cache and the index.
-    const OBJECT_KEY: Self = Self::WithOptional(&[Repr::Tagged, Repr::Tagged], &[Repr::Tagged, Repr::Int32]);
+    /// cache’s address and the index.
+    const OBJECT_KEY: Self = Self::WithOptional(&[Repr::Tagged, Repr::Tagged], &[Repr::Pointer, Repr::Int32]);
 
     /// The representations of `count` inputs, if they are of this signature, or `None` if `count` is wrong. A
     /// `HelperCall` of an intrinsic without one, and `Unchecked`, accept anything.
@@ -344,7 +344,7 @@ impl Op<'_> {
                 }
             }
             Op::Int32WrappingBinary { .. } | Op::Int32Compare { .. } => OpInfo::pure(I::INT32_2),
-            Op::TaggedEquals { .. } => OpInfo::pure(I::TAGGED_2),
+            Op::TaggedEquals { .. } | Op::SameValue => OpInfo::pure(I::TAGGED_2),
             // NB: The elements kind of a typed array never changes.
             Op::CheckElements {
                 kind: ElementsKind::TypedArray(_),
@@ -358,17 +358,28 @@ impl Op<'_> {
             Op::CheckNonNegativeInt32 => OpInfo::check(ExitKind::Overflow, I::INT32),
             Op::CheckUint32IsInt32 => OpInfo::check(ExitKind::NotInt32, I::INT32),
             Op::LoadTypedArrayLength | Op::LoadTypedArrayDataOffset => {
-                OpInfo::pure(I::POINTER).with_properties(P::reading(Locations::ELEMENT_COUNTS))
+                OpInfo::pure(I::POINTER).with_properties(P::reading(Locations::TYPED_ARRAY_STORAGE))
             }
             Op::TypedArrayDataAddress => OpInfo::pure(I::POINTER),
             Op::CheckTypedArrayStorage => OpInfo::check(ExitKind::OutOfBounds, I::POINTER),
             Op::CheckBounds => OpInfo::check(ExitKind::OutOfBounds, I::INT32_2),
-            Op::LoadElementAt { .. } => OpInfo::pure(I::POINTER_INT32).with_properties(P::reading(Locations::ELEMENTS)),
+            // NB: Typed array accesses take the address of the typed array last, which keeps it alive.
+            Op::LoadElementAt { kind } => {
+                let inputs = match kind {
+                    ElementsKind::TypedArray(_) => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Pointer]),
+                    _ => I::POINTER_INT32,
+                };
+                OpInfo::pure(inputs).with_properties(P::reading(Locations::ELEMENTS))
+            }
             // NB: Stores within the bounds change no element count.
             Op::StoreElementAt { kind } => {
-                let inputs = match kind.stored_repr() {
-                    Repr::Float64 => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Float64]),
-                    Repr::Int32 => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Int32]),
+                let inputs = match (kind, kind.stored_repr()) {
+                    (ElementsKind::TypedArray(_), Repr::Float64) => {
+                        I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Float64, Repr::Pointer])
+                    }
+                    (ElementsKind::TypedArray(_), _) => {
+                        I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Int32, Repr::Pointer])
+                    }
                     _ => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Tagged]),
                 };
                 OpInfo::pure(inputs).with_properties(P::writing(Locations::ELEMENTS))
@@ -547,7 +558,7 @@ impl Op<'_> {
             Op::SingleCharacterString => OpInfo::pure(I::INT32),
             // NB: A cache miss and strings whose characters only the slow
             //     path reads stay that way until the slow path ran.
-            Op::StringsEqual => OpInfo::pure(I::TAGGED_2),
+            Op::StringsEqual | Op::StringEqualsValue => OpInfo::pure(I::TAGGED_2),
             Op::ConcatenateStrings { .. } => OpInfo::pure(I::TAGGED_2).with_properties(P {
                 allocates: true,
                 ..P::PURE
@@ -597,9 +608,10 @@ impl Op<'_> {
                 OpInfo::pure(I::POINTER_INT32).with_properties(P::writing(Locations::ITERATORS))
             }
             Op::FinishArrayIterator => OpInfo::pure(I::POINTER).with_properties(P::writing(Locations::ITERATORS)),
+            Op::OpenPropertyIteration => OpInfo::pure(I::TAGGED).with_properties(P::reading(Locations::ALL)),
             // NB: The keys of a cache never change.
-            Op::LoadPropertyIteratorKeyCount => OpInfo::pure(I::TAGGED),
-            Op::LoadPropertyIteratorKey => OpInfo::pure(I::Exactly(&[Repr::Tagged, Repr::Int32])),
+            Op::LoadPropertyIteratorKeyCount => OpInfo::pure(I::POINTER),
+            Op::LoadPropertyIteratorKey => OpInfo::pure(I::POINTER_INT32),
             // NB: The slow path call leaves its outputs where the node reads
             //     them, so it stays right after the call (which the verifier
             //     checks). Its input, the call, ties it there.
@@ -672,6 +684,7 @@ impl BranchCondition {
             BranchCondition::IndexInBounds | BranchCondition::Int32(_) => &[Repr::Int32, Repr::Int32],
             BranchCondition::MagicalLength
             | BranchCondition::Extensible
+            | BranchCondition::HtmlDdaObject
             | BranchCondition::HoleFillableArray
             | BranchCondition::ArrayIterator
             | BranchCondition::GeneratorObject
@@ -682,11 +695,9 @@ impl BranchCondition {
             | BranchCondition::ResolvedString
             | BranchCondition::BindingMutable { .. }
             | BranchCondition::NextBindingOfShape { .. } => &[Repr::Pointer],
-            BranchCondition::Shape(_) => &[Repr::Tagged, Repr::Pointer],
+            BranchCondition::Shape(_) | BranchCondition::PropertyIteratorCacheValid => &[Repr::Tagged, Repr::Pointer],
             BranchCondition::Float64(_) => &[Repr::Float64, Repr::Float64],
-            BranchCondition::TaggedEquals { .. } | BranchCondition::PropertyIteratorCacheValid => {
-                &[Repr::Tagged, Repr::Tagged]
-            }
+            BranchCondition::TaggedEquals { .. } | BranchCondition::IdentityComparable => &[Repr::Tagged, Repr::Tagged],
         }
     }
 }

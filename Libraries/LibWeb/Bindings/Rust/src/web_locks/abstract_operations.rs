@@ -99,7 +99,7 @@ pub unsafe extern "C" fn web_rust_web_locks_terminate_remaining_locks_and_reques
 ///
 /// `environment` must be live and `id` must borrow UTF-8 bytes for the duration of the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_web_locks_migrate_client_id(vm: &Vm, environment: *mut c_void, id: Span<'_, u8>) {
+pub unsafe extern "C" fn web_rust_web_locks_migrate_client_id(environment: *mut c_void, id: Span<'_, u8>) {
     if !agent::has_agent_id() {
         return;
     }
@@ -107,7 +107,12 @@ pub unsafe extern "C" fn web_rust_web_locks_migrate_client_id(vm: &Vm, environme
     let environment = unsafe { CppEnvironmentSettingsObject::from_raw(environment) };
     let new_id = Utf16String::from_utf8(core::str::from_utf8(id.as_slice()).expect("UTF-8 environment ID"));
     let old_id = Utf16String::from_utf8(&environment.id());
-    queue_web_locks_task(vm, environment.realm(), (old_id, new_id), |_, (old_id, new_id)| {
-        agent::migrate_client_id(&old_id, &new_id);
-    });
+    queue_web_locks_task(
+        Vm::of_this_thread(),
+        environment.realm(),
+        (old_id, new_id),
+        |_, (old_id, new_id)| {
+            agent::migrate_client_id(&old_id, &new_id);
+        },
+    );
 }

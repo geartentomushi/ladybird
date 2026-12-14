@@ -1,11 +1,19 @@
 // https://w3c.github.io/ServiceWorker/#extendablemessageevent-interface
-[Exposed=ServiceWorker, RustBindings]
+[Exposed=ServiceWorker, ImplementedIn=Rust]
 interface ExtendableMessageEvent : ExtendableEvent {
-    // FIXME: constructor(DOMString type, optional ExtendableMessageEventInit eventInitDict = {});
+    constructor(DOMString type, optional ExtendableMessageEventInit eventInitDict = {});
     readonly attribute any data;
     readonly attribute USVString origin;
     readonly attribute DOMString lastEventId;
-    // FIXME: The source is (Client or ServiceWorker or MessagePort)?, once Client is implemented.
-    [SameObject] readonly attribute any source;
-    [ReturnsJSValue] readonly attribute FrozenArray<MessagePort> ports;
+    [SameObject] readonly attribute (Client or ServiceWorker or MessagePort)? source;
+    // FIXME: This should be FrozenArray<MessagePort>, but must also always return the same object.
+    readonly attribute any ports;
+};
+
+dictionary ExtendableMessageEventInit : ExtendableEventInit {
+    any data = null;
+    USVString origin = "";
+    DOMString lastEventId = "";
+    (Client or ServiceWorker or MessagePort)? source = null;
+    sequence<MessagePort> ports = [];
 };

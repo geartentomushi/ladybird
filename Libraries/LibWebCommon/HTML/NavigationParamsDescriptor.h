@@ -18,6 +18,7 @@
 #include <LibHTTP/Cache/CacheMode.h>
 #include <LibHTTP/Header.h>
 #include <LibIPC/Forward.h>
+#include <LibIPC/TransportHandle.h>
 #include <LibURL/Origin.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/Bindings/PerformanceNavigationTiming.h>
@@ -36,33 +37,11 @@
 #include <LibWebCommon/HTML/UserNavigationInvolvement.h>
 #include <LibWebCommon/PermissionsPolicy/PermissionsPolicy.h>
 #include <LibWebCommon/ReferrerPolicy/ReferrerPolicy.h>
+#include <LibWebCommon/ServiceWorker/ServiceWorkerDescriptor.h>
+#include <LibWebCommon/WebExtensions/ContentScripts.h>
 
 namespace Web::HTML {
 
-// Process-safe representations of the records produced by creating navigation params. The
-// selected WebContent process materializes the GC-backed Request, Response, and Environment from
-// these records when it runs the navigation-and-traversal task queued by population step 5.
-struct NavigationRequestDescriptor {
-    Vector<URL::URL> url_list;
-    ByteString method;
-
-    // https://fetch.spec.whatwg.org/#concept-request-client
-    // Preserve whether the request's client is null for the redirect count exposure check performed after a process swap.
-    bool client_is_null { false };
-
-    Fetch::Infrastructure::RequestReferrerType referrer;
-    ReferrerPolicy::ReferrerPolicy referrer_policy { ReferrerPolicy::DEFAULT_REFERRER_POLICY };
-    SerializedPolicyContainer policy_container;
-    u8 redirect_count { 0 };
-    bool text_directive_user_activation { false };
-    bool browsing_context_group_has_multiple_contexts { false };
-
-    // Whether the navigation bypassed the HTTP cache, which the new Document's own fetches then do while it loads.
-    HTTP::CacheMode cache_mode { HTTP::CacheMode::Default };
-
-    // Whether the navigation was fetched without service workers, so that none controls the new Document.
-    bool skips_service_workers { false };
-};
 // The DevTools ids of the requests the UI process fetches start here, above those of RequestServer clients' requests.
 constexpr u64 first_ui_process_network_request_id = 1ull << 62;
 
@@ -80,6 +59,17 @@ struct NavigationResponseBodyHandle {
 
 using NavigationResponseBody = Variant<Empty, NavigationResponseBodyHandle, ByteBuffer>;
 
+// The body of a response that a service worker gave the navigation's fetch event.
+struct NavigationResponseBodyStream {
+    // The bytes of the body that the Hub read from the channel.
+    ByteBuffer bytes_read;
+    // The channel the rest of the body arrives through.
+    IPC::TransportHandle channel;
+};
+
+// The body of the response that the process creating a navigation's document gets, which can be a stream.
+using NavigationDocumentResponseBody = Variant<Empty, NavigationResponseBodyHandle, ByteBuffer, NavigationResponseBodyStream>;
+
 struct NavigationResponseDescriptor {
     // https://fetch.spec.whatwg.org/#concept-response-url
     Optional<URL::URL const&> url() const
@@ -93,7 +83,6 @@ struct NavigationResponseDescriptor {
     u16 status { 200 };
     ByteString status_message;
     Vector<HTTP::Header> headers;
-    Optional<Vector<HTTP::Header>> internal_headers;
     bool timing_allow_passed { false };
 
     // https://fetch.spec.whatwg.org/#concept-response-cache-state
@@ -102,10 +91,7 @@ struct NavigationResponseDescriptor {
     // https://fetch.spec.whatwg.org/#response-redirect-taint
     Fetch::Infrastructure::RedirectTaint redirect_taint { Fetch::Infrastructure::RedirectTaint::SameOrigin };
 
-    NavigationResponseBody body;
-
-    // Whether a service worker handled the fetch, so the body may be one the worker made rather than RequestServer.
-    bool handled_by_service_worker { false };
+    NavigationDocumentResponseBody body;
 
     // https://fetch.spec.whatwg.org/#concept-response-body-info
     // The sizes of a body held here, which the process creating the document cannot count itself.
@@ -165,6 +151,9 @@ struct DocumentInitialization {
 
     Variant<ReusedWindow, NewWindow> window;
     EnvironmentId environment_id;
+
+    // https://html.spec.whatwg.org/multipage/webappapis.html#concept-environment-active-service-worker
+    Optional<ServiceWorker::ServiceWorkerDescriptor> active_service_worker;
     bool agent_cluster_is_origin_keyed { false };
     Optional<u64> new_browsing_context_group_id;
 
@@ -173,6 +162,9 @@ struct DocumentInitialization {
     bool text_directive_user_activation { false };
     bool browsing_context_group_has_multiple_contexts { false };
     u16 redirect_count { 0 };
+
+    // The files of the content scripts of extensions that go into the document, which the Hub chose for it.
+    Vector<WebExtensions::ContentScriptsOfExtension> content_scripts {};
 };
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#non-fetch-scheme-navigation-params
@@ -199,6 +191,12 @@ WEBCOMMON_API ErrorOr<void> encode(Encoder&, Web::HTML::NavigationResponseBodyHa
 
 template<>
 WEBCOMMON_API ErrorOr<Web::HTML::NavigationResponseBodyHandle> decode(Decoder&);
+
+template<>
+WEBCOMMON_API ErrorOr<void> encode(Encoder&, Web::HTML::NavigationResponseBodyStream const&);
+
+template<>
+WEBCOMMON_API ErrorOr<Web::HTML::NavigationResponseBodyStream> decode(Decoder&);
 
 template<>
 WEBCOMMON_API ErrorOr<void> encode(Encoder&, Web::HTML::NavigationResponseDescriptor const&);

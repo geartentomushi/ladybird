@@ -8,13 +8,16 @@
 #include <LibTest/TestCase.h>
 #include <LibWeb/Bindings/Document.h>
 #include <LibWeb/Bindings/MainThreadVM.h>
-#include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/DOM/Document.h>
+#include <LibWeb/DOM/ElementFactory.h>
 #include <LibWeb/Fetch/Fetching/Fetching.h>
 #include <LibWeb/HTML/HTMLHeadElement.h>
 #include <LibWeb/HTML/HTMLLinkElement.h>
 #include <LibWeb/HTML/LocalTraversableNavigable.h>
 #include <LibWeb/HTML/Scripting/Agent.h>
+#include <LibWeb/HTML/Scripting/Environments.h>
+#include <LibWeb/HTML/Window.h>
+#include <LibWeb/Namespace.h>
 #include <LibWeb/Platform/FontPlugin.h>
 #include <LibWeb/Platform/ImageCodecPlugin.h>
 
@@ -53,10 +56,10 @@ TEST_CASE(each_favicon_is_decoded_once)
     static CountingImageCodecPlugin image_codec;
     Web::Platform::ImageCodecPlugin::install(image_codec);
 
-    auto realm = Web::Bindings::create_a_principal_javascript_realm();
+    auto& window = Web::Bindings::create_a_window_for_testing();
     auto& agent = Web::HTML::surrounding_agent();
     agent.fetch_executor = Web::Fetch::Fetching::create_inline_fetch_executor(agent.network_activity_observers);
-    auto& page = Web::Bindings::principal_host_defined_page(*realm);
+    auto& page = window.relevant_settings_object().page();
     auto traversable = Web::HTML::LocalTraversableNavigable::create_a_new_top_level_traversable(page, nullptr, {});
     page.set_top_level_traversable(traversable);
     auto document = GC::Ref { *traversable->active_document() };
@@ -64,7 +67,7 @@ TEST_CASE(each_favicon_is_decoded_once)
     size_t expected_decode_count = 0;
 
     for (auto const& source : { "data:image/png,first"_utf16, "data:image/png,second"_utf16 }) {
-        auto element = MUST(document->create_element("link"_utf16, Web::DOM::Document::ElementCreationOptions {}));
+        auto element = MUST(Web::DOM::create_element(*document, "link"_utf16_fly_string, Web::Namespace::HTML));
         auto& link = static_cast<Web::HTML::HTMLLinkElement&>(*element);
         link.set_rel("icon"_utf16);
         link.set_href(source);

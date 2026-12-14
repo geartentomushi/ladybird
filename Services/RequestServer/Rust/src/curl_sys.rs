@@ -45,6 +45,7 @@ pub type curl_xferinfo_callback =
 pub type curl_prereq_callback = unsafe extern "C" fn(*mut c_void, *mut c_char, *mut c_char, c_int, c_int) -> c_int;
 pub type curl_multi_timer_callback = unsafe extern "C" fn(*mut CURLM, c_long, *mut c_void) -> c_int;
 pub type curl_ssl_ctx_callback = unsafe extern "C" fn(*mut CURL, *mut c_void, *mut c_void) -> c_int;
+pub type curl_closesocket_callback = unsafe extern "C" fn(*mut c_void, curl_socket_t) -> c_int;
 
 /// The start of what libcurl says about itself, which is all of it that the service reads.
 #[repr(C)]
@@ -145,6 +146,7 @@ pub const CURLOPT_SSL_CIPHER_LIST: StringOption = StringOption(10083);
 pub const CURLOPT_NOSIGNAL: LongOption = LongOption(99);
 pub const CURLOPT_ACCEPT_ENCODING: StringOption = StringOption(10102);
 pub const CURLOPT_SSL_CTX_DATA: c_int = 10109;
+pub const CURLOPT_CLOSESOCKETDATA: c_int = 10209;
 pub const CURLOPT_CONNECT_ONLY: LongOption = LongOption(141);
 pub const CURLOPT_HTTP_CONTENT_DECODING: LongOption = LongOption(158);
 pub const CURLOPT_RESOLVE: ListOption = ListOption(10203);
@@ -158,6 +160,7 @@ pub const CURLOPT_REDIR_PROTOCOLS_STR: StringOption = StringOption(10319);
 pub const CURLOPT_WRITEFUNCTION: c_int = 20011;
 pub const CURLOPT_HEADERFUNCTION: c_int = 20079;
 pub const CURLOPT_SSL_CTX_FUNCTION: c_int = 20108;
+pub const CURLOPT_CLOSESOCKETFUNCTION: c_int = 20208;
 pub const CURLOPT_XFERINFOFUNCTION: c_int = 20219;
 pub const CURLOPT_PREREQFUNCTION: c_int = 20312;
 pub const CURLOPT_PREREQDATA: c_int = 10313;
@@ -183,6 +186,7 @@ pub const CURLINFO_PRETRANSFER_TIME_T: OffsetInfo = OffsetInfo(0x60_0035);
 pub const CURLINFO_STARTTRANSFER_TIME_T: OffsetInfo = OffsetInfo(0x60_0036);
 pub const CURLINFO_APPCONNECT_TIME_T: OffsetInfo = OffsetInfo(0x60_0038);
 pub const CURLINFO_QUEUE_TIME_T: OffsetInfo = OffsetInfo(0x60_0041);
+pub const CURLINFO_POSTTRANSFER_TIME_T: OffsetInfo = OffsetInfo(0x60_0043);
 
 pub const CURL_HTTP_VERSION_1_0: c_long = 1;
 pub const CURL_HTTP_VERSION_1_1: c_long = 2;

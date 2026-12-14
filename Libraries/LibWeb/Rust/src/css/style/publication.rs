@@ -123,7 +123,7 @@ impl RetainedState {
     ) -> Option<DeclarationScope> {
         self.computed_group_sets
             .holds_an_installed_record(computed::ComputedStyleTarget::new(node, pseudo_kind))
-            .then(|| record.rare().animation_name_scope())
+            .then(|| record.rare().declaration_scopes.animation_name())
     }
 
     /// Whether the host owes an element the engine settled the animation plan its record decides,
@@ -168,7 +168,9 @@ impl RetainedState {
             existing_animations,
             |name| {
                 self.animation_keyframes()
-                    .resolve(declaration_scope, element_tree_scope, name)
+                    .resolve(declaration_scope, element_tree_scope, name, |scope, layer| {
+                        self.rules.layer_index(scope, layer)
+                    })
             },
             &mut plan,
         );
@@ -354,6 +356,18 @@ impl RetainedState {
     #[must_use]
     pub(crate) fn holds_no_records_affecting_generated_content(&self) -> bool {
         self.computed_group_sets.holds_no_records_affecting_generated_content()
+    }
+
+    /// Whether no record that an element or a box holds opens or closes quotes in `content`.
+    #[must_use]
+    pub(crate) fn holds_no_records_opening_or_closing_quotes(&self) -> bool {
+        self.computed_group_sets.holds_no_records_opening_or_closing_quotes()
+    }
+
+    /// Whether no node holds any pseudo-element record.
+    #[must_use]
+    pub(crate) fn has_no_pseudo_rows_anywhere(&self) -> bool {
+        self.computed_group_sets.has_no_pseudo_rows_anywhere()
     }
 
     /// What the node and its descendants, those in the shadow trees below it among them, do to the two pieces of
@@ -738,13 +752,6 @@ impl RetainedState {
 
     pub(crate) fn unpin_style_record(&mut self, style_record: u64) {
         self.computed_group_sets.unpin_style_record(style_record);
-    }
-
-    pub(crate) fn current_color_dependent_group_mask(longhands: ViewLonghands<'_>) -> Option<u32> {
-        let dependencies = computed::ComputedGroupSets::current_color_dependency_mask(longhands);
-        let caret_color_group = computed_group_output_mask(crate::css::property_metadata::property_id::CARET_COLOR)?;
-        let accent_color_group = computed_group_output_mask(crate::css::property_metadata::property_id::ACCENT_COLOR)?;
-        Some(dependencies | caret_color_group | accent_color_group)
     }
 
     pub(crate) fn remove_computed_pseudo(

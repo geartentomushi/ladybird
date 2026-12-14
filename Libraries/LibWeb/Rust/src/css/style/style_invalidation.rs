@@ -240,7 +240,7 @@ pub(super) fn unreadable_record_damage() -> u32 {
     damage.pack()
 }
 
-fn style_value_is_none(value: Option<&StyleValueData>) -> bool {
+pub(crate) fn style_value_is_none(value: Option<&StyleValueData>) -> bool {
     match value {
         Some(StyleValueData::Keyword { keyword }) => *keyword == crate::css::css_enums::keyword::NONE,
         Some(StyleValueData::ValueList { values, .. }) => values
@@ -647,6 +647,22 @@ fn property_invalidation_impl(
     };
     if matches!(property, property_id::CONTAINER_NAME | property_id::CONTAINER_TYPE) {
         result.recompute_descendants = true;
+    }
+    if matches!(
+        property,
+        property_id::BACKGROUND_ATTACHMENT
+            | property_id::BACKGROUND_CLIP
+            | property_id::BACKGROUND_IMAGE
+            | property_id::BORDER_TOP_COLOR
+            | property_id::BORDER_RIGHT_COLOR
+            | property_id::BORDER_BOTTOM_COLOR
+            | property_id::BORDER_LEFT_COLOR
+            | property_id::COLOR
+    ) && [old, new]
+        .into_iter()
+        .any(crate::painting::record::paint::background_resolution::has_attached_background)
+    {
+        result.ensure_visual_context(VISUAL_CONTEXT_REBUILD);
     }
     // The clip that `overflow: clip` gives a box's visual context reaches out by the box's overflow-clip-margin.
     if matches!(

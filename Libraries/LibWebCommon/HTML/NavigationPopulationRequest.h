@@ -55,7 +55,6 @@ struct NavigationPopulationRequest {
     Optional<Utf16String> navigation_id;
     // navTimingType: "navigate" for a navigation, and what step 12.8.1 of apply the history step chose for a traversal.
     Bindings::NavigationTimingType navigation_timing_type;
-    bool skips_service_workers { false };
 };
 
 struct NavigationResponseLoadsADocument {
@@ -90,7 +89,6 @@ struct NavigationDocument {
     ReferrerPolicy::ReferrerPolicy iframe_element_referrer_policy;
     Optional<URL::URL> about_base_url;
     NavigationDocumentContent content;
-    bool may_be_controlled_by_service_worker { true };
 };
 
 // Whether a process that failed a population adopted its response body, which makes it report the response's end.

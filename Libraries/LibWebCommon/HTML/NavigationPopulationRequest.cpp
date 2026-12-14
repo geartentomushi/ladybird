@@ -230,8 +230,7 @@ ErrorOr<void> encode(Encoder& encoder, Web::HTML::NavigationDocument const& docu
     TRY(encoder.encode(document.policy_container));
     TRY(encoder.encode(document.iframe_element_referrer_policy));
     TRY(encoder.encode(document.about_base_url));
-    TRY(encoder.encode(document.content));
-    return encoder.encode(document.may_be_controlled_by_service_worker);
+    return encoder.encode(document.content);
 }
 
 template<>
@@ -246,7 +245,6 @@ ErrorOr<Web::HTML::NavigationDocument> decode(Decoder& decoder)
         .iframe_element_referrer_policy = TRY(decoder.decode<Web::ReferrerPolicy::ReferrerPolicy>()),
         .about_base_url = TRY(decoder.decode<Optional<URL::URL>>()),
         .content = TRY(decoder.decode<Web::HTML::NavigationDocumentContent>()),
-        .may_be_controlled_by_service_worker = TRY(decoder.decode<bool>()),
     };
 }
 

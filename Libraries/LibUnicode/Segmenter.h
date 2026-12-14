@@ -35,9 +35,13 @@ public:
 
     static bool should_continue_beyond_word(Utf16View const&);
 
+    // Returns the offset in a grapheme cluster that deleting backward from the end of the cluster deletes from.
+    static size_t backward_deletion_offset(Utf16View const& grapheme_cluster);
+
     SegmenterGranularity segmenter_granularity() const { return m_segmenter_granularity; }
 
     virtual NonnullOwnPtr<Segmenter> clone() const = 0;
+    virtual size_t memory_size() const = 0;
 
     virtual void set_segmented_text(String) = 0;
     virtual void set_segmented_text(Utf16View const&) = 0;

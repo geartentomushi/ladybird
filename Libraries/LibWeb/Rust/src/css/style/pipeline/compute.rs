@@ -623,6 +623,7 @@ impl RetainedState {
             substitution_reads,
             custom_property_reads,
             reads_unnamed_custom_properties,
+            undeclared_by_revert,
         } = reads;
         // Both longhands of a logical pair take their value from the one declared with higher
         // priority, so where the alias's physical counterpart is declared as well, the alias's
@@ -925,7 +926,10 @@ impl RetainedState {
                 unreachable!("the style engine answers every row");
             }
             let author_disables_native_appearance = !appearance_is_none(&writer)
-                && crate::css::style_compute::has_author_value_disabling_native_appearance(&store.view(self));
+                && crate::css::style_compute::has_author_value_disabling_native_appearance(
+                    &store.view(self),
+                    &undeclared_by_revert,
+                );
             (length, Some(font), author_disables_native_appearance)
         } else {
             // https://drafts.csswg.org/css-fonts/#font-size-prop
@@ -1005,7 +1009,17 @@ impl RetainedState {
                 });
             (length, font, author_disables_native_appearance)
         };
-        writer.set_native_appearance_disabled(author_disables_native_appearance);
+        // https://html.spec.whatwg.org/multipage/rendering.html#the-select-element-2
+        // A select's appearance in the devolved state, as well as its appearance when the computed value of its
+        // 'appearance' property is 'menulist-button', is that of a drop-down box.
+        let is_menulist_button_select = !is_pseudo_element
+            && self.element_construction_facts(node) & bridge::element_construction_fact::IS_HTML_SELECT_ELEMENT != 0
+            && matches!(
+                writer.get(prop::APPEARANCE).map(RetainedStyleValueData::data),
+                Some(StyleValueData::Keyword { keyword })
+                    if *keyword == crate::css::style_compute::keyword::MENULIST_BUTTON
+            );
+        writer.set_native_appearance_disabled(author_disables_native_appearance || is_menulist_button_select);
         // https://html.spec.whatwg.org/multipage/rendering.html#margin-collapsing-quirks
         // Layout ignores some margins the user agent's style sheet sets where they collapse into the start or end of
         // a quirks-mode body or table cell, so it reads which margins those are. Only a quirks-mode document
@@ -1165,19 +1179,27 @@ impl RetainedState {
                     }
                     None => {
                         // SAFETY: The parent payloads are live for the parent's record.
-                        let payload = unsafe {
-                            crate::css::table_group_builder::assemble_group_from_source(
-                                &group_values,
-                                group,
-                                font.as_ref(),
-                                crate::css::computed_values::GroupShares::new(
-                                    &self.process_style.default_groups,
+                        let parent = crate::css::computed_values::GroupShares::new(
+                            &self.process_style.default_groups,
+                            group,
+                            unsafe { crate::css::computed_values::GroupPayloadRef::new(group, parent_payload) },
+                        );
+                        let payload = if group == group_index::SVG_RESET
+                            && let Some(built) = values.svg_reset_with_geometry(initial.group_seed())
+                        {
+                            crate::css::computed_values::build_svg_reset_group_payload(group, built, parent)
+                        } else {
+                            // SAFETY: The parent payloads are live for the parent's record.
+                            unsafe {
+                                crate::css::table_group_builder::assemble_group_from_source(
+                                    &group_values,
                                     group,
-                                    crate::css::computed_values::GroupPayloadRef::new(group, parent_payload),
-                                ),
-                                color_inputs,
-                                &length,
-                            )
+                                    font.as_ref(),
+                                    parent,
+                                    color_inputs,
+                                    &length,
+                                )
+                            }
                         };
                         assembled.extend(key);
                         payload
@@ -1560,6 +1582,7 @@ impl RetainedState {
                     }
                     None => {
                         // The revert decides in its own place.
+                        decided.reads.undeclared_by_revert.push(target_property);
                         winner = winners[position];
                         priority = None;
                         break Some(ClassifiedWinner {
@@ -2472,6 +2495,9 @@ struct ElementWinnerReads {
     /// The custom properties the winners substitute, and whether one may read others.
     custom_property_reads: Vec<std::sync::Arc<[u16]>>,
     reads_unnamed_custom_properties: bool,
+    /// The longhands a revert rolled back past every declaration of them and their counterpart, which compute as
+    /// `unset` in the revert's place but have no cascaded value.
+    undeclared_by_revert: smallvec::SmallVec<[u16; 2]>,
 }
 
 /// What a CSS-wide keyword computes from.
@@ -3026,6 +3052,7 @@ fn font_group_carries_longhand(property: u16) -> bool {
             prop::FONT_FEATURE_SETTINGS
                 | prop::FONT_KERNING
                 | prop::FONT_LANGUAGE_OVERRIDE
+                | prop::FONT_PALETTE
                 | prop::FONT_VARIANT_ALTERNATES
                 | prop::FONT_VARIANT_CAPS
                 | prop::FONT_VARIANT_EAST_ASIAN

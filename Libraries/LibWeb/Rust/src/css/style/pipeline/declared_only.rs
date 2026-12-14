@@ -187,7 +187,10 @@ impl RetainedState {
                         computed.value_facts,
                         computed.custom_property_reads,
                         computed.reads,
-                        (cascade.animation_name_scope, computed.position_try_scope),
+                        super::records::DeclarationScopes::new(
+                            cascade.animation_name_scope,
+                            computed.position_try_scope,
+                        ),
                     )),
                     (!cascade.custom_winners.is_empty())
                         .then(|| super::CustomDeclarations::new(&cascade.custom_winners)),

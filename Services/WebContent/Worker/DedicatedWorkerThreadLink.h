@@ -39,21 +39,9 @@ public:
     void report_content_security_policy_violation_to_owner(u64 policy_index, String effective_directive, URL::URL const& resource);
     void report_close_to_owner();
     void report_death_to_owner();
-    void report_service_worker_lifecycle_step_result_to_owner(u64 request_id, bool succeeded);
-    void report_service_worker_fetch_event_result_to_owner(u64 request_id, RefPtr<Web::Fetch::Infrastructure::Response>);
-    void hand_fetch_to_owners_service_worker(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, bool is_worker_script_fetch, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal>, u64 fetch_id);
 
     virtual void terminate() override;
 
-    virtual void run_service_worker_lifecycle_step(Web::HTML::ServiceWorkerLifecycleStep, u64 request_id) override;
-    virtual void dispatch_service_worker_fetch_event(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, String client_id, String resulting_client_id, NonnullRefPtr<Web::ServiceWorker::FetchEventAbortSignal>, u64 request_id) override;
-    virtual void query_service_worker_clients(u64 request_id, Optional<Utf16String> id, Web::Bindings::ClientType, bool include_uncontrolled) override;
-    virtual void claim_service_worker_clients(u64 request_id) override;
-    virtual void request_service_worker_skip_waiting(u64 request_id) override;
-    virtual void store_service_worker_script_resource(Web::HTML::ServiceWorkerScriptResource) override;
-    virtual void service_worker_message_finished() override;
-    virtual void post_message_to_service_worker_client(Web::HTML::EnvironmentId, Web::HTML::SerializedTransferRecord) override;
-    virtual void post_message_to_service_worker(Optional<Web::ServiceWorker::ClientSnapshot>, URL::Origin, Web::HTML::SerializedTransferRecord) override;
     virtual void rtc_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record) override;
     virtual void rtc_transform_teardown(u64 transform_id) override;
     virtual void rtc_transform_encoded_frame(u64 transform_id, Web::WebRTC::EncodedFrame) override;

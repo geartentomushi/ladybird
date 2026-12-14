@@ -14,10 +14,9 @@
 #include <AK/Vector.h>
 #include <LibGC/Function.h>
 #include <LibGC/Root.h>
-#include <LibMediaClient/Forward.h>
-#include <LibMediaCodecs/Forward.h>
 #include <LibWeb/Bindings/VideoDecoder.h>
 #include <LibWeb/DOM/EventTarget.h>
+#include <LibWeb/MediaClient/Forward.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
 
 namespace Web::WebCodecs {
@@ -38,16 +37,13 @@ public:
     CodecState state() const { return m_state; }
     u32 decode_queue_size() const { return m_decode_queue_size; }
 
-    void set_ondequeue(GC::Ptr<WebIDL::CallbackType>);
-    GC::Ptr<WebIDL::CallbackType> ondequeue();
-
     WebIDL::ExceptionOr<void> configure(VideoDecoderConfig const&);
     WebIDL::ExceptionOr<void> decode(EncodedVideoChunk&);
     void flush(GC::Ref<WebIDL::Promise>);
     WebIDL::ExceptionOr<void> reset();
     WebIDL::ExceptionOr<void> close();
 
-    static WebIDL::ExceptionOr<GC::Ref<WebIDL::Promise>> is_config_supported(JS::VM&, VideoDecoderConfig const&);
+    static WebIDL::ExceptionOr<GC::Ref<WebIDL::Promise>> is_config_supported(HTML::EnvironmentSettingsObject&, VideoDecoderConfig const&);
 
 private:
     VideoDecoder(GC::Ref<DOM::EventTarget> relevant_global_object, GC::Ref<WebIDL::CallbackType> output, GC::Ref<WebIDL::CallbackType> error);
@@ -55,7 +51,7 @@ private:
     virtual void visit_edges(Cell::Visitor&) override;
     virtual void finalize() override;
     virtual GC::Ptr<Bindings::Wrappable> relevant_global_impl() const override;
-    JS::Object& relevant_global_object() const;
+    HTML::EnvironmentSettingsObject& codec_settings_object() const;
 
     template<typename... Values, typename Callable>
     void queue_a_codec_task(GC::CaptureList<Values...>&&, Callable&&);
@@ -82,7 +78,7 @@ private:
 
     void output_frame(u64 codec_generation, i64 timestamp, Optional<u64> duration, NonnullRefPtr<Gfx::Bitmap>);
     void codec_flushed(u64 codec_generation, u64 flush_id);
-    void codec_failed(u64 codec_generation, Media::DecoderError const&);
+    void codec_failed(u64 codec_generation, MediaClient::DecoderError const&);
     void codec_chunk_dequeued(u64 codec_generation);
 
     GC::Ref<DOM::EventTarget> m_global_object;

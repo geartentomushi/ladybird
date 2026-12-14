@@ -9,9 +9,10 @@ use core::ptr::NonNull;
 
 use ak::Utf16String;
 
+use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::CppInterface;
 use crate::bindings::interface::ConstructedCppCell;
-use crate::bindings::{CallContext, WebIdlResult};
+use crate::bindings::world::BrandedCallContext;
 
 unsafe extern "C" {
     fn web_media_capture_overconstrained_error_create(constraint: usize, message: usize) -> *mut c_void;
@@ -19,7 +20,7 @@ unsafe extern "C" {
 }
 
 pub(crate) fn construct(
-    _: &mut CallContext,
+    _: &BrandedCallContext<'_>,
     constraint: Utf16String,
     message: Utf16String,
 ) -> WebIdlResult<ConstructedCppCell> {
@@ -31,7 +32,7 @@ pub(crate) fn construct(
     ))
 }
 
-pub(crate) fn constraint(this: &CppInterface, _: &mut CallContext) -> WebIdlResult<Utf16String> {
+pub(crate) fn constraint(this: &CppInterface, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
     // SAFETY: The receiver is an OverconstrainedError and the export transfers its string reference.
     Ok(unsafe {
         Utf16String::from_raw_owned(web_media_capture_overconstrained_error_constraint(

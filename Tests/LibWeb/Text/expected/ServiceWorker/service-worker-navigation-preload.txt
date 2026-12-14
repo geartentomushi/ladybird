@@ -1,4 +1,5 @@
 Enabled in worker: true
+Header value after setHeaderValue(" custom\t"): "custom"
 Preloaded body
 Navigation preload header: from page
 Lazy preload body
