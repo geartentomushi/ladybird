@@ -379,15 +379,11 @@ pub(crate) fn for_each_client_rect(
     viewport_mapping: &ViewportMapping<'_>,
     mut push_rect: impl FnMut(CssPixelRect),
 ) {
-    let maps_svg_box_itself = viewport_mapping.is_identity()
-        && arena
-            .node_kind_if_live(layout_node)
-            .is_some_and(node_facts::kind_is_svg_box);
-    let mut push_rect_in_viewport_space = |rect: CssPixelRect| {
-        if maps_svg_box_itself {
-            push_rect(map_svg_rect_to_document(arena, layout_node, rect));
+    let mut push_rect_in_viewport_space = |node, rect: CssPixelRect| {
+        if viewport_mapping.is_identity() && arena.node_kind_if_live(node).is_some_and(node_facts::kind_is_svg_box) {
+            push_rect(map_svg_rect_to_document(arena, node, rect));
         } else {
-            push_rect(viewport_mapping.rect_to_viewport(arena, layout_node, rect, ViewportSpace::LayoutViewport));
+            push_rect(viewport_mapping.rect_to_viewport(arena, node, rect, ViewportSpace::LayoutViewport));
         }
     };
     // INTEROP: A line break has no box fragments of its own, but browsers report a zero-width rect where it ends its
@@ -424,12 +420,15 @@ pub(crate) fn for_each_client_rect(
         let mut pushed_a_piece_rect = false;
         for_each_inline_fragment_border_box_rect(arena, layout_node, |piece_border_box_rect| {
             pushed_a_piece_rect = true;
-            push_rect_in_viewport_space(piece_border_box_rect);
+            push_rect_in_viewport_space(layout_node, piece_border_box_rect);
         });
         // An inline element whose content is only interrupting blocks generates no line fragments, but per CSSOM
         // we still report its (zero-sized) border area instead of an empty list.
         if !pushed_a_piece_rect {
-            push_rect_in_viewport_space(paintable_geometry::absolute_border_box_rect(arena, layout_node));
+            push_rect_in_viewport_space(
+                layout_node,
+                paintable_geometry::absolute_border_box_rect(arena, layout_node),
+            );
         }
         return;
     }
@@ -440,7 +439,7 @@ pub(crate) fn for_each_client_rect(
         }
         for index in 0..paintable_geometry::fragment_count(arena, node) {
             let rect = paintable_geometry::absolute_fragment_border_box_rect(arena, node, index);
-            push_rect(viewport_mapping.rect_to_viewport(arena, node, rect, ViewportSpace::LayoutViewport));
+            push_rect_in_viewport_space(node, rect);
         }
     };
     push_block_rects(layout_node);
