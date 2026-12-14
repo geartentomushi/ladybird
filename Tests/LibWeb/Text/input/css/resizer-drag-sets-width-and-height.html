@@ -19,6 +19,10 @@
         box-sizing: border-box;
     }
 
+    #forced-scrollbars {
+        overflow: scroll;
+    }
+
     #clamped {
         max-width: 150px;
         min-height: 60px;
@@ -37,11 +41,13 @@
 <div id="clamped"></div>
 <div id="rtl"></div>
 <div id="vertical"></div>
+<div id="forced-scrollbars"></div>
 <script>
     // Drags the resizer in the bottom corner of the element by dx and dy, and tells the width and height that the
     // element's style ends up with.
     function dragResizer(id, dx, dy) {
         const element = document.getElementById(id);
+        element.scrollIntoView({block: "center"});
         const box = element.getBoundingClientRect();
         const x = getComputedStyle(element).direction === "rtl" ? box.left + 5 : box.right - 5;
         const y = box.bottom - 5;
@@ -58,5 +64,6 @@
         dragResizer("clamped", 100, -100);
         dragResizer("rtl", -40, 20);
         dragResizer("vertical", 40, 30);
+        dragResizer("forced-scrollbars", 40, 20);
     });
 </script>

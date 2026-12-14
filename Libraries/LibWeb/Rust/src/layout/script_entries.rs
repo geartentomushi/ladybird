@@ -909,9 +909,15 @@ pub(crate) fn resized_size(
             height = CssPixels::nearest_value_for(clamped_height);
         }
         if style.box_sizing() == box_sizing::CONTENT_BOX {
-            let (_, padding, _) = crate::painting::paintable_geometry::unbroken_box_model(rows, slot);
-            width -= padding.left + padding.right + style.border_left_width() + style.border_right_width();
-            height -= padding.top + padding.bottom + style.border_top_width() + style.border_bottom_width();
+            use crate::painting::paintable_geometry::{committed_scrollbar_gutters, unbroken_box_model};
+            let (_, padding, _) = unbroken_box_model(rows, slot);
+            let gutters = committed_scrollbar_gutters(rows, slot);
+            width -= padding.left + padding.right - gutters.left - gutters.right
+                + style.border_left_width()
+                + style.border_right_width();
+            height -= padding.top + padding.bottom - gutters.top - gutters.bottom
+                + style.border_top_width()
+                + style.border_bottom_width();
         }
 
         Some(FfiCssPixelSize { width, height })
