@@ -66,7 +66,7 @@ TEST_CASE(animation_frames_are_decoded_from_a_copy_of_the_shared_buffer)
 
     auto shared_buffer = MUST(Core::AnonymousBuffer::create_with_size(image_file->bytes().size()));
     image_file->bytes().copy_to({ shared_buffer.data<u8>(), shared_buffer.size() });
-    client->async_decode_image(shared_buffer, {}, {}, 0);
+    client->async_decode_image(shared_buffer, {}, {}, false, 0);
     event_loop.spin_until([&] { return client->session_id.has_value() || client->failed; });
     VERIFY(!client->failed);
     VERIFY(*client->session_id != 0);
