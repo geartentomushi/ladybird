@@ -4456,7 +4456,17 @@ impl<'pass> GridFormattingContext<'pass> {
             .map(|&item| {
                 (self.item_participates_in_row_baseline_alignment(item)
                     && self.item_row_baseline_set(item) == formatting_context::BaselineSet::First)
-                    .then(|| self.measured_row_baseline(item, formatting_context::BaselineSet::First))
+                    .then(|| {
+                        let display = self.item_facts(item).display();
+                        if self.grid_item_is_column_only_subgrid(item)
+                            || display.is_flex_inside()
+                            || display.is_grid_inside()
+                        {
+                            self.item_row_baseline_for_track_sizing(item)
+                        } else {
+                            self.measured_row_baseline(item, formatting_context::BaselineSet::First)
+                        }
+                    })
             })
             .collect()
     }
