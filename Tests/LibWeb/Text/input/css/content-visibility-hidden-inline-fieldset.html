@@ -4,6 +4,6 @@
 <script>
     test(() => {
         // An inline fieldset behaves as an inline-block, so content-visibility applies and its children have no box.
-        println(`child has a box: ${child.getClientRects().length > 0}`);
+        println(`child has a box: ${internals.dumpLayoutTree(child) !== "(no layout node)"}`);
     });
 </script>
