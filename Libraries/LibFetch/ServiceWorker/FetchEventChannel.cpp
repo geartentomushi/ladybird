@@ -92,8 +92,7 @@ FetchEventId FetchEventChannel::dispatch_fetch_event(FetchEventRequest request, 
 
 void FetchEventChannel::cancel_fetch(FetchEventId fetch_id, Optional<ByteBuffer> serialized_abort_reason)
 {
-    if (!m_pending_fetch_events.remove(fetch_id))
-        return;
+    m_pending_fetch_events.remove(fetch_id);
     if (is_open())
         m_connection->async_cancel_fetch(fetch_id, move(serialized_abort_reason));
 }

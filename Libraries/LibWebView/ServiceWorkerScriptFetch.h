@@ -49,6 +49,7 @@ public:
         Optional<Web::HTML::CrossProcessId> navigable_id;
         Optional<Web::HTML::CrossProcessId> top_level_traversable_id;
         Function<void(Web::ContentSecurityPolicy::RemoteViolationDirective, u64 policy_index, URL::URL const& resource)> report_violation;
+        bool is_synthetic { false };
     };
 
     struct Script {
@@ -62,7 +63,7 @@ public:
     ~ServiceWorkerScriptFetch();
 
     static NonnullRefPtr<ServiceWorkerScriptFetch> start(BrowsingSession&, Job, Client, Function<void(Result)> on_complete);
-    static NonnullRefPtr<ServiceWorkerScriptFetch> start_for_imported_script(BrowsingSession&, URL::URL import_url, Job, Client, Function<void(Result)> on_complete);
+    static NonnullRefPtr<ServiceWorkerScriptFetch> start_for_imported_script(BrowsingSession&, URL::URL import_url, Web::ServiceWorker::ServiceWorkerScriptResource const& entry, Job, Client, Function<void(Result)> on_complete);
 
     void cancel();
 

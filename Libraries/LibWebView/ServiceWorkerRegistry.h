@@ -106,6 +106,7 @@ public:
     bool is_service_worker_agent(Web::HTML::WorkerAgentId) const;
     void service_worker_did_run(Web::HTML::WorkerAgentId, Web::ServiceWorker::RunServiceWorkerResult, Vector<String> event_types_to_handle);
     void service_worker_did_use_script(Web::HTML::WorkerAgentId, URL::URL);
+    void service_worker_did_report_module_script_violation(Web::HTML::WorkerAgentId, u64 policy_index, URL::URL const&);
     void service_worker_did_fetch_imported_script_from_network(Web::HTML::WorkerAgentId);
     void service_worker_did_finish_lifecycle_event(Web::HTML::WorkerAgentId, Web::ServiceWorker::ServiceWorkerLifecycleEvent, bool succeeded);
     void service_worker_did_import_script(Web::HTML::WorkerAgentId, Web::ServiceWorker::ServiceWorkerScriptResource);
@@ -195,6 +196,7 @@ private:
         Optional<JobInProgress> job_in_progress;
         RefPtr<Core::Timer> deadline_timer;
         Optional<URL::Origin> top_level_origin;
+        bool registering_client_is_concretely_isolated { false };
 
         // https://w3c.github.io/ServiceWorker/#dfn-script-resource-map
         Vector<Web::ServiceWorker::ServiceWorkerScriptResource> script_resources;

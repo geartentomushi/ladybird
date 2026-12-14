@@ -52,7 +52,7 @@ EnvironmentSettingsObject* web_html_script_settings_object(Script&);
 void web_html_script_base_url(Script&, void* base_url, void (*on_url)(void*, URL::FFI::RustUrl const*));
 void web_html_run_on_fetch_script_complete(GC::Function<void(GC::Ptr<Script>)>&, Script*);
 void web_html_fetch_script(EnvironmentSettingsObject&, Fetch::Infrastructure::Request&, PerformTheFetchHookFunction*, bool is_top_level, bool pauses, GC::Cell& process_response_consume_body);
-void web_html_wait_for_classic_worker_imported_script(EnvironmentSettingsObject&, bool spin, GC::Cell& process_response_consume_body);
+void web_html_wait_for_classic_worker_imported_script(EnvironmentSettingsObject&, GC::Cell& process_response_consume_body);
 Fetch::Infrastructure::Request* web_html_create_potential_cors_request(URL::FFI::RustUrl const*, bool has_destination, u8 destination, u8 cors_attribute_state);
 void web_html_set_up_module_script_request_of_world_realm(Fetch::Infrastructure::Request&, EnvironmentSettingsObject&);
 bool web_html_compiled_script_cache_partition(Fetch::Infrastructure::Request const&, Fetch::Infrastructure::ResponseView const&, FlatPtr* partition);
@@ -165,16 +165,12 @@ void web_html_fetch_script(EnvironmentSettingsObject& settings_object, Fetch::In
     Fetch::Fetching::fetch(settings_object, request, Fetch::Infrastructure::FetchAlgorithms::create(move(fetch_algorithms_input)), pauses ? Fetch::Fetching::UseParallelQueue::Yes : Fetch::Fetching::UseParallelQueue::No);
 }
 
-void web_html_wait_for_classic_worker_imported_script(EnvironmentSettingsObject& settings_object, bool spin, GC::Cell& steps)
+void web_html_wait_for_classic_worker_imported_script(EnvironmentSettingsObject& settings_object, GC::Cell& steps)
 {
     auto& event_loop = settings_object.responsible_event_loop();
     auto response_is_not_null = GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { steps }), [](GC::Ref<GC::Cell>& steps) -> bool {
         return web_html_classic_worker_imported_script_has_response(steps);
     });
-    if (spin) {
-        event_loop.spin_until(response_is_not_null);
-        return;
-    }
     auto pause_handle = event_loop.pause(EventLoop::UpdateTheRendering::No);
     Platform::EventLoopPlugin::the().spin_until(response_is_not_null);
 }

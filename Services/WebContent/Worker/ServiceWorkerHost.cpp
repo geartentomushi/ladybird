@@ -7,6 +7,7 @@
 #include <AK/NeverDestroyed.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/Timer.h>
+#include <LibFetch/HTML/Scripting/RemoteEnvironmentSettings.h>
 #include <LibFetch/ServiceWorker/ResponseBodyReader.h>
 #include <LibGC/Heap.h>
 #include <LibHTTP/HeaderList.h>
@@ -40,10 +41,14 @@
 #include <LibWeb/WebIDL/DOMException.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
 #include <LibWeb/WebIDL/Promise.h>
+#include <LibWebCommon/HTML/EmbedderPolicy.h>
+#include <LibWebCommon/HTML/PolicyContainers.h>
 #include <WebContent/Worker/PageHost.h>
 #include <WebContent/Worker/ServiceWorkerFetchConnection.h>
 #include <WebContent/Worker/ServiceWorkerHost.h>
 #include <WebContent/Worker/ServiceWorkerResponseBodySource.h>
+
+GC_UNTRACED_CAPTURE(Web::HTML::PolicyContainer);
 
 namespace WebWorker {
 
@@ -151,9 +156,21 @@ void ServiceWorkerHost::set_up_service_worker_global_scope(GC::Ref<Web::Page> pa
     //    - For the global object, create a new ServiceWorkerGlobalScope object. Let workerGlobalScope be the created
     //      object.
     auto global = GC::Heap::the().allocate<Web::ServiceWorker::ServiceWorkerGlobalScope>(page);
-    auto realm_execution_context = Web::Bindings::create_a_new_javascript_realm(Web::HTML::CrossOriginIsolationMode::None, global);
+    auto isolation_mode = Web::HTML::CrossOriginIsolationMode::None;
+    if (m_request.registering_client_is_concretely_isolated) {
+        for (auto const& resource : m_request.script_resources) {
+            if (resource.url != m_request.worker.script_url)
+                continue;
+            auto policy = Web::HTML::obtain_an_embedder_policy(*HTTP::HeaderList::create(resource.header_list), false);
+            if (Web::HTML::is_compatible_with_cross_origin_isolation(policy.value))
+                isolation_mode = Web::HTML::CrossOriginIsolationMode::Concrete;
+            break;
+        }
+    }
+    auto realm_execution_context = Web::Bindings::create_a_new_javascript_realm(isolation_mode, global);
     auto worker_global_scope = GC::Ref { as<Web::ServiceWorker::ServiceWorkerGlobalScope>(Web::Bindings::global_of_realm_execution_context(realm_execution_context)) };
     m_global_scope = worker_global_scope;
+    m_global_scope->set_cross_origin_isolated_capability(isolation_mode == Web::HTML::CrossOriginIsolationMode::Concrete);
 
     Web::ServiceWorker::set_on_extended_event_left_set(this, [](void* ctx, u64 event_id) {
         static_cast<ServiceWorkerHost*>(ctx)->extended_event_did_end(event_id);
@@ -184,6 +201,7 @@ void ServiceWorkerHost::set_up_service_worker_global_scope(GC::Ref<Web::Page> pa
     //    and active service worker to null.
     // NB: The Hub generates the id. The top-level origin is that of the client that registered the worker.
     m_settings_object = Web::HTML::WorkerEnvironmentSettingsObject::create_for_service_worker(page, move(realm_execution_context), m_request.origin, m_request.has_cross_site_ancestor, m_request.top_level_origin, unsafe_creation_time, m_request.environment_id);
+    m_settings_object->set_agent_cluster_cross_origin_isolation_mode(isolation_mode);
 
     // AD-HOC: Create a console object for the worker.
     Web::HTML::install_worker_debug_console_client(*m_settings_object);
@@ -241,6 +259,8 @@ void ServiceWorkerHost::run_service_worker_from_its_script_resources(GC::Ref<Web
         .status = main_script->status,
         .header_list = main_script->header_list,
         .body = MUST(ByteBuffer::copy(main_script->body)),
+        .response_url_list = main_script->response_url_list,
+        .request_includes_credentials = main_script->request_includes_credentials,
     });
     m_global_scope->set_imported_script_resources(move(imported_scripts));
     auto response = Web::ServiceWorker::response_from_script_resource(*main_script);
@@ -266,8 +286,6 @@ void ServiceWorkerHost::run_service_worker_from_its_script_resources(GC::Ref<Web
 //         https://github.com/w3c/ServiceWorker/issues/1866
 void ServiceWorkerHost::run_module_service_worker(GC::Ref<Web::Page> page, GC::Ref<Web::Fetch::Infrastructure::ResponseView> response, Core::ImmutableBytes body)
 {
-    // NB: The module scripts that the worker's script imports are fetched with the worker's environment settings
-    //     object, whose policy container is that of the worker's script resource.
     if (!finish_setting_up_service_worker_global_scope(response)) {
         as<PageHost>(page->client()).did_run_service_worker(Web::ServiceWorker::RunServiceWorkerResult::Failure, {});
         return;
@@ -278,9 +296,24 @@ void ServiceWorkerHost::run_module_service_worker(GC::Ref<Web::Page> page, GC::R
     //    -> "module"
     //       Fetch a module worker script graph given job's serialized script url, job's client, "serviceworker",
     //       "same-origin", and the to-be-created environment settings object for this service worker.
-    // AD-HOC: The fetch client is the worker's environment settings object rather than job's client, which another
-    //         process hosts, and which a worker that runs again has none of.
     auto perform_the_fetch_hook = m_global_scope->module_scripts_perform_the_fetch_hook(response, move(body));
+    if (m_request.module_script_client.has_value()) {
+        auto client_policy = Web::HTML::create_a_policy_container_from_serialized_policy_container(m_request.module_script_client->policy_container);
+        auto policy = m_settings_object->policy_container()->clone();
+        policy->inherit_insecure_requests_policy(client_policy->insecure_requests_policy(), client_policy->upgrade_insecure_navigations_set());
+        auto worker_policies = policy->csp_list;
+        policy->csp_list = client_policy->csp_list;
+        for (auto const& worker_policy : worker_policies.policies())
+            policy->csp_list.enforce_policy(worker_policy);
+        auto outside_settings = Web::HTML::RemoteEnvironmentSettings::create(*m_request.module_script_client);
+        perform_the_fetch_hook = GC::create_function<void(NonnullRefPtr<Web::Fetch::Infrastructure::Request>, Web::HTML::TopLevelModule, Web::HTML::ProcessCustomFetchResponse)>(GC::Heap::the(), GC::captures(perform_the_fetch_hook, move(policy), move(outside_settings)), [](auto& fetch_hook, auto& policy, auto& outside_settings, auto request, auto top_level, auto callback) {
+            if (top_level == Web::HTML::TopLevelModule::No) {
+                request->set_client(outside_settings);
+                request->set_policy_container(policy);
+            }
+            fetch_hook->function()(move(request), top_level, callback);
+        });
+    }
     Web::HTML::OnFetchScriptComplete on_complete = GC::create_function(GC::Heap::the(), GC::captures(NonnullRefPtr { *this }, page, response), [](auto& host, auto& page, auto& response, GC::Ptr<Web::HTML::Script> script) -> void {
         // 8. If script is null or Is Async Module with script's record, script's base URL, and « » is true, then:
         //    1. Invoke Reject Job Promise with job and TypeError.
@@ -809,8 +842,10 @@ static void fetch_event_settled(void* ctx, u8 outcome, void* response, void* res
 static void fetch_event_ended(void* ctx)
 {
     auto dispatch_id = static_cast<u64>(bit_cast<FlatPtr>(ctx));
-    if (auto host = fetch_event_host().strong_ref())
-        host->fetch_event_did_end(dispatch_id);
+    Core::deferred_invoke([host = fetch_event_host(), dispatch_id] {
+        if (auto service_worker = host.strong_ref())
+            service_worker->fetch_event_did_end(dispatch_id);
+    });
 }
 
 ServiceWorkerHost::NavigationPreload* ServiceWorkerHost::navigation_preload_with_dispatch_id(u64 dispatch_id)
@@ -889,6 +924,10 @@ void ServiceWorkerHost::settle_navigation_preload(NavigationPreload& preload, Na
 //         hold its transfer for as long as the worker runs.
 void ServiceWorkerHost::fetch_event_did_end(u64 dispatch_id)
 {
+    if (auto* fetch_event = fetch_event_with_dispatch_id(dispatch_id); fetch_event && fetch_event->response_body) {
+        fetch_event->preload_cleanup_pending = true;
+        return;
+    }
     auto index = m_navigation_preloads.find_first_index_if([&](auto const& preload) { return preload->dispatch_id == dispatch_id; });
     if (!index.has_value())
         return;
@@ -952,8 +991,12 @@ void ServiceWorkerHost::fetch_event_did_settle(u64 dispatch_id, Web::ServiceWork
 
         // NB: The source can finish from one of its own handlers, so it is let go once that has returned.
         Core::deferred_invoke([host, dispatch_id] {
-            if (auto* fetch_event = host->fetch_event_with_dispatch_id(dispatch_id))
+            if (auto* fetch_event = host->fetch_event_with_dispatch_id(dispatch_id)) {
+                bool cleanup_preload = fetch_event->preload_cleanup_pending;
                 host->forget_fetch_event(*fetch_event);
+                if (cleanup_preload)
+                    host->fetch_event_did_end(dispatch_id);
+            }
         });
     });
     if (started.is_error()) {
@@ -969,6 +1012,18 @@ void ServiceWorkerHost::fetch_event_did_settle(u64 dispatch_id, Web::ServiceWork
 
 void ServiceWorkerHost::cancel_fetch(ServiceWorkerFetchConnection& connection, Web::ServiceWorker::FetchEventId fetch_id, Optional<ByteBuffer> serialized_abort_reason)
 {
+    auto index = m_navigation_preloads.find_first_index_if([&](auto const& preload) { return preload->connection.ptr() == &connection && preload->fetch_id == fetch_id; });
+    if (index.has_value()) {
+        auto preload = m_navigation_preloads.take(*index);
+        if (preload->preload_response) {
+            Web::HTML::TemporaryExecutionContext const execution_context { *m_settings_object, Web::HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+            auto error = Web::WebIDL::AbortError::create("The navigation was aborted"_utf16);
+            if (!preload->preload_response_object)
+                Web::WebIDL::reject_promise(*preload->preload_response, error);
+            else if (auto body = preload->preload_response_object->response()->body(); body && body->stream()->is_readable())
+                body->stream()->error(error);
+        }
+    }
     if (auto* fetch_event = fetch_event_in_flight(connection, fetch_id))
         abort_fetch_event(*fetch_event, serialized_abort_reason);
 }

@@ -9,8 +9,11 @@
 #include <LibFetch/Fetch/Fetching/RemoteClientContext.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/FetchBody.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Requests.h>
+#include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
+#include <LibFetch/HTML/PolicyContainerFromFetchResponse.h>
 #include <LibFetch/HTML/Scripting/RemoteEnvironmentSettings.h>
 #include <LibHTTP/Header.h>
+#include <LibHTTP/HeaderList.h>
 #include <LibTextCodec/Decoder.h>
 #include <LibURL/Parser.h>
 #include <LibWebCommon/ContentSecurityPolicy/Directives/Names.h>
@@ -36,6 +39,8 @@ NonnullRefPtr<ServiceWorkerScriptFetch> ServiceWorkerScriptFetch::start(Browsing
     auto request = Request::create();
     request->set_url(job.script_url);
     request->set_client(fetch_client);
+    if (client.is_synthetic)
+        request->set_referrer(Request::Referrer::NoReferrer);
     request->set_destination(Request::Destination::ServiceWorker);
     request->set_initiator_type(Request::InitiatorType::Other);
     request->set_mode(Request::Mode::SameOrigin);
@@ -94,7 +99,7 @@ NonnullRefPtr<ServiceWorkerScriptFetch> ServiceWorkerScriptFetch::start(Browsing
 }
 
 // https://w3c.github.io/ServiceWorker/#update-algorithm
-NonnullRefPtr<ServiceWorkerScriptFetch> ServiceWorkerScriptFetch::start_for_imported_script(BrowsingSession& session, URL::URL import_url, Job job, Client client, Function<void(Result)> on_complete)
+NonnullRefPtr<ServiceWorkerScriptFetch> ServiceWorkerScriptFetch::start_for_imported_script(BrowsingSession& session, URL::URL import_url, Web::ServiceWorker::ServiceWorkerScriptResource const& entry, Job job, Client client, Function<void(Result)> on_complete)
 {
     using Request = Web::Fetch::Infrastructure::Request;
 
@@ -106,6 +111,26 @@ NonnullRefPtr<ServiceWorkerScriptFetch> ServiceWorkerScriptFetch::start_for_impo
     request->set_destination(Request::Destination::Script);
     request->set_parser_metadata(Request::ParserMetadata::NotParserInserted);
     request->set_use_url_credentials(true);
+
+    auto entry_response = Web::Fetch::Infrastructure::Response::create();
+    entry_response->set_url_list({ entry.url });
+    entry_response->set_header_list(HTTP::HeaderList::create(entry.header_list));
+    auto client_policy = Web::HTML::create_a_policy_container_from_serialized_policy_container(client.settings.policy_container);
+    auto policy = Web::HTML::create_a_policy_container_from_a_fetch_response(*entry_response, nullptr, false);
+    policy->inherit_insecure_requests_policy(client_policy->insecure_requests_policy(), client_policy->upgrade_insecure_navigations_set());
+    if (job.worker_type == Web::HTML::WorkerType::Classic) {
+        // The probe compares changed CORP headers before the worker enforces its own embedder policy.
+        policy->embedder_policy = client_policy->embedder_policy;
+        request->set_referrer(Request::Referrer::NoReferrer);
+        request->set_report_csp_violations(false);
+    } else {
+        auto worker_policies = policy->csp_list;
+        policy->csp_list = client_policy->csp_list;
+        for (auto const& worker_policy : worker_policies.policies())
+            policy->csp_list.enforce_policy(worker_policy);
+        request->set_referrer(entry.url);
+    }
+    request->set_policy_container(move(policy));
 
     // 7.21.1.3. Set importRequest's cache mode to "no-cache" if any of the following are true:
     //           - registration's update via cache mode is "none".
@@ -145,7 +170,8 @@ void ServiceWorkerScriptFetch::start_fetching(BrowsingSession& session, NonnullR
     // AD-HOC: Nothing prompts the user for a request that the Hub makes for a service worker.
     //         https://github.com/w3c/ServiceWorker/issues/119
     request->set_traversable_for_user_prompts(Request::TraversableForUserPrompts::NoTraversable);
-    request->set_policy_container(Web::HTML::create_a_policy_container_from_serialized_policy_container(m_client.settings.policy_container));
+    if (request->policy_container().has<Request::PolicyContainer>())
+        request->set_policy_container(Web::HTML::create_a_policy_container_from_serialized_policy_container(m_client.settings.policy_container));
     Web::Fetch::Infrastructure::ClientContext client_context { *Web::Fetch::Fetching::snapshot_client_context(fetch_client) };
     client_context.navigable_id = m_client.navigable_id;
     client_context.top_level_traversable_id = m_client.top_level_traversable_id;
@@ -187,7 +213,7 @@ void ServiceWorkerScriptFetch::report_violation(Web::ContentSecurityPolicy::Requ
     auto const* remote_client = violation.reported_to.get_pointer<Web::ContentSecurityPolicy::RequestViolation::RemoteClient>();
     if (m_cancelled || !remote_client || violation.effective_directive != Web::ContentSecurityPolicy::Directives::Names::WorkerSrc)
         return;
-    if (m_client.report_violation)
+    if (m_client.report_violation && remote_client->policy_index < m_client.settings.policy_container.csp_list.size())
         m_client.report_violation(Web::ContentSecurityPolicy::RemoteViolationDirective::WorkerSrc, remote_client->policy_index, violation.resource);
 }
 

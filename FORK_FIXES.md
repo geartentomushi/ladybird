@@ -91,10 +91,11 @@ Status tags:
 - **Why it existed**: The fetch setup execution context stayed on the stack during dispatch, preventing listener cleanup from running the microtask checkpoint before dispatch ended.
 - **Upstream**: `1b1e4481f90` drops the temporary execution context before dispatching the Rust fetch event, allowing listener cleanup to run the microtask checkpoint during dispatch.
 
-### [PR #165](https://github.com/geartentomushi/ladybird/pull/165) — Restore navigation preload after service worker interception *(Fixed upstream)*
+### [PR #165](https://github.com/geartentomushi/ladybird/pull/165) — Restore navigation preload after service worker interception *(Partially superseded)*
 - **Issue**: Navigations failed when a service worker tried to respond with its preloaded network response.
 - **Why it existed**: [PR #125](https://github.com/geartentomushi/ladybird/pull/125) enabled navigation fetch events while `registration.navigationPreload` and the preloaded response were still unimplemented.
 - **Upstream**: `979169364ce` starts navigation preload alongside the fetch event and exposes the streamed response through `event.preloadResponse`.
+- **Fix**: Keep the preload alive while the worker's response body can still consume it, and signal navigation cancellation as an `AbortError` before or after preload headers arrive.
 
 ### [PR #215](https://github.com/geartentomushi/ladybird/pull/215) — Resolve navigation preload when the chunked body is malformed *(Active)*
 - **Issue**: `event.preloadResponse` rejected when the first chunk was malformed, even though the server had already sent valid response headers.
@@ -104,7 +105,7 @@ Status tags:
 ### [PR #158](https://github.com/geartentomushi/ladybird/pull/158) — Enforce Content Security Policy on service worker imports *(Active)*
 - **Issue**: A service worker could load a module import the registering page prohibited, and a blocked classic import could fire its violation event before the worker could handle it.
 - **Why it existed**: The module update used the worker's response policy in place of the registering page's policy, and synchronous classic imports let other worker tasks run while waiting. Stored imports also skipped the worker's policy checks.
-- **Fix**: Apply both policies during module updates, check stored imports against the worker's policy, and keep classic imports synchronous so violation events arrive after the call returns.
+- **Fix**: Apply both policies during module updates, check stored imports against the worker's policy, and keep classic imports synchronous so violation events arrive after the call returns. A change to the entry script's policy can trigger an update even if its bytes are unchanged.
 
 ### [PR #11](https://github.com/geartentomushi/ladybird/pull/11) — Run service workers through `install` and `activate` *(Fixed upstream)*
 - **Issue**: Registering a service worker stopped before executing the worker script's `install` and `activate` lifecycle events.
@@ -197,7 +198,7 @@ Status tags:
 ### [PR #154](https://github.com/geartentomushi/ladybird/pull/154) — Make service workers that opt in with COEP cross-origin isolated *(Active)*
 - **Issue**: When a service worker served with `Cross-Origin-Embedder-Policy` tried to `postMessage()` a `SharedArrayBuffer` to a page, it threw `DataCloneError` instead of the page getting a `messageerror` event (a buffer can never be shared between a page and its service worker). A page waiting for that event hung, and WPT `window-serviceworker-failure.https.html` went from OK to TIMEOUT after PR #120 gave service workers a way to reply to a client.
 - **Why it existed**: Ladybird only made shared workers cross-origin isolated from their own COEP. Service workers never were, so `self.crossOriginIsolated` was always false and sending a `SharedArrayBuffer` was refused.
-- **Fix**: A service worker whose script has a COEP that allows cross-origin isolation now gets an isolated agent cluster, like a shared worker. Because it runs in the process of the page that started it, it is cross-origin isolated only when that page is too. Its `SharedArrayBuffer` replies now reach the page as a `messageerror`, which matches Chrome and Safari.
+- **Fix**: In the upstream service worker process, enable cross-origin isolation when the script opts in with COEP and the registering client's agent cluster is concretely isolated. Retain the client's isolation state with the stored worker so restarts use the same rule. The worker's `SharedArrayBuffer` replies reach the page as a `messageerror`.
 
 ---
 
@@ -1498,6 +1499,10 @@ Status tags:
 - **Issue**: Nightly comparisons kept using the first baseline, and WPT regression candidates could not rerun on its browser.
 - **Why it existed**: Baseline lookup excluded completed nightlies that reported regressions, and the old baseline no longer had a retained browser runtime.
 - **Fix**: Compare with the latest earlier nightly whose test suites completed and that retains both the summary and browser runtime, regardless of whether it reported regressions.
+
+### [PR #297](https://github.com/geartentomushi/ladybird/pull/297) — Use the PipeWire-enabled image for fork nightlies *(Active)*
+- **Issue**: The fork nightly needed PipeWire for CameraServer.
+- **Fix**: Use the same PipeWire-enabled CI image for the nightly build and its runtime consumers.
 
 ### [PR #261](https://github.com/geartentomushi/ladybird/pull/261) — Keep Rust crash tests out of the system core dump collector *(Active)*
 - **Issue**: The Rust crash test waited for the system core dump collector after an intentional crash.

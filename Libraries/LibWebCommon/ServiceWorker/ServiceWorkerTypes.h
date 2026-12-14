@@ -130,6 +130,8 @@ struct ServiceWorkerScriptResource {
     Vector<HTTP::Header> header_list;
     ByteBuffer body;
     bool is_cors_cross_origin { false };
+    Vector<URL::URL> response_url_list {};
+    bool request_includes_credentials { false };
 };
 
 // https://w3c.github.io/ServiceWorker/#run-service-worker-algorithm
@@ -143,6 +145,8 @@ struct ServiceWorkerStartRequest {
     URL::Origin origin;
     bool has_cross_site_ancestor { false };
     Optional<URL::Origin> top_level_origin;
+    bool registering_client_is_concretely_isolated { false };
+    Optional<HTML::SerializedEnvironmentSettingsObject> module_script_client {};
 
     // https://w3c.github.io/ServiceWorker/#dfn-script-resource-map
     Vector<ServiceWorkerScriptResource> script_resources;

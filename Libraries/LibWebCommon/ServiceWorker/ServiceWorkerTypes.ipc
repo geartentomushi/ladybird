@@ -149,6 +149,8 @@ struct Web::ServiceWorker::ServiceWorkerScriptResource {
     Vector<HTTP::Header> header_list;
     ByteBuffer body;
     bool is_cors_cross_origin;
+    Vector<URL::URL> response_url_list;
+    bool request_includes_credentials;
 }
 
 [ExistingCpp]
@@ -160,6 +162,8 @@ struct Web::ServiceWorker::ServiceWorkerStartRequest {
     URL::Origin origin;
     bool has_cross_site_ancestor;
     Optional<URL::Origin> top_level_origin;
+    bool registering_client_is_concretely_isolated;
+    Optional<Web::HTML::SerializedEnvironmentSettingsObject> module_script_client;
     Vector<Web::ServiceWorker::ServiceWorkerScriptResource> script_resources;
     u64 extendable_event_timeout_ms;
     bool force_bypass_cache_for_import_scripts;

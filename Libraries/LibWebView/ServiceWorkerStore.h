@@ -49,6 +49,7 @@ public:
         Web::ServiceWorker::ServiceWorkerState state { Web::ServiceWorker::ServiceWorkerState::Installed };
         Vector<String> set_of_event_types_to_handle;
         Optional<URL::Origin> top_level_origin;
+        bool registering_client_is_concretely_isolated { false };
 
         bool operator==(Worker const&) const = default;
     };

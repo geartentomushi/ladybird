@@ -196,10 +196,14 @@ void NavigationParamsCreation::cancel()
 
 void NavigationParamsCreation::cancel_fetch()
 {
-    if (auto fetch_event = exchange(m_navigation_fetch_event, {}); fetch_event.has_value())
+    auto fetch_event = exchange(m_navigation_fetch_event, {});
+    if (fetch_event.has_value())
         m_session->service_worker_registry->cancel_fetch_event_of_navigation(*fetch_event);
-    if (auto preload = exchange(m_navigation_preload, {}); preload.has_value())
+    if (auto preload = exchange(m_navigation_preload, {}); preload.has_value()) {
+        if (preload != fetch_event)
+            m_session->service_worker_registry->cancel_fetch_event_of_navigation(*preload);
         m_session->service_worker_registry->cancel_navigation_preload(*preload);
+    }
     m_service_worker_response_body = nullptr;
     if (m_fetch_controller)
         m_fetch_controller->cancel();

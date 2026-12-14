@@ -106,6 +106,14 @@ ErrorOr<Database::MigrationOutcome> ServiceWorkerStore::migrate_schema(Database:
                 CREATE INDEX IF NOT EXISTS ServiceWorkerCacheItemsByCache ON ServiceWorkerCacheItems (cache_id);
             )#"sv,
         },
+        {
+            .version = 2u,
+            .sql = R"#(
+                ALTER TABLE ServiceWorkers ADD COLUMN registering_client_is_concretely_isolated BOOLEAN NOT NULL DEFAULT 0;
+                ALTER TABLE ServiceWorkerScriptResources ADD COLUMN response_url_list TEXT NOT NULL DEFAULT '[]';
+                ALTER TABLE ServiceWorkerScriptResources ADD COLUMN request_includes_credentials BOOLEAN NOT NULL DEFAULT 0;
+            )#"sv,
+        },
     });
 
     return database.migrate("ServiceWorkers"sv, migrations, mode);
@@ -120,18 +128,18 @@ ErrorOr<NonnullOwnPtr<ServiceWorkerStore>> ServiceWorkerStore::create(Database::
     Statements statements {};
 
     statements.select_registrations = TRY(database.prepare_statement("SELECT id, storage_key, top_level_site, has_cross_site_ancestor, scope_url, update_via_cache, last_write, navigation_preload_enabled, navigation_preload_header_value, last_update_check_time IS NOT NULL, COALESCE(last_update_check_time, 0) FROM ServiceWorkerRegistrations ORDER BY id;"sv));
-    statements.select_workers = TRY(database.prepare_statement("SELECT id, registration_id, is_active, script_url, type, state, event_types_to_handle, top_level_origin FROM ServiceWorkers ORDER BY id;"sv));
+    statements.select_workers = TRY(database.prepare_statement("SELECT id, registration_id, is_active, script_url, type, state, event_types_to_handle, top_level_origin, registering_client_is_concretely_isolated FROM ServiceWorkers ORDER BY id;"sv));
     statements.select_greatest_registration_id = TRY(database.prepare_statement("SELECT COALESCE(MAX(id), 0) FROM ServiceWorkerRegistrations;"sv));
     statements.select_greatest_worker_id = TRY(database.prepare_statement("SELECT MAX(COALESCE((SELECT MAX(id) FROM ServiceWorkers), 0), COALESCE((SELECT MAX(worker_id) FROM ServiceWorkerScriptResources), 0));"sv));
-    statements.select_script_resources = TRY(database.prepare_statement("SELECT url, status, header_list, body_file, body_size, response_url, is_cors_cross_origin FROM ServiceWorkerScriptResources WHERE worker_id = ? ORDER BY position;"sv));
+    statements.select_script_resources = TRY(database.prepare_statement("SELECT url, status, header_list, body_file, body_size, response_url, is_cors_cross_origin, response_url_list, request_includes_credentials FROM ServiceWorkerScriptResources WHERE worker_id = ? ORDER BY position;"sv));
     statements.select_size_of_script_resources = TRY(database.prepare_statement("SELECT COALESCE(SUM(OCTET_LENGTH(url) + body_size), 0) FROM ServiceWorkerScriptResources WHERE worker_id = ?;"sv));
     statements.select_script_files = TRY(database.prepare_statement("SELECT body_file FROM ServiceWorkerScriptResources;"sv));
     statements.select_script_files_of_worker = TRY(database.prepare_statement("SELECT body_file FROM ServiceWorkerScriptResources WHERE worker_id = ?;"sv));
     statements.select_script_files_of_other_workers = TRY(database.prepare_statement("SELECT body_file FROM ServiceWorkerScriptResources WHERE worker_id IN (SELECT id FROM ServiceWorkers WHERE registration_id = ? AND id NOT IN (?, ?));"sv));
     statements.select_script_files_of_registration = TRY(database.prepare_statement("SELECT body_file FROM ServiceWorkerScriptResources WHERE worker_id IN (SELECT id FROM ServiceWorkers WHERE registration_id = ?);"sv));
     statements.put_registration = TRY(database.prepare_statement("INSERT OR REPLACE INTO ServiceWorkerRegistrations (id, storage_key, top_level_site, has_cross_site_ancestor, scope_url, update_via_cache, last_write, navigation_preload_enabled, navigation_preload_header_value, last_update_check_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);"sv));
-    statements.put_worker = TRY(database.prepare_statement("INSERT OR REPLACE INTO ServiceWorkers (id, registration_id, is_active, script_url, type, state, event_types_to_handle, top_level_origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?);"sv));
-    statements.put_script_resource = TRY(database.prepare_statement("INSERT OR REPLACE INTO ServiceWorkerScriptResources (worker_id, position, url, status, header_list, body_file, body_size, response_url, is_cors_cross_origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);"sv));
+    statements.put_worker = TRY(database.prepare_statement("INSERT OR REPLACE INTO ServiceWorkers (id, registration_id, is_active, script_url, type, state, event_types_to_handle, top_level_origin, registering_client_is_concretely_isolated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);"sv));
+    statements.put_script_resource = TRY(database.prepare_statement("INSERT OR REPLACE INTO ServiceWorkerScriptResources (worker_id, position, url, status, header_list, body_file, body_size, response_url, is_cors_cross_origin, response_url_list, request_includes_credentials) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);"sv));
     statements.delete_script_resources_of_worker = TRY(database.prepare_statement("DELETE FROM ServiceWorkerScriptResources WHERE worker_id = ?;"sv));
     statements.delete_script_resources_of_other_workers = TRY(database.prepare_statement("DELETE FROM ServiceWorkerScriptResources WHERE worker_id IN (SELECT id FROM ServiceWorkers WHERE registration_id = ? AND id NOT IN (?, ?));"sv));
     statements.delete_other_workers = TRY(database.prepare_statement("DELETE FROM ServiceWorkers WHERE registration_id = ? AND id NOT IN (?, ?);"sv));
@@ -302,6 +310,7 @@ ErrorOr<ServiceWorkerStore::StoredRegistrations> ServiceWorkerStore::load_regist
         i64 state { 0 };
         String event_types_to_handle;
         String top_level_origin;
+        bool registering_client_is_concretely_isolated { false };
     };
     Vector<RegistrationRow> registration_rows;
     Vector<WorkerRow> worker_rows;
@@ -334,6 +343,7 @@ ErrorOr<ServiceWorkerStore::StoredRegistrations> ServiceWorkerStore::load_regist
                 .state = m_database->result_column<i64>(statement_id, 5),
                 .event_types_to_handle = m_database->result_column<String>(statement_id, 6),
                 .top_level_origin = m_database->result_column<String>(statement_id, 7),
+                .registering_client_is_concretely_isolated = m_database->result_column<bool>(statement_id, 8),
             });
             return {};
         }));
@@ -372,6 +382,7 @@ ErrorOr<ServiceWorkerStore::StoredRegistrations> ServiceWorkerStore::load_regist
             .state = *state,
             .set_of_event_types_to_handle = event_types.release_value(),
             .top_level_origin = move(top_level_origin),
+            .registering_client_is_concretely_isolated = row.registering_client_is_concretely_isolated,
         };
     };
 
@@ -448,6 +459,9 @@ ErrorOr<Vector<ServiceWorkerScriptResource>> ServiceWorkerStore::load_script_res
                 if (!response_url.has_value())
                     return Error::from_string_literal("A stored script of a service worker cannot be read");
             }
+            auto response_url_list = url_list_from_stored(m_database->result_column<String>(statement_id, 7));
+            if (!response_url_list.has_value())
+                return Error::from_string_literal("A stored script of a service worker cannot be read");
             script_resources.append({
                 .url = url.release_value(),
                 .response_url = move(response_url),
@@ -455,6 +469,8 @@ ErrorOr<Vector<ServiceWorkerScriptResource>> ServiceWorkerStore::load_script_res
                 .header_list = move(header_list),
                 .body = move(body),
                 .is_cors_cross_origin = m_database->result_column<bool>(statement_id, 6),
+                .response_url_list = response_url_list.release_value(),
+                .request_includes_credentials = m_database->result_column<bool>(statement_id, 8),
             });
             return {};
         },
@@ -534,7 +550,8 @@ ErrorOr<void> ServiceWorkerStore::put_registration(Registration const& registrat
                     stored_worker_type(worker->type),
                     stored_worker_state(worker->state),
                     stored_event_types(worker->set_of_event_types_to_handle),
-                    stored_origin(worker->top_level_origin));
+                    stored_origin(worker->top_level_origin),
+                    worker->registering_client_is_concretely_isolated);
             };
             TRY(put_worker(registration.waiting_worker, false));
             TRY(put_worker(registration.active_worker, true));
@@ -559,7 +576,9 @@ ErrorOr<void> ServiceWorkerStore::put_registration(Registration const& registrat
                         row_id(written_files[written_file_index++]),
                         static_cast<i64>(script_resource.body.size()),
                         script_resource.response_url.has_value() ? script_resource.response_url->serialize() : String {},
-                        script_resource.is_cors_cross_origin));
+                        script_resource.is_cors_cross_origin,
+                        stored_url_list(script_resource.response_url_list),
+                        script_resource.request_includes_credentials));
                 }
             }
             return {};

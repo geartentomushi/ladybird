@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibWebCommon/ContentSecurityPolicy/Directives/Names.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/AudioServerControlClient.h>
 #include <LibWebView/BlobURLStore.h>
@@ -114,6 +115,13 @@ void WebWorkerClient::did_fail_loading_worker_script()
 
 void WebWorkerClient::did_report_outside_settings_content_security_policy_violation(u64 policy_index, String effective_directive, URL::URL resource)
 {
+    if (m_agent_type == Web::HTML::AgentType::ServiceWorker) {
+        if (effective_directive == Web::ContentSecurityPolicy::Directives::Names::WorkerSrc.view().to_utf8_but_should_be_ported_to_utf16()) {
+            if (auto* registry = service_worker_registry_of_this_service_worker("did_report_outside_settings_content_security_policy_violation"sv))
+                registry->service_worker_did_report_module_script_violation(m_agent_id, policy_index, resource);
+        }
+        return;
+    }
     WorkerAgentManager::the().worker_did_report_outside_settings_content_security_policy_violation(m_agent_id, policy_index, move(effective_directive), move(resource));
 }
 

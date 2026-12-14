@@ -86,6 +86,8 @@ static Vector<ServiceWorkerScriptResource> script_resources()
         .header_list = {},
         .body = {},
         .is_cors_cross_origin = true,
+        .response_url_list = { url("https://example.com/imported.js"sv), url("https://example.com/redirected/imported.js"sv) },
+        .request_includes_credentials = true,
     });
     return resources;
 }
@@ -99,6 +101,8 @@ static void expect_same_script_resources(Vector<ServiceWorkerScriptResource> con
         EXPECT_EQ(actual[i].status, expected[i].status);
         EXPECT_EQ(actual[i].body.bytes(), expected[i].body.bytes());
         EXPECT_EQ(actual[i].is_cors_cross_origin, expected[i].is_cors_cross_origin);
+        EXPECT(actual[i].response_url_list == expected[i].response_url_list);
+        EXPECT_EQ(actual[i].request_includes_credentials, expected[i].request_includes_credentials);
         EXPECT_EQ(actual[i].header_list.size(), expected[i].header_list.size());
         for (size_t j = 0; j < min(actual[i].header_list.size(), expected[i].header_list.size()); ++j) {
             EXPECT_EQ(actual[i].header_list[j].name, expected[i].header_list[j].name);
@@ -112,6 +116,7 @@ TEST_CASE(registrations_outlive_the_store_that_wrote_them)
     auto database = create_database();
     auto first = registration(3, "https://example.com/first/"sv);
     first.waiting_worker = worker(7, ServiceWorkerState::Installed);
+    first.waiting_worker->registering_client_is_concretely_isolated = true;
     first.active_worker = worker(5, ServiceWorkerState::Activated);
     auto second = registration(4, "https://example.com/second/"sv);
     second.top_level_site = {};
@@ -220,17 +225,17 @@ TEST_CASE(a_registration_whose_rows_cannot_be_read_is_left_out)
     insert("INSERT INTO ServiceWorkerRegistrations VALUES (2, 'https://example.com', '', 0, 'https://example.com/no-worker/', 0, 0, 0, X'', NULL);"sv);
 
     insert("INSERT INTO ServiceWorkerRegistrations VALUES (3, 'https://example.com', '', 0, 'not a url', 0, 0, 0, X'', NULL);"sv);
-    insert("INSERT INTO ServiceWorkers VALUES (3, 3, 1, 'https://example.com/worker.js', 0, 2, '[]', '');"sv);
+    insert("INSERT INTO ServiceWorkers (id, registration_id, is_active, script_url, type, state, event_types_to_handle, top_level_origin) VALUES (3, 3, 1, 'https://example.com/worker.js', 0, 2, '[]', '');"sv);
 
     insert("INSERT INTO ServiceWorkerRegistrations VALUES (4, 'https://example.com', '', 0, 'https://example.com/state/', 0, 0, 0, X'', NULL);"sv);
-    insert("INSERT INTO ServiceWorkers VALUES (4, 4, 1, 'https://example.com/worker.js', 0, 0, '[]', '');"sv);
+    insert("INSERT INTO ServiceWorkers (id, registration_id, is_active, script_url, type, state, event_types_to_handle, top_level_origin) VALUES (4, 4, 1, 'https://example.com/worker.js', 0, 0, '[]', '');"sv);
 
     insert("INSERT INTO ServiceWorkerRegistrations VALUES (5, 'https://example.com', '', 0, 'https://example.com/two/', 0, 0, 0, X'', NULL);"sv);
-    insert("INSERT INTO ServiceWorkers VALUES (5, 5, 1, 'https://example.com/worker.js', 0, 2, '[]', '');"sv);
-    insert("INSERT INTO ServiceWorkers VALUES (6, 5, 1, 'https://example.com/worker.js', 0, 2, '[]', '');"sv);
+    insert("INSERT INTO ServiceWorkers (id, registration_id, is_active, script_url, type, state, event_types_to_handle, top_level_origin) VALUES (5, 5, 1, 'https://example.com/worker.js', 0, 2, '[]', '');"sv);
+    insert("INSERT INTO ServiceWorkers (id, registration_id, is_active, script_url, type, state, event_types_to_handle, top_level_origin) VALUES (6, 5, 1, 'https://example.com/worker.js', 0, 2, '[]', '');"sv);
 
     insert("INSERT INTO ServiceWorkerRegistrations VALUES (7, 'https://example.com', '', 0, 'https://example.com/events/', 0, 0, 0, X'', NULL);"sv);
-    insert("INSERT INTO ServiceWorkers VALUES (7, 7, 1, 'https://example.com/worker.js', 0, 2, '{}', '');"sv);
+    insert("INSERT INTO ServiceWorkers (id, registration_id, is_active, script_url, type, state, event_types_to_handle, top_level_origin) VALUES (7, 7, 1, 'https://example.com/worker.js', 0, 2, '{}', '');"sv);
 
     auto stored = TRY_OR_FAIL(store->load_registrations());
     EXPECT_EQ(stored.registrations.size(), 1u);
@@ -244,7 +249,7 @@ TEST_CASE(a_script_whose_header_list_is_cut_short_cannot_be_read)
     auto database = create_database();
     auto store = TRY_OR_FAIL(ServiceWorkerStore::create(*database));
 
-    auto statement = TRY_OR_FAIL(database->prepare_statement("INSERT INTO ServiceWorkerScriptResources VALUES (1, 0, 'https://example.com/worker.js', 200, X'0500000041', 1, 0, '', 0);"sv));
+    auto statement = TRY_OR_FAIL(database->prepare_statement("INSERT INTO ServiceWorkerScriptResources (worker_id, position, url, status, header_list, body_file, body_size, response_url, is_cors_cross_origin) VALUES (1, 0, 'https://example.com/worker.js', 200, X'0500000041', 1, 0, '', 0);"sv));
     database->execute_statement(statement, {});
 
     EXPECT(store->load_script_resources(1).is_error());

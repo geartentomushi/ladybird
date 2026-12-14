@@ -84,6 +84,7 @@ private:
         Optional<Web::ServiceWorker::FetchEventRequest> request_waiting_for_dispatch;
         GC::Root<Web::DOM::AbortController> abort_controller;
         RefPtr<ServiceWorkerResponseBodySource> response_body;
+        bool preload_cleanup_pending { false };
     };
 
     struct NavigationPreloadResult {

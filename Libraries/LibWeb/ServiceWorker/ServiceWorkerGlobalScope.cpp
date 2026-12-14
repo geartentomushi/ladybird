@@ -4,8 +4,12 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibFetch/Fetch/Fetching/Checks.h>
+#include <LibFetch/Fetch/Fetching/EngineFetching.h>
 #include <LibGC/Heap.h>
+#include <LibWeb/ContentSecurityPolicy/BlockingAlgorithms.h>
 #include <LibWeb/CookieStore/CookieStore.h>
+#include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
 #include <LibWeb/Fetch/Fetching/Fetching.h>
 #include <LibWeb/Fetch/Infrastructure/FetchAlgorithms.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
@@ -21,6 +25,7 @@
 #include <LibWeb/ServiceWorker/ServiceWorkerRegistration.h>
 #include <LibWebCommon/Fetch/Infrastructure/HTTP/MIME.h>
 #include <LibWebCommon/Fetch/Infrastructure/HTTP/Statuses.h>
+#include <LibWebCommon/HTML/PolicyContainers.h>
 
 namespace Web::ServiceWorker {
 
@@ -172,15 +177,18 @@ ServiceWorkerScriptResource script_resource_from_response(URL::URL url, Fetch::I
         .header_list = unsafe_response->header_list()->headers(),
         .body = MUST(ByteBuffer::copy(body)),
         .is_cors_cross_origin = response.is_cors_cross_origin(),
+        .response_url_list = unsafe_response->url_list(),
+        .request_includes_credentials = unsafe_response->request_includes_credentials(),
     };
 }
 
 GC::Ref<Fetch::Infrastructure::ResponseView> response_from_script_resource(ServiceWorkerScriptResource const& resource)
 {
     auto response = Fetch::Infrastructure::Response::create();
-    response->set_url_list({ resource.response_url.value_or(resource.url) });
+    response->set_url_list(resource.response_url_list.is_empty() ? Vector<URL::URL> { resource.response_url.value_or(resource.url) } : resource.response_url_list);
     response->set_status(resource.status);
     response->set_header_list(HTTP::HeaderList::create(resource.header_list));
+    response->set_request_includes_credentials(resource.request_includes_credentials);
     if (resource.is_cors_cross_origin)
         return Fetch::Infrastructure::ResponseView::create(Fetch::Infrastructure::OpaqueFilteredResponse::create(response), nullptr);
     return Fetch::Infrastructure::ResponseView::create(response, nullptr);
@@ -255,6 +263,33 @@ HTML::PerformTheFetchHook ServiceWorkerGlobalScope::module_scripts_perform_the_f
 void ServiceWorkerGlobalScope::fetch_imported_script(NonnullRefPtr<Fetch::Infrastructure::Request> request, HTML::ProcessCustomFetchResponse process_custom_fetch_response, ImportedScriptKind kind)
 {
     auto stored_response = [&](ScriptResource const& resource) {
+        auto& settings = HTML::relevant_settings_object(*this);
+        Fetch::Fetching::populate_request_from_client(*request, Fetch::Fetching::resolve_fetch_client(*request));
+        auto response = resource.response->record()->unsafe_response();
+        auto report_violation = ContentSecurityPolicy::violation_reporter_for_request(settings, request);
+        if (!response->is_network_error()) {
+            bool allowed = Fetch::Fetching::upgrade_and_check_request_security(*request, report_violation);
+            auto const& urls = response->url_list();
+            if (allowed && !urls.is_empty()) {
+                if (request->current_url().scheme() == "http"sv && urls.first().scheme() == "https"sv) {
+                    auto upgraded_url = request->current_url();
+                    upgraded_url.set_scheme("https"sv);
+                    if (upgraded_url == urls.first())
+                        request->current_url() = move(upgraded_url);
+                }
+                for (size_t i = request->current_url() == urls.first() ? 1 : 0; allowed && i < urls.size(); ++i) {
+                    request->url_list().append(urls[i]);
+                    request->set_redirect_count(request->redirect_count() + 1);
+                    allowed = Fetch::Fetching::upgrade_and_check_request_security(*request, report_violation);
+                }
+            }
+            auto const& embedder_policy = request->policy_container().get<NonnullRefPtr<HTML::PolicyContainer const>>()->embedder_policy;
+            if (!allowed || (resource.response->is_cors_cross_origin() && Fetch::Fetching::cross_origin_resource_policy_check(request->origin().get<URL::Origin>(), embedder_policy, *response) == Fetch::Infrastructure::RequestOrResponseBlocking::Blocked)
+                || !Fetch::Fetching::check_response_security(*request, *response, report_violation)) {
+                process_custom_fetch_response->function()(Fetch::Infrastructure::ResponseView::network_error("Stored service worker import was blocked"_string), Empty {});
+                return;
+            }
+        }
         process_custom_fetch_response->function()(resource.response, resource.body);
     };
 
@@ -308,7 +343,8 @@ void ServiceWorkerGlobalScope::fetch_imported_script(NonnullRefPtr<Fetch::Infras
         request->set_cache_mode(HTTP::CacheMode::NoCache);
 
     // 9. Let response be the result of fetching request.
-    Fetch::Infrastructure::FetchAlgorithms::Input fetch_algorithms_input { Fetch::Engine::BodyIntent::ConsumeForCallback };
+    bool is_synchronous = kind == ImportedScriptKind::Classic;
+    Fetch::Infrastructure::FetchAlgorithms::Input fetch_algorithms_input { is_synchronous ? Fetch::Engine::BodyIntent::SyncAccumulate : Fetch::Engine::BodyIntent::ConsumeForCallback };
     fetch_algorithms_input.process_response_consume_body = GC::create_function(heap(), GC::captures(GC::Ref { *this }, url, process_custom_fetch_response, kind), [](auto& self, auto const& url, auto& process_custom_fetch_response_function, auto kind, GC::Ref<Fetch::Infrastructure::ResponseView> response, Fetch::Infrastructure::FetchAlgorithms::BodyBytes body_bytes) {
         // 10. If response's cache state is not "local", set registration's last update check time to the current time.
         // NB: The Hub holds the registration. A registration that was checked this moment is not stale.
@@ -339,7 +375,7 @@ void ServiceWorkerGlobalScope::fetch_imported_script(NonnullRefPtr<Fetch::Infras
         // 15. Return response.
         process_custom_fetch_response_function->function()(response, move(body_bytes));
     });
-    Fetch::Fetching::fetch(HTML::relevant_settings_object(*this), request, Fetch::Infrastructure::FetchAlgorithms::create(move(fetch_algorithms_input)));
+    Fetch::Fetching::fetch(HTML::relevant_settings_object(*this), request, Fetch::Infrastructure::FetchAlgorithms::create(move(fetch_algorithms_input)), is_synchronous ? Fetch::Fetching::UseParallelQueue::Yes : Fetch::Fetching::UseParallelQueue::No);
 }
 
 }
