@@ -963,7 +963,7 @@ Status tags:
 ### [PR #21](https://github.com/geartentomushi/ladybird/pull/21) — Scroller item baselines & vertical central baselines *(Active)*
 - **Issue**: Scrollable flex/grid items aligned to the wrong baseline, and vertical writing modes misaligned central-baseline items.
 - **Why it existed**: Scroll containers synthesized a box-edge baseline instead of deriving it from content, and vertical central-baseline synthesis was missing.
-- **Fix**: Derived scroller baselines from content and added central-baseline alignment in vertical writing modes.
+- **Fix**: Derived flex scroller baselines from content and added central-baseline alignment in vertical writing modes. Grid scrollers use upstream's last-baseline rules.
 - **Sync follow-up**: Empty text editors reserve one line in their logical block axis and export both baseline coordinates, so typing in a vertical text input does not move adjacent content.
 
 ### Outside marker baselines for nested first lines *(Active)*

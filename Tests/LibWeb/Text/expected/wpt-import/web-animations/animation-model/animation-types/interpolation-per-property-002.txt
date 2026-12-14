@@ -1,9 +1,9 @@
 Harness status: OK
 
-Found 449 tests
+Found 476 tests
 
-437 Pass
-12 Fail
+470 Pass
+6 Fail
 Pass	Setup
 Pass	isolation (type: discrete) has testInterpolation function
 Pass	isolation uses discrete animation when animating between "auto" and "isolate" with linear easing
@@ -63,6 +63,18 @@ Pass	math-style (type: discrete) has testInterpolation function
 Pass	math-style uses discrete animation when animating between "normal" and "compact" with linear easing
 Pass	math-style uses discrete animation when animating between "normal" and "compact" with effect easing
 Pass	math-style uses discrete animation when animating between "normal" and "compact" with keyframe easing
+Pass	marker-end (type: discrete) has testInterpolation function
+Pass	marker-end uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with linear easing
+Pass	marker-end uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with effect easing
+Pass	marker-end uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with keyframe easing
+Pass	marker-mid (type: discrete) has testInterpolation function
+Pass	marker-mid uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with linear easing
+Pass	marker-mid uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with effect easing
+Pass	marker-mid uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with keyframe easing
+Pass	marker-start (type: discrete) has testInterpolation function
+Pass	marker-start uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with linear easing
+Pass	marker-start uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with effect easing
+Pass	marker-start uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with keyframe easing
 Pass	mask (type: discrete) has testInterpolation function
 Pass	mask uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with linear easing
 Pass	mask uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with effect easing
@@ -195,9 +207,9 @@ Pass	position-anchor uses discrete animation when animating between "auto" and "
 Pass	position-anchor uses discrete animation when animating between "auto" and "--anchor" with effect easing
 Pass	position-anchor uses discrete animation when animating between "auto" and "--anchor" with keyframe easing
 Pass	position-visibility (type: discrete) has testInterpolation function
-Fail	position-visibility uses discrete animation when animating between "always" and "anchor-valid" with linear easing
-Fail	position-visibility uses discrete animation when animating between "always" and "anchor-valid" with effect easing
-Fail	position-visibility uses discrete animation when animating between "always" and "anchor-valid" with keyframe easing
+Pass	position-visibility uses discrete animation when animating between "always" and "anchor-valid" with linear easing
+Pass	position-visibility uses discrete animation when animating between "always" and "anchor-valid" with effect easing
+Pass	position-visibility uses discrete animation when animating between "always" and "anchor-valid" with keyframe easing
 Pass	position-try-fallbacks (type: discrete) has testInterpolation function
 Pass	position-try-fallbacks uses discrete animation when animating between "none" and "flip-block" with linear easing
 Pass	position-try-fallbacks uses discrete animation when animating between "none" and "flip-block" with effect easing
@@ -214,6 +226,10 @@ Pass	resize (type: discrete) has testInterpolation function
 Pass	resize uses discrete animation when animating between "both" and "horizontal" with linear easing
 Pass	resize uses discrete animation when animating between "both" and "horizontal" with effect easing
 Pass	resize uses discrete animation when animating between "both" and "horizontal" with keyframe easing
+Pass	ruby-position (type: discrete) has testInterpolation function
+Pass	ruby-position uses discrete animation when animating between "under" and "over" with linear easing
+Pass	ruby-position uses discrete animation when animating between "under" and "over" with effect easing
+Pass	ruby-position uses discrete animation when animating between "under" and "over" with keyframe easing
 Pass	scroll-behavior (type: discrete) has testInterpolation function
 Pass	scroll-behavior uses discrete animation when animating between "auto" and "smooth" with linear easing
 Pass	scroll-behavior uses discrete animation when animating between "auto" and "smooth" with effect easing
@@ -258,9 +274,9 @@ Pass	scrollbar-width uses discrete animation when animating between "thin" and "
 Pass	scrollbar-width uses discrete animation when animating between "thin" and "none" with effect easing
 Pass	scrollbar-width uses discrete animation when animating between "thin" and "none" with keyframe easing
 Pass	shape-outside (type: discrete) has testInterpolation function
-Fail	shape-outside uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with linear easing
-Fail	shape-outside uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with effect easing
-Fail	shape-outside uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with keyframe easing
+Pass	shape-outside uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with linear easing
+Pass	shape-outside uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with effect easing
+Pass	shape-outside uses discrete animation when animating between "url("http://localhost/test-1")" and "url("http://localhost/test-2")" with keyframe easing
 Pass	shape-rendering (type: discrete) has testInterpolation function
 Pass	shape-rendering uses discrete animation when animating between "optimizeSpeed" and "crispEdges" with linear easing
 Pass	shape-rendering uses discrete animation when animating between "optimizeSpeed" and "crispEdges" with effect easing
@@ -342,10 +358,21 @@ Pass	text-decoration-style (type: discrete) has testInterpolation function
 Pass	text-decoration-style uses discrete animation when animating between "solid" and "dotted" with linear easing
 Pass	text-decoration-style uses discrete animation when animating between "solid" and "dotted" with effect easing
 Pass	text-decoration-style uses discrete animation when animating between "solid" and "dotted" with keyframe easing
+Pass	text-emphasis-color (type: color) has testInterpolation function
+Pass	text-emphasis-color supports animating as color of rgb()
+Pass	text-emphasis-color supports animating as color of #RGB
+Pass	text-emphasis-color supports animating as color of hsl()
+Pass	text-emphasis-color supports animating as color of #RGBa
+Pass	text-emphasis-color supports animating as color of rgba()
+Pass	text-emphasis-color supports animating as color of hsla()
 Pass	text-emphasis-position (type: discrete) has testInterpolation function
 Pass	text-emphasis-position uses discrete animation when animating between "over" and "under left" with linear easing
 Pass	text-emphasis-position uses discrete animation when animating between "over" and "under left" with effect easing
 Pass	text-emphasis-position uses discrete animation when animating between "over" and "under left" with keyframe easing
+Pass	text-emphasis-style (type: discrete) has testInterpolation function
+Pass	text-emphasis-style uses discrete animation when animating between "circle" and "open dot" with linear easing
+Pass	text-emphasis-style uses discrete animation when animating between "circle" and "open dot" with effect easing
+Pass	text-emphasis-style uses discrete animation when animating between "circle" and "open dot" with keyframe easing
 Pass	text-overflow (type: discrete) has testInterpolation function
 Pass	text-overflow uses discrete animation when animating between "clip" and "ellipsis" with linear easing
 Pass	text-overflow uses discrete animation when animating between "clip" and "ellipsis" with effect easing
