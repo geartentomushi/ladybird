@@ -318,18 +318,22 @@ Layout::RustFFI::DocumentHost const* web_svg_image_render(SVGSVGElement& root, L
 
     navigable.set_viewport_size(key.css_size);
     Layout::ForcedReadScope read { document };
-    document.update_layout(DOM::UpdateLayoutReason::SVGDecodedImageDataRender);
     auto* host = document.layout_node_arena().host();
     HTML::PaintConfig paint_config;
     auto renders_mask = ffi_key.svg_mask_image_mode != Layout::RustFFI::FfiSvgMaskImageMode::None;
     if (renders_mask) {
         auto* mask = mask_fragment_of(document);
-        if (!mask || !mask->style_node_id().value())
+        if (!mask)
+            return nullptr;
+        if (!mask->style_node_id().value())
+            document.update_style();
+        if (!mask->style_node_id().value())
             return nullptr;
         paint_config.svg_mask_image_mode = static_cast<HTML::SVGMaskImageMode>(ffi_key.svg_mask_image_mode);
         paint_config.svg_mask_image_geometry = { ffi_key.svg_mask_image_geometry.object_bounding_box, ffi_key.svg_mask_image_geometry.viewport_size, ffi_key.svg_mask_image_geometry.recording_origin };
         Layout::RustFFI::render_state_set_decoded_svg_mask(host, mask->style_node_id().value(), ffi_key.svg_mask_image_geometry);
     }
+    document.update_layout(DOM::UpdateLayoutReason::SVGDecodedImageDataRender);
     if (!document.record_display_list(read, paint_config, Painting::PaintCommandCacheMode::ReadWrite))
         return nullptr;
 

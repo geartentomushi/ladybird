@@ -3261,10 +3261,10 @@ WebIDL::ExceptionOr<void> Element::insert_adjacent_text(Utf16View where, Utf16Vi
 // https://drafts.csswg.org/cssom-view-1/#determine-the-scroll-into-view-position
 static Gfx::FloatPoint scroll_into_view_viewport_scale(Layout::Node const& scrolling_box)
 {
+    auto mapping = Painting::viewport_mapping(scrolling_box.document());
     Layout::RustFFI::PaintableData row;
     if (!Layout::RustFFI::render_state_paintable_row(scrolling_box.document_host(), Layout::Node::slot_id(&scrolling_box), &row) || !row.has_accumulated_visual_context)
         return { 1, 1 };
-    auto mapping = Painting::viewport_mapping(scrolling_box.document());
     float x = 1;
     float y = 1;
     Layout::RustFFI::viewport_mapping_axis_aligned_scale(mapping, row.accumulated_visual_context.spatial, Layout::RustFFI::ViewportSpace::LayoutViewport, &x, &y);
