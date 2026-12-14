@@ -357,7 +357,7 @@ pub(crate) fn add_callbacks(
 }
 
 /// A new request of `document` for `resource`, an HTML::SharedResourceRequest::Resource that it takes over, which is
-/// fetching already unless it can be shared.
+/// fetching already if it wraps a response body.
 ///
 /// # Safety
 ///
@@ -367,6 +367,7 @@ pub unsafe extern "C" fn web_rust_shared_resource_request_create(
     document: &LentCppCell<cpp_class::Document>,
     resource: NonNull<c_void>,
     can_be_shared: bool,
+    is_fetching: bool,
 ) -> NonNull<c_void> {
     let vm = document.vm();
     let request = SHARED_RESOURCE_REQUEST_CLASS.allocate(vm, |_| SharedResourceRequest {
@@ -375,7 +376,7 @@ pub unsafe extern "C" fn web_rust_shared_resource_request_create(
             document: CppCell::from_lent(document),
             resource,
             cache_touch_serial: Cell::new(next_memory_cache_touch_serial()),
-            state: Cell::new(if can_be_shared { State::New } else { State::Fetching }),
+            state: Cell::new(if is_fetching { State::Fetching } else { State::New }),
             can_be_shared,
         },
         fetch_controller: GcRefCell::new(None),
@@ -386,7 +387,7 @@ pub unsafe extern "C" fn web_rust_shared_resource_request_create(
     });
     // NB: The element that presents an image decoded from the body of a response may start to wait for it only after
     //     the body has been read.
-    if !can_be_shared {
+    if is_fetching {
         request.delay_load_event();
     }
     NonNull::new(request.as_ptr().cast()).expect("a cell is not null")

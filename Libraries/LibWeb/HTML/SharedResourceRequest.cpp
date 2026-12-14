@@ -32,7 +32,7 @@
 namespace Web::HTML {
 
 extern "C" {
-void* web_rust_shared_resource_request_create(DOM::Document&, SharedResourceRequest::Resource*, bool can_be_shared);
+void* web_rust_shared_resource_request_create(DOM::Document&, SharedResourceRequest::Resource*, bool can_be_shared, bool is_fetching);
 void web_rust_shared_resource_request_touch(SharedResourceRequest const*);
 u64 web_rust_shared_resource_request_add_callbacks(SharedResourceRequest*, GC::Function<void()>* on_finish, GC::Function<void()>* on_fail, GC::Function<void()>* on_stop, bool delays_load_event);
 void web_rust_shared_resource_request_remove_callbacks(SharedResourceRequest*, u64 id);
@@ -57,10 +57,16 @@ static GC::Cell const* rendering_pending_operation_token(SharedResourceRequest c
     return reinterpret_cast<GC::Cell const*>(&request);
 }
 
-static GC::Ref<SharedResourceRequest> create(DOM::Document& document, SharedResourceRequest::Key key, bool can_be_shared)
+enum class ResourceRequestKind {
+    SharedFetch,
+    UnsharedFetch,
+    ResponseBody,
+};
+
+static GC::Ref<SharedResourceRequest> create(DOM::Document& document, SharedResourceRequest::Key key, ResourceRequestKind kind)
 {
     auto* resource = new SharedResourceRequest::Resource { move(key), {} };
-    return *static_cast<SharedResourceRequest*>(web_rust_shared_resource_request_create(document, resource, can_be_shared));
+    return *static_cast<SharedResourceRequest*>(web_rust_shared_resource_request_create(document, resource, kind == ResourceRequestKind::SharedFetch, kind == ResourceRequestKind::ResponseBody));
 }
 
 GC::Ref<SharedResourceRequest> SharedResourceRequest::get_or_create(DOM::Document& document, URL::URL const& url, CORSSettingAttribute cors_setting)
@@ -78,7 +84,7 @@ GC::Ref<SharedResourceRequest> SharedResourceRequest::get_or_create(DOM::Documen
         it->value->touch_memory_cache_entry();
         return *it->value;
     }
-    auto request = create(document, key, true);
+    auto request = create(document, key, ResourceRequestKind::SharedFetch);
     shared_resource_requests.set(move(key), request);
     return request;
 }
@@ -90,7 +96,7 @@ GC::Ref<SharedResourceRequest> SharedResourceRequest::get_or_create(DOM::Documen
 
 GC::Ref<SharedResourceRequest> SharedResourceRequest::create_unshared(DOM::Document& document, Fetch::Infrastructure::Request const& request)
 {
-    return create(document, { request.url(), request.mode(), request.credentials_mode(), request.integrity_metadata(), request.referrer_policy() }, false);
+    return create(document, { request.url(), request.mode(), request.credentials_mode(), request.integrity_metadata(), request.referrer_policy() }, ResourceRequestKind::UnsharedFetch);
 }
 
 GC::Ref<SharedResourceRequest> SharedResourceRequest::create_from_image_response_body(DOM::Document& document, URL::URL const& url, Fetch::Infrastructure::Body const& body, bool is_cors_cross_origin, GC::Ptr<GC::Function<void()>> on_body_read)
@@ -98,7 +104,7 @@ GC::Ref<SharedResourceRequest> SharedResourceRequest::create_from_image_response
     using Request = Fetch::Infrastructure::Request;
     // NB: The element that presents the image may start to wait for it only after the body has been read, so the
     //     request delays the load event from the start.
-    auto request = create(document, Key { url, Request::Mode::NoCORS, Request::CredentialsMode::Include, {}, ReferrerPolicy::ReferrerPolicy::EmptyString }, false);
+    auto request = create(document, Key { url, Request::Mode::NoCORS, Request::CredentialsMode::Include, {}, ReferrerPolicy::ReferrerPolicy::EmptyString }, ResourceRequestKind::ResponseBody);
 
     GC::Weak weak_request { *request };
     auto process_body = GC::create_function(GC::Heap::the(), GC::captures(weak_request, on_body_read, is_cors_cross_origin), [](auto& weak_request, auto& on_body_read, auto is_cors_cross_origin, ByteBuffer data) {
