@@ -10,7 +10,8 @@ use ak::Span;
 use libjs_rust::api::{ArrayBuffer, ArrayBufferShared, Must, Object, PrimitiveString, PropertyKey, Value, Vm};
 
 use crate::bindings::lent_string::LentUtf16String;
-use crate::bindings::promise::{promise_from_abi, promise_realm, resolve_promise};
+use crate::bindings::promise::promise_from_abi;
+use crate::bindings::world::StoredPromise;
 use crate::webdriver::json::{JsonNode, JsonNodeSteps, js_value_of_json_nodes, json_node_steps};
 
 #[unsafe(no_mangle)]
@@ -25,8 +26,8 @@ pub unsafe extern "C" fn web_webcodecs_resolve_video_decoder_support(
 ) {
     let vm = Vm::of_this_thread();
     // SAFETY: C++ lends a live promise.
-    let promise = unsafe { promise_from_abi(promise) };
-    let realm = promise_realm(promise);
+    let promise = StoredPromise::from(unsafe { promise_from_abi(promise) });
+    let realm = promise.realm();
     let prototype = Some(realm.intrinsics().object_prototype(vm));
     let mut resolve = |nodes: &[JsonNode<'_>]| {
         let config = js_value_of_json_nodes(vm, realm, nodes, prototype);
@@ -53,7 +54,7 @@ pub unsafe extern "C" fn web_webcodecs_resolve_video_decoder_support(
         support
             .create_data_property_or_throw(vm, &PropertyKey::from_utf8("supported"), Value::from_bool(supported))
             .must();
-        resolve_promise(vm, promise, Value::from_object(support));
+        promise.resolve(vm, Value::from_object(support));
     };
     let (context, steps) = json_node_steps(&mut resolve);
     // SAFETY: The configuration is live and C++ runs the steps before returning.

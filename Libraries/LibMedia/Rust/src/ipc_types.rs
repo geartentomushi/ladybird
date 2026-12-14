@@ -62,7 +62,7 @@ impl Decode for ShareableBitmap {
         let max_dimension = i64::from(u16::MAX);
         if !(1..=max_dimension).contains(&width)
             || !(1..=max_dimension).contains(&height)
-            || width * height * 4 > i64::from(i32::MAX)
+            || width.saturating_mul(height).saturating_mul(4) > i64::from(i32::MAX)
         {
             return Err(DecodeError::InvalidValue("IPC: Invalid Gfx::ShareableBitmap size"));
         }

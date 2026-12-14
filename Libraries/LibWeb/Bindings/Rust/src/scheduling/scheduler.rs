@@ -21,10 +21,7 @@ use crate::bindings::global_object::window_from_global_object;
 use crate::bindings::interface::{
     Ref, Wrappable, allocate, cell_into_abi, with_temporary_execution_context_and_callbacks,
 };
-use crate::bindings::promise::{
-    TaskId, WebIdlPromise, create_promise, create_rejected_promise_from_exception, promise_realm, reject_promise,
-    reject_promise_with_exception, remove_tasks, resolve_promise,
-};
+use crate::bindings::promise::{TaskId, remove_tasks};
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
 use crate::bindings::{Exception, WebIdlResult};
 use crate::dom::abort_signal::{AbortAlgorithm, AnyAbortSignal};
@@ -84,7 +81,7 @@ impl Wrappable for Scheduler {
 #[derive(Trace)]
 struct TaskSteps {
     callback: Option<CallbackFunction>,
-    result: WebIdlPromise,
+    result: StoredPromise,
     state: SchedulingState,
     abort_algorithm_id: Cell<Option<u64>>,
 }
@@ -211,7 +208,7 @@ impl ScheduledTask {
             remove_tasks(task.realm, &[id]);
         }
         let signal = steps.state.signal.expect("an abort algorithm belongs to a signal");
-        reject_promise(vm, steps.result, signal.reason().raw());
+        steps.result.reject(vm, signal.reason());
     }
 
     unsafe fn from_abi(cell: *mut c_void) -> TaskRef {
@@ -231,14 +228,14 @@ impl ScheduledTask {
         let (callback, result, state) = pending.get();
 
         // Invoke callback with « » and "rethrow". Resolve the promise with its result, or reject it with the exception.
-        with_temporary_execution_context_and_callbacks(promise_realm(*result), || {
+        with_temporary_execution_context_and_callbacks(result.realm(), || {
             if let Some(callback) = callback {
                 state.with_current(vm, || match callback.invoke_detached(vm, (), ()) {
-                    Ok(value) => resolve_promise(vm, *result, value.raw()),
-                    Err(error) => reject_promise_with_exception(vm, *result, error),
+                    Ok(value) => result.resolve(vm, value),
+                    Err(error) => result.reject_with_exception(vm, error),
                 });
             } else {
-                resolve_promise(vm, *result, Value::UNDEFINED);
+                result.resolve(vm, Value::UNDEFINED);
             }
             if let Some(steps) = task.steps.replace(None) {
                 steps.remove_abort_algorithm(vm);
@@ -282,17 +279,18 @@ impl Scheduler {
             (None, Some(AnyAbortSignal::TaskSignal(signal))) => PrioritySource::Signal(signal),
             _ => PrioritySource::Fixed(TaskPriority::UserVisible),
         };
-        Ok(StoredPromise::from(self.schedule(
-            cx,
-            Some(callback),
-            SchedulingState {
-                realm: self.realm,
-                signal,
-                priority,
-            },
-            options.delay,
-        ))
-        .load(cx))
+        Ok(self
+            .schedule(
+                cx,
+                Some(callback),
+                SchedulingState {
+                    realm: self.realm,
+                    signal,
+                    priority,
+                },
+                options.delay,
+            )
+            .load(cx))
     }
 
     // https://wicg.github.io/scheduling-apis/#schedule-a-yield-continuation
@@ -300,18 +298,18 @@ impl Scheduler {
         if let Some(window) = window_from_global_object(self.realm.global_object())
             && !window.associated_document().is_fully_active()
         {
-            return Ok(StoredPromise::from(create_rejected_promise_from_exception(
+            return Ok(StoredPromise::create_rejected_with_exception(
                 cx.vm(),
                 cx.realm(),
                 Exception::Dom(
                     "NotSupportedError",
                     Utf16String::from_utf8("Cannot yield in a detached document"),
                 ),
-            ))
+            )
             .load(cx));
         }
         let state = SchedulingState::current(self.realm).unwrap_or_else(|| SchedulingState::default_for(self.realm));
-        Ok(StoredPromise::from(self.schedule(cx, None, state, 0)).load(cx))
+        Ok(self.schedule(cx, None, state, 0).load(cx))
     }
 
     fn schedule(
@@ -320,12 +318,12 @@ impl Scheduler {
         callback: Option<CallbackFunction>,
         state: SchedulingState,
         delay: u64,
-    ) -> WebIdlPromise {
+    ) -> StoredPromise {
         let vm = cx.vm();
-        let result = create_promise(vm, cx.realm());
+        let result = StoredPromise::create(vm, cx.realm());
         let signal = state.signal;
         if let Some(signal) = signal.filter(|signal| signal.aborted()) {
-            reject_promise(vm, result, signal.reason().raw());
+            result.reject(vm, signal.reason());
             return result;
         }
 

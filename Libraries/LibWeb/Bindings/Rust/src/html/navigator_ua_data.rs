@@ -11,8 +11,8 @@ use libjs_rust::api::Vm;
 
 use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::CppInterface;
-use crate::bindings::promise::{promise_from_abi, promise_realm, resolve_promise};
-use crate::bindings::world::BrandedCallContext;
+use crate::bindings::promise::promise_from_abi;
+use crate::bindings::world::{BrandedCallContext, StoredPromise};
 use crate::infra::json::utf16_string_of_utf8;
 use crate::webdriver::json::{
     JsonNode, JsonNodeSteps, NODE_ARRAY, NODE_OBJECT, NODE_STRING, js_value_of_json_nodes, json_node_steps,
@@ -70,11 +70,11 @@ pub unsafe extern "C" fn web_html_navigator_ua_data_resolve_promise(
 ) {
     let vm = Vm::of_this_thread();
     // SAFETY: C++ lends a live promise and result.
-    let promise = unsafe { promise_from_abi(promise) };
-    let realm = promise_realm(promise);
+    let promise = StoredPromise::from(unsafe { promise_from_abi(promise) });
+    let realm = promise.realm();
     let mut resolve = |nodes: &[JsonNode<'_>]| {
         let value = js_value_of_json_nodes(vm, realm, nodes, Some(realm.intrinsics().object_prototype(vm)));
-        resolve_promise(vm, promise, value);
+        promise.resolve(vm, value);
     };
     let (context, steps) = json_node_steps(&mut resolve);
     // SAFETY: The result and steps remain live for the synchronous call.
