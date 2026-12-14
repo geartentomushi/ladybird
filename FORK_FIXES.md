@@ -171,7 +171,7 @@ Status tags:
 - **Why it existed**: The signal on the request the worker received was not connected to the page's fetch.
 - **Upstream**: `1b1e4481f90` sends cancellation and the serialized reason to the worker, which aborts the fetch event's request.
 
-### [PR #125](https://github.com/geartentomushi/ladybird/pull/125) — Preserve service worker navigation client IDs and CORS filtering *(Active)*
+### [PR #125](https://github.com/geartentomushi/ladybird/pull/125) — Preserve service worker navigation client IDs and CORS filtering *(Partially superseded)*
 - **Issue**: A service worker only saw a page's subresource requests. Navigating a page or iframe inside its scope (an offline page, an app shell, a redirect) never reached the worker's `fetch` handler.
 - **Why it existed**: The "handle fetch" step was only run for subresource requests. Also, the browser process refused any navigation response that the page's own process produced, because only the network was allowed to produce one.
 - **Upstream**: `1b1e4481f90` replaces the fork's renderer-side dispatch with Hub-owned registration matching and response-body delivery. It handles redirects, null response bodies, history-navigation flags, and skips interception for sandboxed-origin iframes and cache-bypassing reloads. `c765de2fad5` also prevents a response sandboxed to an opaque origin from receiving a controller.
@@ -1171,7 +1171,7 @@ Status tags:
 - **Why it existed**: Ladybird did not recognize the property.
 - **Fix**: Accept `none` and `all`, default to `none`, and preserve the keyword through inheritance and computed-style reads. Combining glyphs in vertical text is separate.
 
-### [PR #175](https://github.com/geartentomushi/ladybird/pull/175) — Resolve `contrast-color(currentcolor)` at used-value time *(Active)*
+### [PR #175](https://github.com/geartentomushi/ladybird/pull/175) — Resolve `contrast-color(currentcolor)` at used-value time *(Partially superseded)*
 - **Issue**: `contrast-color(currentcolor)` on light/white text resolved to white instead of black on color properties like `background-color`, `border-color`, `outline-color`, `text-decoration-color`, shadows, and `drop-shadow()`.
 - **Why it existed**: Computed-value absolutization resolved `contrast-color(...)` even without a `currentcolor` context, causing `currentcolor` to fall back to black and pick white as its contrasting color. `getComputedStyle(el).filter` also only substituted a bare `currentcolor` keyword in `drop-shadow()`.
 - **Upstream**: `63474dd9304` preserves `contrast-color(...)` in computed values when its color depends on `currentcolor`.
@@ -1187,7 +1187,7 @@ Status tags:
 - **Why it existed**: Ladybird did not recognize the property.
 - **Fix**: Parse and serialize `auto` and `none` and compute the property without inheriting it by default. This does not implement scroll anchoring itself.
 
-### [PR #182](https://github.com/geartentomushi/ladybird/pull/182) — Paint color fonts with CSS palettes *(Active)*
+### [PR #182](https://github.com/geartentomushi/ladybird/pull/182) — Paint color fonts with CSS palettes *(Partially superseded)*
 - **Issue**: Color glyphs kept their default colors even when the page asked for a different palette.
 - **Why it existed**: Ladybird read the CSS palette settings but did not pass them to the font renderer.
 - **Upstream**: `6cf2a075cce`, `25fd23d2940`, and `16572efd2d1` select and paint built-in and named color palettes, including author-defined overrides.
@@ -1394,7 +1394,7 @@ Status tags:
 - **Why it existed**: Passing `beforeunload` stopped the old page's parser and canceled its fetches, even though the navigation had not committed.
 - **Coverage**: PR #303 landed the engine fix. This PR adds regression tests for fetches surviving until navigation commits, the old page resuming rendering after a 204 response, and `document.open()` completing without waiting for a discarded script.
 
-### [PR #299](https://github.com/geartentomushi/ladybird/pull/299) — Keep capture device details hidden in fresh iframes *(Active)*
+### [PR #299](https://github.com/geartentomushi/ladybird/pull/299) — Keep capture device details hidden in fresh iframes *(Partially superseded)*
 - **Issue**: A same-origin iframe could see camera and microphone details before it had captured anything.
 - **Why it existed**: The existing-grant shortcut for sites such as Meet also applied to same-origin frames.
 - **Upstream**: `ae512ad94f5` exposes microphone details after video capture when microphone permission is granted.
