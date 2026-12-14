@@ -37,6 +37,8 @@ crate::stage::main_thread_ffi_entries!(without_host);
 
 unsafe extern "C" {
     fn web_css_associated_pseudo_kind_plus_one(element: &NodeCell) -> u8;
+    fn web_css_content_visibility_auto_is_relevant(element: &NodeCell) -> bool;
+    fn web_css_content_visibility_force_layout(element: &NodeCell) -> bool;
 }
 
 /// Publishes the element's adjustment facts.
@@ -263,6 +265,17 @@ pub(crate) fn open_construction_facts(
         class.is_a(NodeClassId::SVGElement) && is_svg_resource_element(element),
         construction::IS_SVG_RESOURCE_ELEMENT,
     );
+    // SAFETY: The element is live and on its document's thread.
+    unsafe {
+        set(
+            web_css_content_visibility_auto_is_relevant(element.cell()),
+            construction::CONTENT_VISIBILITY_AUTO_IS_RELEVANT,
+        );
+        set(
+            web_css_content_visibility_force_layout(element.cell()),
+            construction::CONTENT_VISIBILITY_FORCE_LAYOUT,
+        );
+    }
     set(
         is_in_user_agent_shadow_tree && input_shadow_tree::is_inner_editor_of_text_input(element),
         construction::IS_TEXT_INPUT_INNER_EDITOR,

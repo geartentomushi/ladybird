@@ -198,6 +198,17 @@ u8 StyleEngineFFI::web_css_associated_pseudo_kind_plus_one(DOM::Node const* elem
     return associated_pseudo_kind_plus_one(as<DOM::Element>(*element));
 }
 
+bool StyleEngineFFI::web_css_content_visibility_auto_is_relevant(DOM::Node const* node)
+{
+    auto const& element = as<DOM::Element>(*node);
+    return element.content_visibility_auto_is_relevant() || element.document().is_decoded_svg();
+}
+
+bool StyleEngineFFI::web_css_content_visibility_force_layout(DOM::Node const* node)
+{
+    return as<DOM::Element>(*node).content_visibility_force_layout();
+}
+
 // An element's hints move when something beside its own attributes that they are mapped from
 // moves: the table a cell is under, the <source> an image takes its dimensions from, the body's
 // link colours for a link, an input entering or leaving the Image Button state. Publish them again.

@@ -4533,7 +4533,7 @@ bool Element::set_content_visibility_auto_is_relevant(bool is_relevant)
         ensure_element_rare_data().content_visibility_auto_is_relevant = true;
     }
     if (style_node_id() != 0)
-        CSS::StyleEngineFFI::style_engine_record_element_facts(this, CSS::StyleEngineFFI::ELEMENT_FACTS_ADJUSTMENT);
+        CSS::StyleEngineFFI::style_engine_record_element_facts(this, CSS::StyleEngineFFI::ELEMENT_FACTS_CONSTRUCTION);
     if (is_connected())
         set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::StyleChange);
     return true;
@@ -4565,7 +4565,7 @@ void Element::set_content_visibility_force_layout(bool value)
         ensure_element_rare_data().content_visibility_force_layout = true;
     }
     if (style_node_id() != 0)
-        CSS::StyleEngineFFI::style_engine_record_element_facts(this, CSS::StyleEngineFFI::ELEMENT_FACTS_ADJUSTMENT);
+        CSS::StyleEngineFFI::style_engine_record_element_facts(this, CSS::StyleEngineFFI::ELEMENT_FACTS_CONSTRUCTION);
     if (is_connected())
         set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::StyleChange);
 }
