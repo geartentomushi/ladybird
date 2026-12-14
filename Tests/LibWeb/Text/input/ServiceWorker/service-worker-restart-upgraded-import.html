@@ -15,11 +15,11 @@
             status: 302,
             headers: { Location: httpsOrigin + target.pathname, "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" },
         }), httpsOrigin);
-        redirect.protocol = "https:";
+        redirect.protocol = "http:";
         redirect.port = internals.getHttpsEchoServerPort();
         const moduleScript = new URL(await server.createEcho("GET", moduleScope + "worker.js", {
             status: 200,
-            headers: { ...headers, "Content-Security-Policy": "upgrade-insecure-requests; script-src https:" },
+            headers: { ...headers, "Content-Security-Policy": "script-src https:" },
             body: `
                 import { reply } from ${JSON.stringify(redirect.href)};
                 self.onactivate = event => event.waitUntil(clients.claim());
@@ -46,7 +46,7 @@
                 self.onmessage = event => event.ports[0].postMessage(++messages);
             `,
         });
-        async function restart(scope, workerPath, type, label = type, origin = httpsOrigin) {
+        async function restart(scope, workerPath, type, label = type, origin = httpsOrigin, upgradesImports = false) {
             const restartPath = `/restart-owner-${uniqueID()}.html`;
             const body = `<!doctype html><script>
                 (async () => {
@@ -62,11 +62,20 @@
                     const { port1, port2 } = new MessageChannel();
                     const reply = new Promise(resolve => port1.onmessage = event => resolve(event.data));
                     ready.postMessage(null, [port2]);
-                    parent.postMessage({ reloaded, reply: await reply }, "*");
+                    const message = await reply;
+                    if (!reloaded)
+                        internals.terminateServiceWorker(ready);
+                    parent.postMessage({ reloaded, reply: message }, "*");
                 })().catch(error => parent.postMessage({ error: String(error) }, "*"));
             <\/script>`;
             const pageOptions = { status: 200, headers: { "Content-Type": "text/html" }, body };
-            const firstPage = new URL(await server.createEcho("GET", scope + "owner.html", pageOptions));
+            const firstPage = new URL(await server.createEcho("GET", scope + "owner.html", {
+                ...pageOptions,
+                headers: {
+                    ...pageOptions.headers,
+                    ...(upgradesImports ? { "Content-Security-Policy": "upgrade-insecure-requests" } : {}),
+                },
+            }));
             const restartPage = new URL(await server.createEcho("GET", restartPath, pageOptions));
             const frame = document.createElement("iframe");
             let onMessage;
@@ -97,7 +106,7 @@
             window.removeEventListener("message", onMessage);
             frame.remove();
         }
-        await restart(moduleScope, moduleScript.pathname, "module");
+        await restart(moduleScope, moduleScript.pathname, "module", "module", httpsOrigin, true);
         await restart(scope, new URL(script).pathname, "classic");
         const moduleRequests = await fetch(server.recordedRequestCountURL(target));
         println(`redirected dependency network requests: ${await moduleRequests.json()}`);

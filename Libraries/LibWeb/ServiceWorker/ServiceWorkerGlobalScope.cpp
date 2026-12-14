@@ -268,15 +268,18 @@ void ServiceWorkerGlobalScope::fetch_imported_script(NonnullRefPtr<Fetch::Infras
         auto response = resource.response->record()->unsafe_response();
         auto report_violation = ContentSecurityPolicy::violation_reporter_for_request(settings, request);
         if (!response->is_network_error()) {
-            bool allowed = Fetch::Fetching::upgrade_and_check_request_security(*request, report_violation);
             auto const& urls = response->url_list();
+            // The registering client's upgrade policy and HSTS may not be available when replaying the stored response.
+            if (!urls.is_empty() && request->current_url().scheme() == "http"sv && urls.first().scheme() == "https"sv) {
+                auto upgraded_url = request->current_url();
+                upgraded_url.set_scheme("https"sv);
+                if (upgraded_url.port() == 443 && !urls.first().port().has_value())
+                    upgraded_url.set_port({});
+                if (upgraded_url == urls.first())
+                    request->current_url() = move(upgraded_url);
+            }
+            bool allowed = Fetch::Fetching::upgrade_and_check_request_security(*request, report_violation);
             if (allowed && !urls.is_empty()) {
-                if (request->current_url().scheme() == "http"sv && urls.first().scheme() == "https"sv) {
-                    auto upgraded_url = request->current_url();
-                    upgraded_url.set_scheme("https"sv);
-                    if (upgraded_url == urls.first())
-                        request->current_url() = move(upgraded_url);
-                }
                 for (size_t i = request->current_url() == urls.first() ? 1 : 0; allowed && i < urls.size(); ++i) {
                     request->url_list().append(urls[i]);
                     request->set_redirect_count(request->redirect_count() + 1);
