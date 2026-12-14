@@ -605,7 +605,9 @@ impl RetainedState {
             //     the query's lengths resolve with that zoom too, as the container's own lengths do. That compares
             //     them in CSS pixels, as if neither were zoomed.
             let zoom = f64::from(view.longhands().effective_zoom());
-            if self.projection.adjustment_facts(candidate) & bridge::element_adjustment_fact::IS_SVG_ELEMENT == 0 {
+            let is_svg =
+                self.projection.adjustment_facts(candidate) & bridge::element_adjustment_fact::IS_SVG_ELEMENT != 0;
+            if !is_svg {
                 length.zoom = zoom;
                 // NB: The root font metrics are zoomed by the zoom of the record they come from.
                 let root_zoom = if root_metrics_zoom > 0.0 {
@@ -716,8 +718,9 @@ impl RetainedState {
             };
             let [width_basis, height_basis] = bases.width_and_height();
             let size_length = crate::css::style_compute::FfiLengthResolutionContext {
+                zoom: 1.0,
                 font_metrics: unzoom_metrics(length.font_metrics, zoom),
-                root_font_metrics: unzoom_metrics(length.root_font_metrics, root_zoom),
+                root_font_metrics: unzoom_metrics(length.root_font_metrics, if is_svg { root_zoom } else { zoom }),
                 container_width_basis: unzoom_basis(width_basis),
                 container_height_basis: unzoom_basis(height_basis),
                 ..length
