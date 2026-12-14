@@ -780,7 +780,7 @@ fn set_scroll_position(main_thread: &mut MainThread<'_>, element: NodeRef, metri
             &arguments,
             core::ptr::null_mut(),
         );
-    })
+    });
 }
 
 /// The Bindings::ScrollBehavior "auto".
@@ -920,7 +920,7 @@ fn scroll(
             ..scroll_step_arguments(relative_displacement)
         };
         hooks::scroll_step(main_thread, element, ScrollStep::ScrollElement, &arguments, promise);
-    })
+    });
 }
 
 /// https://drafts.csswg.org/cssom-view/#dom-element-scrollby

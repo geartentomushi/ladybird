@@ -111,7 +111,7 @@ impl Worker {
             || DecoderError::with_description(DecoderErrorCategory::Memory, "Too many video decoders are open");
         LIVE_DECODERS
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
-                (count < MAX_PER_PROCESS).then_some(count + 1)
+                count.checked_add(1).filter(|&next| next <= MAX_PER_PROCESS)
             })
             .map_err(|_| too_many())?;
         let signals = Arc::new(Signals::default());
@@ -147,8 +147,8 @@ impl Worker {
             {
                 return false;
             }
-            state.pending_bytes += data.len();
-            state.pending_chunks += 1;
+            state.pending_bytes = state.pending_bytes.checked_add(data.len()).expect("queued bytes fit");
+            state.pending_chunks = state.pending_chunks.checked_add(1).expect("queued chunks fit");
         }
         state.commands.push_back(command);
         self.0.wake.notify_one();
@@ -186,8 +186,11 @@ fn run(
             }
             let command = state.commands.pop_front().unwrap();
             if let Command::Decode { data, .. } = &command {
-                state.pending_chunks -= 1;
-                state.pending_bytes -= data.len();
+                state.pending_chunks = state.pending_chunks.checked_sub(1).expect("the chunk was queued");
+                state.pending_bytes = state
+                    .pending_bytes
+                    .checked_sub(data.len())
+                    .expect("the bytes were queued");
             }
             command
         };

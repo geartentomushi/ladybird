@@ -3196,6 +3196,7 @@ impl<'pass> SvgFormattingContext<'pass> {
     /// text the cascade resolves to the same font, each starting where the last one ended. Also
     /// returns the union of the runs' glyph cells, each run's measured with its own font, and the
     /// glyph cell of every code unit of the text.
+    #[expect(clippy::too_many_arguments)]
     fn shape_svg_text(
         &self,
         style: StyleValues<'_>,

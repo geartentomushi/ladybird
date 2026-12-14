@@ -5166,7 +5166,7 @@ impl<'pass> AbsposEngine<'pass> {
             margin_box_size.block_size,
         );
         let containing_block = inputs.containing_block_info.rect;
-        let placement_insets = self.placement_inset_offsets(node, &inputs, used_insets, margin_box_size);
+        let placement_insets = self.placement_inset_offsets(node, inputs, used_insets, margin_box_size);
         let (offset, (clips_inline, clips_block)) = default_scroll_shift
             .map_or((FfiCssPixelPoint::default(), (false, false)), |shift| {
                 self.position_option_fit_scroll(node, inputs, shift)
