@@ -3437,10 +3437,6 @@ fn layout_after_probe(
     cache_attempt.conclude(&pass, box_, key, outputs)
 }
 
-pub(crate) fn explicit_intrinsic_inner_inline_size(facts: &NodeFacts<'_>) -> CssPixels {
-    facts.explicit_intrinsic_inner_inline_size()
-}
-
 fn execute_formatting_context_run(
     pass: LayoutPass<'_>,
     request: &RunRequest,
@@ -3539,7 +3535,6 @@ pub(crate) fn size_containment_content_block_size(facts: &NodeFacts<'_>) -> Opti
     if !facts.node_has_size_containment() {
         return None;
     }
-    let style = facts.style();
     // Giving an element size containment makes its principal box a size containment box and has the following effects:
     // 1. The intrinsic sizes of the size containment box are determined as if the element had no content, following the
     //    same logic as when sizing as if empty.
@@ -3547,22 +3542,21 @@ pub(crate) fn size_containment_content_block_size(facts: &NodeFacts<'_>) -> Opti
     // If an element has an explicit intrinsic inner size in an axis, then after laying out the element as normal for
     // size containment, the size of the contents in that axis are instead treated as being the explicit intrinsic inner
     // size instead of what was calculated in layout, and layout is performed again if necessary.
-    Some(
-        if facts.is_select_box() && !style.contain_intrinsic_height_has_length() {
-            // NB: A select with no options still shows its empty label, which is one line high.
-            style.line_height()
-        } else if !style.contain_intrinsic_height_has_length()
-            && facts.explicit_intrinsic_inner_block_size() == CssPixels::default()
-            && formatting_context_type_created_by_box(*facts) == Some(FormattingContextType::Grid)
-            && facts.default_preferred_width().is_none()
-            && facts.default_preferred_height().is_none()
-        {
-            // NB: A grid without content still has its explicit tracks, which it sizes itself.
-            return None;
-        } else {
-            facts.explicit_intrinsic_inner_block_size()
-        },
-    )
+    if let Some(size) = facts.explicit_intrinsic_inner_block_size() {
+        return Some(size);
+    }
+    if facts.is_select_box() {
+        // NB: A select with no options still shows its empty label, which is one line high.
+        return Some(facts.style().line_height());
+    }
+    if formatting_context_type_created_by_box(*facts) == Some(FormattingContextType::Grid)
+        && facts.default_preferred_width().is_none()
+        && facts.default_preferred_height().is_none()
+    {
+        // NB: A grid without content still has its explicit tracks, which it sizes itself.
+        return None;
+    }
+    Some(CssPixels::default())
 }
 
 fn lay_out_run_root_and_contents<'pass>(

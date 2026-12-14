@@ -11863,7 +11863,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             // FIXME: Nothing re-runs layout here. The substituted size replaces the block size the contents produced,
             //        and size containment keeps those contents from depending on it, so a second pass has nothing to
             //        change today.
-            return facts.explicit_intrinsic_inner_block_size();
+            return facts.explicit_intrinsic_inner_block_size().unwrap_or_default();
         }
         if facts.creates_block_formatting_context()
             || style.display().is_flex_inside()
@@ -12309,7 +12309,7 @@ pub(crate) fn automatic_block_size_of_independent_root_ahead_of_its_contents(
     let style = StyleValues::for_node(&pass, node);
     let display = style.display();
     let automatic_content_block_size = if facts.node_has_size_containment() {
-        facts.explicit_intrinsic_inner_block_size()
+        facts.explicit_intrinsic_inner_block_size().unwrap_or_default()
     } else if facts.creates_block_formatting_context()
         || display.is_flex_inside()
         || display.is_grid_inside()

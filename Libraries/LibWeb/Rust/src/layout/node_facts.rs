@@ -1214,34 +1214,28 @@ impl<'pass> NodeFacts<'pass> {
         facts
     }
 
-    pub(crate) fn explicit_intrinsic_inner_inline_size(&self) -> CssPixels {
-        let Some(style) = node_style_view(self.data()) else {
-            return CssPixels::default();
-        };
+    pub(crate) fn explicit_intrinsic_inner_inline_size(&self) -> Option<CssPixels> {
+        let style = node_style_view(self.data())?;
         let arena = self.pass.arena();
         let last_remembered = arena.element_last_remembered_size(self.node);
         let skips_contents = arena.node_skips_its_contents(self.node, style);
-        let size = if self.pass.frame.is_transposed() {
+        if self.pass.frame.is_transposed() {
             explicit_intrinsic_physical_height(style, last_remembered, skips_contents)
         } else {
             explicit_intrinsic_physical_width(style, last_remembered, skips_contents)
-        };
-        size.unwrap_or_default()
+        }
     }
 
-    pub(crate) fn explicit_intrinsic_inner_block_size(&self) -> CssPixels {
-        let Some(style) = node_style_view(self.data()) else {
-            return CssPixels::default();
-        };
+    pub(crate) fn explicit_intrinsic_inner_block_size(&self) -> Option<CssPixels> {
+        let style = node_style_view(self.data())?;
         let arena = self.pass.arena();
         let last_remembered = arena.element_last_remembered_size(self.node);
         let skips_contents = arena.node_skips_its_contents(self.node, style);
-        let size = if self.pass.frame.is_transposed() {
+        if self.pass.frame.is_transposed() {
             explicit_intrinsic_physical_width(style, last_remembered, skips_contents)
         } else {
             explicit_intrinsic_physical_height(style, last_remembered, skips_contents)
-        };
-        size.unwrap_or_default()
+        }
     }
 
     fn zoomed_physical_replaced_content(&self) -> ReplacedContentFacts {

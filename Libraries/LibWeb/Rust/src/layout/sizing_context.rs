@@ -527,11 +527,10 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         //     context measures it in each axis that has no explicit intrinsic inner size.
         if self.measures_tracks_under_size_containment(node) && facts.node_has_size_containment() {
             // NB: Both the style and the auto content size are in the frame of the pass.
-            let style = facts.style();
-            if !style.contain_intrinsic_width_has_length() {
+            if facts.explicit_intrinsic_inner_inline_size().is_none() {
                 size.width = None;
             }
-            if !style.contain_intrinsic_height_has_length() {
+            if facts.explicit_intrinsic_inner_block_size().is_none() {
                 size.height = None;
             }
         }
@@ -3471,7 +3470,7 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         if facts.is_replaced_box()
             || !facts.lays_out_in_columns()
             || self.establishes_orthogonal_flow(node)
-            || facts.style().contain_intrinsic_width_has_length()
+            || facts.explicit_intrinsic_inner_inline_size().is_some()
         {
             return content_size;
         }
@@ -3484,20 +3483,21 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
 
     fn size_contained_content_inline_size(&self, node: Node) -> Option<CssPixels> {
         let facts = self.facts(node);
+        let explicit_size = facts.explicit_intrinsic_inner_inline_size();
         // NB: A grid without content still has its explicit tracks, so its formatting context measures them, unless
         //     it has an explicit intrinsic inline size.
         // NB: Under full size containment, an orthogonal grid measures the rows that its inline size in this context
         //     comes from too.
         if self.measures_tracks_under_size_containment(node)
             && (facts.node_has_size_containment() || !self.establishes_orthogonal_flow(node))
-            && !facts.style().contain_intrinsic_width_has_length()
+            && explicit_size.is_none()
         {
             return None;
         }
         // NB: An orthogonal box's inline axis is this context's block axis.
         (facts.node_has_size_containment()
             || (facts.node_has_inline_size_containment() && !self.establishes_orthogonal_flow(node)))
-        .then(|| clamp_to_max_dimension_value(formatting_context::explicit_intrinsic_inner_inline_size(&facts)))
+        .then(|| clamp_to_max_dimension_value(explicit_size.unwrap_or_default()))
     }
 
     // https://drafts.csswg.org/css-sizing-4/#aspect-ratio-size-transfers
