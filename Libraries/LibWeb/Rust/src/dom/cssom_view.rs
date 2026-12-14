@@ -274,6 +274,7 @@ fn scroll_size(main_thread: &mut MainThread<'_>, element: NodeRef, metric: Layou
             assert!(rows.paintable_row_is_populated(viewport_slot));
             let viewport_scrollable_overflow_rect = paintable_geometry::scrollable_overflow_rect(rows, viewport_slot)
                 .expect("the viewport box has a scrollable overflow rect");
+            let element_slot = element_slot.map(|slot| principal_box(rows, slot));
             let element_scrolling_area =
                 element_slot
                     .filter(|&slot| rows.paintable_row_is_populated(slot))
@@ -359,6 +360,7 @@ fn client_size(main_thread: &mut MainThread<'_>, element: NodeRef, metric: Layou
         };
 
         host.read_rows(forced_read(), false, |rows| {
+            let slot = principal_box(rows, slot);
             // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
             if rows.node(slot).is_none_or(|row| row.is_fragmented_inline()) || !rows.paintable_row_is_populated(slot) {
                 return 0;

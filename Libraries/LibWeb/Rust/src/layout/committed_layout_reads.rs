@@ -110,6 +110,13 @@ impl LayoutNodeArena {
         viewport_scroll_offset: (i32, i32),
         reads_block_size: bool,
     ) -> bool {
+        // A table size read measures its wrapper, not just the table grid.
+        if self
+            .node_style_if_live(node)
+            .is_some_and(|style| style.display().is_table_inside())
+        {
+            return false;
+        }
         let sizes = if reads_block_size {
             SizeHeld::INLINE.with(SizeHeld::BLOCK)
         } else {
