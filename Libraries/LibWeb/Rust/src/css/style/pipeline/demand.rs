@@ -594,7 +594,7 @@ impl StyleEngine {
             true => self.retained.element_declarations.hide_inline_for_demand(node),
             false => None,
         };
-        let starting_style = demand.is_starting_style();
+        let starting_style = matches!(demand, RecordDemand::Element(FfiRecordDemand::ElementStartingStyle));
         let record = self.demand_element(node, without_inline_style || starting_style, starting_style);
         if let Some(hidden) = hidden_inline_declarations {
             self.retained
