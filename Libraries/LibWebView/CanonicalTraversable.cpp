@@ -2506,7 +2506,7 @@ void CanonicalTraversable::finalize_a_same_document_navigation(HistoryOperation&
     //     extensions heard of the navigable already from a navigation that it started, as a new window's first one.
     auto& document = target_navigable->active_document();
     auto is_update_of_creation = request.kind == Web::SameDocumentNavigationKind::URLAndHistoryUpdateOfCreation;
-    if (document.is_initial_about_blank() && !document.extensions_were_told_of_completion() && (is_update_of_creation || !target_navigable->ongoing_navigation_id().has_value())) {
+    if (document.started_as_initial_about_blank() && !document.extensions_were_told_of_completion() && (is_update_of_creation || !target_navigable->ongoing_navigation_id().has_value())) {
         if (!is_update_of_creation)
             document.keep_url_update_before_completion({ target_navigable->active_document_url(), request.kind == Web::SameDocumentNavigationKind::Fragment });
     } else if (!is_update_of_creation) {

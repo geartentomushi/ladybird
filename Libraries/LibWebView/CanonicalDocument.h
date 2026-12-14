@@ -73,7 +73,12 @@ public:
 
     // https://html.spec.whatwg.org/multipage/dom.html#is-initial-about:blank
     bool is_initial_about_blank() const { return m_is_initial_about_blank == IsInitialAboutBlank::Yes; }
-    void clear_initial_about_blank() { m_is_initial_about_blank = IsInitialAboutBlank::No; }
+    void clear_initial_about_blank()
+    {
+        m_was_initial_about_blank_before_open |= is_initial_about_blank();
+        m_is_initial_about_blank = IsInitialAboutBlank::No;
+    }
+    bool started_as_initial_about_blank() const { return is_initial_about_blank() || m_was_initial_about_blank_before_open; }
 
     // https://html.spec.whatwg.org/multipage/dom.html#concept-document-coop
     Web::HTML::OpenerPolicy const& opener_policy() const { return m_opener_policy; }
@@ -186,6 +191,7 @@ private:
     Optional<Web::HTML::EnvironmentId> m_pending_environment_id;
     Web::HTML::SandboxingFlagSet m_active_sandboxing_flag_set {};
     IsInitialAboutBlank m_is_initial_about_blank { IsInitialAboutBlank::No };
+    bool m_was_initial_about_blank_before_open { false };
     bool m_has_released_pointer_lock { false };
     Web::HTML::OpenerPolicy m_opener_policy;
     Web::HTML::EmbedderPolicy m_embedder_policy;

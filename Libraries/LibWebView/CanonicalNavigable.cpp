@@ -1776,8 +1776,8 @@ static void tell_extensions_of_completion(CanonicalNavigable const& navigable, C
     document.set_extensions_were_told_of_completion();
     // NB: The initial about:blank document of a frame loads only when document.open() replaced its contents, which
     //     extensions do not see as a load, but they are told of the URL that document.open() gave it.
-    if (!document.is_initial_about_blank() || navigable.is_top_level_traversable()) {
-        if (document.is_initial_about_blank() && !document.has_dispatched_dom_content_loaded()) {
+    if (!document.started_as_initial_about_blank() || navigable.is_top_level_traversable()) {
+        if (document.started_as_initial_about_blank() && !document.has_dispatched_dom_content_loaded()) {
             document.set_has_dispatched_dom_content_loaded();
             ExtensionWebNavigation::initial_about_blank_did_complete(navigable);
         } else {
@@ -1803,7 +1803,7 @@ void CanonicalNavigable::document_did_dispatch_dom_content_loaded(CanonicalDocum
     // NB: A document that document.open() replaced the contents of fires DOMContentLoaded again, which extensions are
     //     told of only once.
     // NB: Extensions are told of all the load of an initial about:blank document once it completes.
-    if (document.has_dispatched_dom_content_loaded() || document.is_initial_about_blank())
+    if (document.has_dispatched_dom_content_loaded() || document.started_as_initial_about_blank())
         return;
     document.set_has_dispatched_dom_content_loaded();
     if (&document != &active_document())
