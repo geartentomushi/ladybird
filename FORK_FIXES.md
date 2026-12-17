@@ -27,7 +27,7 @@ Status tags:
 | `background-clip-border-area-fixed.html` | [#320](https://github.com/geartentomushi/ladybird/pull/320) |
 | `mask-image-inline-space-exclude.html`, `mask-image-inline-space-sliced.html` | [#112](https://github.com/geartentomushi/ladybird/pull/112): serve the fixtures over HTTP so CORS-mode mask images can load; the rendering checks are unchanged. |
 | `svg-css-image-masks.html` | [#71](https://github.com/geartentomushi/ladybird/pull/71): serve the fixture over HTTP for the same mask-image fetch requirement. |
-| `abspos-sideways-lr-text-fractional-offset.html`, `abspos-vertical-text-fractional-offset.html`, `sideways-text-skip-ink-fractional-offset.html` | [#156](https://github.com/geartentomushi/ladybird/pull/156): restored inline-start snapping on top of upstream's exact-rectangle rotation. |
+| `abspos-sideways-lr-text-fractional-offset.html`, `abspos-vertical-text-fractional-offset.html`, `sideways-text-skip-ink-fractional-offset.html` | [#156](https://github.com/geartentomushi/ladybird/pull/156): snap the containing block's inline origin while preserving fractional advances across split runs. |
 | `mask-image-backdrop-filter-rounded-clip.html` | [#146](https://github.com/geartentomushi/ladybird/pull/146): restored consistent source-over rounding on the unified Skia backdrop layer. |
 | `select-menulist-button-appearance.html` | [#242](https://github.com/geartentomushi/ladybird/pull/242) |
 | `nested-svg-width-inherit-animation.html` | [#209](https://github.com/geartentomushi/ladybird/pull/209) |

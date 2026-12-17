@@ -559,10 +559,12 @@ pub(super) fn glyph_run_origin(
         crate::css::css_enums::writing_mode::SIDEWAYS_LR => GlyphRunOrientation::VerticalCounterclockwise,
         _ => GlyphRunOrientation::Vertical,
     };
-    // The player turns vertical runs around the enclosed device rect. Snap the inline start to the same
-    // device pixel as the background, without snapping the cross-axis placement.
+    // Snap the shared inline origin, not individual glyph runs: splitting a run at a fragment boundary
+    // must preserve its fractional advance.
     let exact = |value: CssPixels| (value.to_float() as f64 * scale) as f32;
     let (exact_x, exact_y) = (exact(fragment_absolute_rect.x), exact(fragment_absolute_rect.y));
+    let inline_origin = exact(fragment_absolute_rect.y - text_fragment::rect_in_containing_block(fragment).y);
+    let snap_delta = inline_origin.round() - inline_origin;
     let (exact_width, exact_height) = (
         exact(fragment_absolute_rect.width),
         exact(fragment_absolute_rect.height),
@@ -572,11 +574,11 @@ pub(super) fn glyph_run_origin(
     match orientation {
         GlyphRunOrientation::Horizontal => {}
         GlyphRunOrientation::Vertical => {
-            baseline_start.x += (exact_y.round() - device_y) - (exact_x - device_x);
+            baseline_start.x += (exact_y + snap_delta - device_y) - (exact_x - device_x);
             baseline_start.y += (device_x + device_width + device_y) - (exact_x + exact_width + exact_y);
         }
         GlyphRunOrientation::VerticalCounterclockwise => {
-            baseline_start.x += (device_y + device_height + device_x) - ((exact_y + exact_height).round() + exact_x);
+            baseline_start.x += (device_y + device_height + device_x) - (exact_y + exact_height + snap_delta + exact_x);
             baseline_start.y += (exact_x - device_x) - (exact_y - device_y);
         }
     }
