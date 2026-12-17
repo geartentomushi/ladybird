@@ -7,7 +7,7 @@
 //! The streams that fetching sets up for the body of a response, https://fetch.spec.whatwg.org/#concept-http-network-fetch
 //! and https://fetch.spec.whatwg.org/#fetch-finale
 
-use core::ffi::c_void;
+use core::{cell::Cell, ffi::c_void};
 
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, Trace, Value, Vm};
 
@@ -90,6 +90,8 @@ pub(crate) struct ResponseBodyForwarding {
     reader: Ref<ReadableStreamDefaultReader>,
     destination: Ref<ReadableStream>,
     process_response_end_of_body: CppSteps,
+    #[gc(untraced)]
+    source_close_requested: Cell<bool>,
 }
 
 static RESPONSE_BODY_FORWARDING_CLASS: EmbedderClass<ResponseBodyForwarding> =
@@ -138,15 +140,19 @@ impl ResponseBodyForwarding {
 
     /// The close steps of the read request of a pull, given the promise of the pull.
     pub(crate) fn read_request_close_steps(&self, vm: &Vm, promise: StoredPromise) {
+        self.source_closed(vm);
+        promise.resolve(vm, ());
+    }
+
+    fn source_closed(&self, vm: &Vm) {
         // NB: Canceling the destination cancels the source, which closes this read request. As with a TransformStream
         //     whose readable side is canceled, processResponseEndOfBody does not run then.
-        if self.destination.is_readable() {
+        if self.destination.is_readable() && !self.source_close_requested.replace(true) {
             // NB: Like the flush algorithm of a TransformStream, run processResponseEndOfBody before the stream closes,
             //     so that it runs before anything that waits for the stream to close.
             self.process_response_end_of_body.call();
             ReadableStream::close(self.destination, vm);
         }
-        promise.resolve(vm, ());
     }
 
     /// The error steps of the read request of a pull, given the promise of the pull.
@@ -163,6 +169,7 @@ impl ResponseBodyForwarding {
 pub extern "C" fn web_fetch_response_body_stream_for_consumer(
     stream: &InterfaceCell,
     process_response_end_of_body: &LentCppCell<cpp_class::Steps>,
+    is_service_worker_response: bool,
 ) -> *mut c_void {
     let vm = stream.vm();
     let (stream, process_response_end_of_body) = (
@@ -187,14 +194,34 @@ pub extern "C" fn web_fetch_response_body_stream_for_consumer(
                     reader,
                     destination,
                     process_response_end_of_body,
+                    source_close_requested: Cell::new(false),
                 });
                 ReadableStream::set_up_with_byte_reading_support(
                     destination,
                     cx,
                     PullAlgorithm::ForwardResponseBody(forwarding),
                     CancelAlgorithm::ForwardResponseBody(forwarding),
-                    0.0,
+                    // Keep a read pending at the end of a worker body without another consumer read.
+                    if is_service_worker_response { 1.0 } else { 0.0 },
                 );
+                if is_service_worker_response {
+                    reader
+                        .generic()
+                        .closed_promise()
+                        .expect("a reader of a stream has a closed promise")
+                        .react(
+                            vm,
+                            forwarding,
+                            Some(|cx, forwarding, _| {
+                                forwarding.source_closed(cx.vm());
+                                Ok(world::Value::UNDEFINED)
+                            }),
+                            Some(|cx, forwarding, error| {
+                                ReadableStream::error(forwarding.destination, cx.vm(), error.raw());
+                                Ok(world::Value::UNDEFINED)
+                            }),
+                        );
+                }
                 return destination;
             }
 

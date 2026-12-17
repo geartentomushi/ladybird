@@ -81,7 +81,7 @@ namespace Web::Fetch::Fetching {
 extern "C" {
 
 // Defined in Bindings/Rust/src/fetch/fetching.rs.
-void* web_fetch_response_body_stream_for_consumer(Streams::ReadableStream* stream, GC::Function<void()>* process_response_end_of_body);
+void* web_fetch_response_body_stream_for_consumer(Streams::ReadableStream* stream, GC::Function<void()>* process_response_end_of_body, bool is_service_worker_response);
 }
 
 // The view of the body of response, for the document that loads it, which takes the channel the body's bytes arrive
@@ -695,7 +695,7 @@ void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> con
             //    to processResponseEndOfBody.
             // 4. Set internalResponse’s body’s stream to the result of internalResponse’s body’s stream piped through transformStream.
             // NB: The stream for the consumer is set up in Bindings/Rust/src/fetch/fetching.rs.
-            body_view->set_stream(*static_cast<Streams::ReadableStream*>(web_fetch_response_body_stream_for_consumer(body_view->stream().ptr(), process_response_end_of_body.ptr())));
+            body_view->set_stream(*static_cast<Streams::ReadableStream*>(web_fetch_response_body_stream_for_consumer(body_view->stream().ptr(), process_response_end_of_body.ptr(), internal_response->is_service_worker_response())));
             break;
         }
         case Engine::BodyIntent::DrainAndDiscard: {
