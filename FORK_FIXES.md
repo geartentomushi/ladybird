@@ -27,7 +27,7 @@ Status tags:
 | `background-clip-border-area-fixed.html` | [#320](https://github.com/geartentomushi/ladybird/pull/320) |
 | `mask-image-inline-space-exclude.html`, `mask-image-inline-space-sliced.html` | Paint CSS image masks on inline line fragments ([#112](https://github.com/geartentomushi/ladybird/pull/112)) |
 | `svg-css-image-masks.html` | [#71](https://github.com/geartentomushi/ladybird/pull/71) |
-| `abspos-sideways-lr-text-fractional-offset.html`, `abspos-vertical-text-fractional-offset.html`, `sideways-text-skip-ink-fractional-offset.html` | [#156](https://github.com/geartentomushi/ladybird/pull/156) |
+| `abspos-sideways-lr-text-fractional-offset.html`, `abspos-vertical-text-fractional-offset.html`, `sideways-text-skip-ink-fractional-offset.html` | [#156](https://github.com/geartentomushi/ladybird/pull/156): restored inline-start snapping on top of upstream's exact-rectangle rotation. |
 | `mask-image-backdrop-filter-rounded-clip.html` | Keep masked backdrop-filter colors stable under rounded clips ([#146](https://github.com/geartentomushi/ladybird/pull/146)) |
 | `select-menulist-button-appearance.html` | [#242](https://github.com/geartentomushi/ladybird/pull/242) |
 | `nested-svg-width-inherit-animation.html` | [#209](https://github.com/geartentomushi/ladybird/pull/209) |
