@@ -50,7 +50,10 @@ pub(crate) fn can_compute_client_rects_without_visual_context_update(
                 && let Some(style) = row.style()
             {
                 let transform = style.transform();
-                if transform.has_perspective || transform.transform_style == transform_style::PRESERVE_3D {
+                if transform.has_perspective
+                    || transform.transform_style == transform_style::PRESERVE_3D
+                    || visual_context::offset_transform::offset_path_is_url(style)
+                {
                     return false;
                 }
             }
