@@ -12,21 +12,21 @@ Status tags:
 | Fixtures | Fork fix |
 | --- | --- |
 | `service-worker-unregister.html` | [#12](https://github.com/geartentomushi/ladybird/pull/12) |
-| `service-worker-claim-bypass.html` | [#120](https://github.com/geartentomushi/ladybird/pull/120), building on [#23](https://github.com/geartentomushi/ladybird/pull/23) |
+| `service-worker-claim-bypass.html` | [#120](https://github.com/geartentomushi/ladybird/pull/120), building on [#23](https://github.com/geartentomushi/ladybird/pull/23). Keep a hard-reloaded document uncontrolled when the worker calls `clients.claim()`. |
 | `service-worker-forwarded-fetch-abort.html` | [#144](https://github.com/geartentomushi/ladybird/pull/144) |
 | `service-worker-navigation-registration-on-worker-thread.html` | [#125](https://github.com/geartentomushi/ladybird/pull/125), registration and navigation |
 | `service-worker-navigation-cancelled-client.html` | [#120](https://github.com/geartentomushi/ladybird/pull/120) and [#125](https://github.com/geartentomushi/ladybird/pull/125), navigation client lifetime |
 | `service-worker-post-message-after-reload.html` | [#120](https://github.com/geartentomushi/ladybird/pull/120), building on [#22](https://github.com/geartentomushi/ladybird/pull/22). Explicitly terminate the worker so the reload still exercises stored-script startup now that the worker can outlive its registering document. |
 | `service-worker-lifecycle.html` | [#11](https://github.com/geartentomushi/ladybird/pull/11) |
-| `service-worker-respond-with-stream.html` | [#129](https://github.com/geartentomushi/ladybird/pull/129) and [#310](https://github.com/geartentomushi/ladybird/pull/310) |
+| `service-worker-respond-with-stream.html` | [#129](https://github.com/geartentomushi/ladybird/pull/129) and [#310](https://github.com/geartentomushi/ladybird/pull/310). Restore end-of-body delivery without another consumer read. |
 | `anchor-fallback-scroll-order-and-visible-overflow.html` | [#183](https://github.com/geartentomushi/ladybird/pull/183) |
 | `content-visibility-auto-svg-group-invalidation.html` | [#97](https://github.com/geartentomushi/ladybird/pull/97), SVG group bounds invalidation (`4935153dc77`). Observe the iframe's initial skip event before load instead of inferring the state from a layout dump, which updates hosted documents. |
 | `style-query-inherited-spelling.html`, `if-style-query-source-spelling.html`, `style-query-substituted-whitespace.html` | [#91](https://github.com/geartentomushi/ladybird/pull/91) |
 | `offset-path-url-change.html` | [#308](https://github.com/geartentomushi/ladybird/pull/308) |
 | `iframe-fixed-background-clip-border-area.html` | [#322](https://github.com/geartentomushi/ladybird/pull/322) |
 | `background-clip-border-area-fixed.html` | [#320](https://github.com/geartentomushi/ladybird/pull/320) |
-| `mask-image-inline-space-exclude.html`, `mask-image-inline-space-sliced.html` | Paint CSS image masks on inline line fragments ([#112](https://github.com/geartentomushi/ladybird/pull/112)) |
-| `svg-css-image-masks.html` | [#71](https://github.com/geartentomushi/ladybird/pull/71) |
+| `mask-image-inline-space-exclude.html`, `mask-image-inline-space-sliced.html` | [#112](https://github.com/geartentomushi/ladybird/pull/112): serve the fixtures over HTTP so CORS-mode mask images can load; the rendering checks are unchanged. |
+| `svg-css-image-masks.html` | [#71](https://github.com/geartentomushi/ladybird/pull/71): serve the fixture over HTTP for the same mask-image fetch requirement. |
 | `abspos-sideways-lr-text-fractional-offset.html`, `abspos-vertical-text-fractional-offset.html`, `sideways-text-skip-ink-fractional-offset.html` | [#156](https://github.com/geartentomushi/ladybird/pull/156): restored inline-start snapping on top of upstream's exact-rectangle rotation. |
 | `mask-image-backdrop-filter-rounded-clip.html` | [#146](https://github.com/geartentomushi/ladybird/pull/146): restored consistent source-over rounding on the unified Skia backdrop layer. |
 | `select-menulist-button-appearance.html` | [#242](https://github.com/geartentomushi/ladybird/pull/242) |
@@ -187,10 +187,11 @@ Status tags:
 - **Why it existed**: Each redirected request still showed the service worker the original address.
 - **Upstream**: `1b1e4481f90` gives the fetch event the current request URL; `5c2dbc56ec8` preserves the earlier hops for policy checks.
 
-### [PR #129](https://github.com/geartentomushi/ladybird/pull/129) — Stream service worker `respondWith()` bodies *(Fixed upstream)*
+### [PR #129](https://github.com/geartentomushi/ladybird/pull/129) — Stream service worker `respondWith()` bodies *(Partially superseded)*
 - **Issue**: A page could not read any of a service worker's response until the entire body was ready, so streams that stayed open could make the page hang.
 - **Why it existed**: Ladybird buffered the whole body before sending the response to the page.
 - **Upstream**: `1b1e4481f90` passes the response body over a separate cancelable stream.
+- **Retained fix**: Keep reads pending when the consumer's forwarding queue empties so a late end of body is delivered even if it does not issue another read.
 
 ### [PR #134](https://github.com/geartentomushi/ladybird/pull/134) — Send dedicated workers' fetches to the service worker *(Fixed upstream)*
 - **Issue**: A `new Worker()` started by a page a service worker controls loaded its script and made its requests straight from the network, so a service worker could not serve or cache them, and `FetchEvent.clientId` was never the worker's.
@@ -219,6 +220,7 @@ Status tags:
 - **Issue**: Service workers could not list or look up the pages and workers they serve or reply to a specific client. Clearing site data could leave an unregistered worker running, and changing `updateViaCache` could replace a worker even when its scripts hadn't changed.
 - **Why it existed**: Client lookup was missing, and replies always went to the page that registered the worker. Site-data clearing missed workers kept alive after unregistering, and update checks could read older copies of imported scripts from a separate memory cache.
 - **Upstream**: `2100a034daf`, `8ae521375b6`, and `979f8023037` implement client lookup, messaging, and controller assignment in the Hub.
+- **Retained fix**: The Hub's `clients.claim()` does not claim a document whose navigation used the hard-reload service-worker bypass.
 - **Retained fix**: Clear-Site-Data removes controllers and stops the affected registrations' workers, including workers still alive after unregistering. See PR #127.
 
 ### [PR #135](https://github.com/geartentomushi/ladybird/pull/135) — Give service workers readable POST bodies *(Fixed upstream)*
