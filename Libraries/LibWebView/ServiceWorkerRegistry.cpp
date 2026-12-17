@@ -247,14 +247,16 @@ void ServiceWorkerRegistry::for_each_hosted_client(Function<IterationDecision(Ho
         if (&client.session() != &m_session)
             return IterationDecision::Continue;
         client.for_each_page([&](WebContentPage& page) {
-            page.for_each_hosted_environment([&](CanonicalEnvironmentSettingsObject const& settings, bool has_cross_site_ancestor) {
+            page.for_each_hosted_document([&](CanonicalDocument const& document) {
+                auto const& settings = document.relevant_global_object().relevant_settings_object();
                 decision = callback(HostedClient {
                     .connection = ServiceWorkerClientConnection { client },
                     .settings = settings,
-                    .has_cross_site_ancestor = has_cross_site_ancestor,
+                    .has_cross_site_ancestor = page.hosted_environment_has_cross_site_ancestor(settings.id()).value_or(true),
                     .is_window = true,
                     .agent_type = {},
                     .outside_settings_id = {},
+                    .bypasses_service_worker = document.bypasses_service_worker(),
                 });
                 return decision;
             });
@@ -2752,6 +2754,9 @@ void ServiceWorkerRegistry::service_worker_did_request_claim(Web::HTML::WorkerAg
     Vector<Web::HTML::EnvironmentId> clients_to_claim;
     for_each_hosted_client([&](HostedClient const& client) {
         if (partition_of(client.settings, client.has_cross_site_ancestor) != worker->partition)
+            return IterationDecision::Continue;
+
+        if (client.bypasses_service_worker)
             return IterationDecision::Continue;
 
         // 1. If client's execution ready flag is unset or client's discarded flag is set, continue.

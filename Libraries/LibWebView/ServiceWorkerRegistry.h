@@ -359,6 +359,7 @@ private:
         bool is_window { false };
         Optional<Web::HTML::AgentType> agent_type;
         Optional<Web::HTML::EnvironmentId> outside_settings_id;
+        bool bypasses_service_worker { false };
     };
     void for_each_hosted_client(Function<IterationDecision(HostedClient const&)> const&) const;
     bool is_active_service_worker_of_hosted_client(ServiceWorkerClientConnection const& requester, Web::HTML::EnvironmentId const& client_id, Web::ServiceWorker::ServiceWorkerId) const;

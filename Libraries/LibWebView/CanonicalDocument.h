@@ -46,6 +46,8 @@ public:
     Web::HTML::CrossProcessId id() const { return m_id; }
     Web::HTML::EnvironmentId const& environment_id() const;
     void set_pending_environment_id(Web::HTML::EnvironmentId id) { m_pending_environment_id = move(id); }
+    bool bypasses_service_worker() const { return m_bypasses_service_worker; }
+    void set_bypasses_service_worker(bool bypasses) { m_bypasses_service_worker = bypasses; }
 
     // https://html.spec.whatwg.org/multipage/webappapis.html#concept-environment-creation-url
     URL::URL const& creation_url() const { return m_creation_url; }
@@ -189,6 +191,7 @@ private:
     NonnullRefPtr<CanonicalBrowsingContext> m_browsing_context;
     NonnullRefPtr<CanonicalWindow> m_relevant_global_object;
     Optional<Web::HTML::EnvironmentId> m_pending_environment_id;
+    bool m_bypasses_service_worker { false };
     Web::HTML::SandboxingFlagSet m_active_sandboxing_flag_set {};
     IsInitialAboutBlank m_is_initial_about_blank { IsInitialAboutBlank::No };
     bool m_was_initial_about_blank_before_open { false };

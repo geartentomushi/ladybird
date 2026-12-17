@@ -143,6 +143,7 @@ public:
     Optional<bool> hosted_environment_is_cross_origin_isolated(Web::HTML::EnvironmentId const& environment_id) const;
     bool hosts_an_environment_with_storage_key(Web::StorageAPI::StorageKey const&) const;
     void for_each_hosted_environment(Function<IterationDecision(CanonicalEnvironmentSettingsObject const&, bool has_cross_site_ancestor)> const&) const;
+    void for_each_hosted_document(Function<IterationDecision(CanonicalDocument&)> const&) const;
     Optional<CanonicalNavigable const&> navigable_of_hosted_environment(Web::HTML::EnvironmentId const&) const;
     void spoof_document_origin_for_testing(Web::HTML::EnvironmentId const& environment_id, URL::Origin);
     // Clears the bottle an environment of this page names, the way the browser's own clearing does: through the jar.
@@ -274,7 +275,6 @@ private:
     Optional<CanonicalNavigable&> population_worker_navigable(Web::HTML::CrossProcessId navigable_id) const;
     bool holds_container_of(CanonicalNavigable const& child_frame, StringView message_name);
     Optional<ViewImplementation&> view_for_network_activity(u64 request_id) const;
-    void for_each_hosted_document(Function<IterationDecision(CanonicalDocument&)> const&) const;
     Optional<CanonicalDocument&> document_with_hosted_environment(Web::HTML::EnvironmentId const& environment_id) const;
     StorageJar* storage_jar(Web::StorageAPI::StorageEndpointType) const;
     Optional<String> canonical_storage_key(Web::HTML::EnvironmentId const&) const;

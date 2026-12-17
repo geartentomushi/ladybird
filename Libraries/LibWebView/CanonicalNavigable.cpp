@@ -706,6 +706,7 @@ CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initializ
     //    URL: creationURL
     // NB: The Hub holds the policy container's embedder policy. The document's agent initializes the remaining fields.
     auto document = CanonicalDocument::create(initialization.document_id, initialization.creation_url, initialization.origin, browsing_context, window.release_nonnull(), initialization.sandboxing_flags, CanonicalDocument::IsInitialAboutBlank::No);
+    document->set_bypasses_service_worker(navigation_cache_mode == HTTP::CacheMode::Reload);
     if (adopts_reserved_environment)
         document->set_pending_environment_id(initialization.environment_id);
     document->set_opener_policy(initialization.opener_policy);
