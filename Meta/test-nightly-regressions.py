@@ -230,6 +230,18 @@ class NightlyRegressionsTest(unittest.TestCase):
         candidates, _ = wpt_candidates(previous, current, "", {})
         self.assertEqual({entry["test"] for entry in candidates}, {sibling})
 
+    def test_html_namespace_change_excludes_only_known_listbox_subtests(self):
+        path = "/html/rendering/widgets/the-select-element/select-as-listbox-default-styles.tentative.html"
+        known = {
+            json.dumps(["", path, '<select multiple=""><option>1 - border-bottom-color']),
+            json.dumps(["", path, '<option>1 (in <select multiple="">) - padding-left']),
+        }
+        sibling = json.dumps(["", path, '<select multiple=""><option>1 - display'])
+        previous = dict.fromkeys(known | {sibling}, "PASS")
+        current = dict.fromkeys(previous, "FAIL")
+        candidates, _ = wpt_candidates(previous, current, "", {})
+        self.assertEqual({entry["test"] for entry in candidates}, {sibling})
+
     def test_known_flaky_wpt_timeout_only_excludes_the_matching_file_result(self):
         for path in (
             "/navigation-timing/prefetch-transfer-size-executor.html",

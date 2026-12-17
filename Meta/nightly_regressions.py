@@ -52,6 +52,46 @@ WPT_KNOWN_SUBTEST_FAILURES = {
         for parsed in ("correctly", "incorrectly")
         for mime_type in ("application/xhtml+xml", "application/xml", "image/svg+xml", "text/xml")
     ),
+    # Upstream 218813a29d6 restricts HTML form rules to HTML elements.
+    # This test compares the real select and its descendants with non-HTML clones.
+    *(
+        json.dumps(
+            [
+                "",
+                "/html/rendering/widgets/the-select-element/select-as-listbox-default-styles.tentative.html",
+                f"{element} - {property_name}",
+            ]
+        )
+        for element, properties in (
+            (
+                '<select multiple=""><option>1',
+                (
+                    "background-color",
+                    *(
+                        f"border-{side}-{part}"
+                        for side in ("top", "right", "bottom", "left")
+                        for part in ("color", "style", "width")
+                    ),
+                    "cursor",
+                    "font-size",
+                    "padding-bottom",
+                    "padding-top",
+                    "user-select",
+                    "vertical-align",
+                    "white-space",
+                ),
+            ),
+            ('<optgroup label="2"><option>3 (in <select multiple="">)', ("cursor", "font-size", "white-space")),
+            *(
+                (option, ("cursor", "font-size", "padding-left", "padding-right", "user-select", "white-space"))
+                for option in (
+                    '<option>1 (in <select multiple="">)',
+                    '<option>3 (in <select multiple=""><optgroup label="2">)',
+                )
+            ),
+        )
+        for property_name in properties
+    ),
     # Upstream b04cc3b238e deliberately allows this assignment for web compatibility.
     json.dumps(
         [
