@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(done => {
+        const initiallyUnmuted = document.createElement("audio");
+        initiallyUnmuted.onvolumechange = () => println("Unexpected volumechange on audio");
+        initiallyUnmuted.muted = false;
+        initiallyUnmuted.defaultMuted = true;
+        println(`Audio remains unmuted: ${!initiallyUnmuted.muted}`);
+
+        const initiallyMuted = document.createElement("video");
+        initiallyMuted.onvolumechange = () => println("Unexpected volumechange on video");
+        initiallyMuted.defaultMuted = true;
+        initiallyMuted.muted = true;
+        initiallyMuted.defaultMuted = false;
+        println(`Video remains muted: ${initiallyMuted.muted}`);
+
+        const changed = document.createElement("audio");
+        changed.onvolumechange = () => {
+            println(`Changing muted fires volumechange: ${changed.muted}`);
+            done();
+        };
+        changed.muted = true;
+    });
+</script>

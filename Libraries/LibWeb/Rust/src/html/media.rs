@@ -1145,24 +1145,18 @@ fn set_volume(main_thread: &mut MainThread<'_>, element: NodeRef, volume: f64) -
 /// NB: MEDIA_MUTED says whether the element is muted, by its muted state or, while that is "default", by its muted
 ///     content attribute.
 pub(crate) fn set_muted(main_thread: &mut MainThread<'_>, element: NodeRef, muted: bool) {
-    // 1. If element's muted state equals value, then return.
     let core = media_core(&element);
-    if core.has(MEDIA_MUTED_STATE_IS_SET) && core.has(MEDIA_MUTED) == muted {
+    core.set(MEDIA_MUTED_STATE_IS_SET, true);
+    if core.has(MEDIA_MUTED) == muted {
         return;
     }
-
-    // 2. Set element's muted state to value.
-    let was_muted = core.has(MEDIA_MUTED);
-    core.set(MEDIA_MUTED_STATE_IS_SET, true);
     core.set(MEDIA_MUTED, muted);
     step(main_thread, element, MediaStep::MarkMediaSessionDirty);
 
     // 3. If element is not allowed to play, then run the internal pause steps for element.
     // 4. Queue a media element task given element to fire an event named volumechange at element.
     volume_or_muted_attribute_changed(main_thread, element);
-    if was_muted != muted {
-        invalidate_style(main_thread, element, MediaStep::InvalidateStyleAfterMutedChange, muted);
-    }
+    invalidate_style(main_thread, element, MediaStep::InvalidateStyleAfterMutedChange, muted);
 }
 
 /// Follows a change to the muted content attribute of `element`.
