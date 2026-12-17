@@ -491,6 +491,8 @@ fn offset_position(main_thread: &mut MainThread<'_>, element: NodeRef, metric: L
         if !facts.is_rendered {
             return ResolvedViewportMapping::unmapped();
         }
+        // SAFETY: The element is live and on its document's main thread; no paint rows are borrowed here.
+        unsafe { web_dom_flush_scroll_anchor_adjustments_for_offset_read(element.cell()) };
         let read = host.begun_read_of_script_call(forced_read());
         resolved_viewport_mapping(main_thread, host, read, facts.device_pixels_per_css_pixel as f32)
     });
@@ -592,6 +594,7 @@ fn scroll_window(
 
 unsafe extern "C" {
     fn web_html_input_element_scrolling_box_element(element: NonNull<NodeCell>) -> Option<NonNull<NodeCell>>;
+    fn web_dom_flush_scroll_anchor_adjustments_for_offset_read(element: &NodeCell);
     fn web_dom_with_element_geometry_layout(
         element: &NodeCell,
         read: GeometryRead,

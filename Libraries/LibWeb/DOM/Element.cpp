@@ -2263,6 +2263,11 @@ void RustFFI::web_dom_with_element_geometry_layout(Node const* node, RustFFI::Ge
     query(context);
 }
 
+void RustFFI::web_dom_flush_scroll_anchor_adjustments_for_offset_read(Node const* node)
+{
+    const_cast<Document&>(node->document()).flush_scroll_anchor_adjustments();
+}
+
 CSSPixelRect Element::bounding_client_rect_assuming_layout_clean() const
 {
     Layout::ForcedReadScope read { document() };
@@ -2966,11 +2971,9 @@ void Element::rust_prepare_geometry_read(Node* node, RustFFI::GeometryRead read,
         break;
     case RustFFI::GeometryRead::OffsetTop:
         document.update_layout_if_needed_for_node(element(), UpdateLayoutReason::HTMLElementOffsetTop);
-        document.flush_scroll_anchor_adjustments();
         break;
     case RustFFI::GeometryRead::OffsetLeft:
         document.update_layout_if_needed_for_node(element(), UpdateLayoutReason::HTMLElementOffsetLeft);
-        document.flush_scroll_anchor_adjustments();
         break;
     case RustFFI::GeometryRead::OffsetWidth:
         answer_committed_box(UpdateLayoutReason::HTMLElementOffsetWidth);
