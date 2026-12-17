@@ -109,7 +109,7 @@ TEST_CASE(typeface_keeps_font_metric_overrides_per_font)
 {
     auto typeface = MUST(Gfx::Typeface::try_load_from_mapped_file(MUST(Core::MappedFile::map(TEST_INPUT("fonts/text.ttf"sv))), 0));
     auto normal = typeface->font(12);
-    Gfx::FontMetricsOverrides overrides { .ascent = 1.5f, .descent = 0.0f };
+    Gfx::FontMetricsOverrides overrides { .ascent = 1.5f, .descent = 0.0f, .line_gap = {} };
     auto overridden = typeface->font(12, {}, {}, {}, overrides);
     EXPECT_NE(overridden->id(), normal->id());
     EXPECT_EQ(typeface->font(12, {}, {}, {}, overrides)->id(), overridden->id());
