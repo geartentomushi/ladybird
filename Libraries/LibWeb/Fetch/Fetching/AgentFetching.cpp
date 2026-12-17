@@ -557,6 +557,14 @@ void finish_fetch_response_handover(GC::Ref<Infrastructure::FetchController> con
             return;
         }
 
+        // A synchronous worker import fetches on a parallel queue but reports timing to its worker.
+        if (request->destination() == Infrastructure::Request::Destination::Script
+            && request->initiator_type() == Infrastructure::Request::InitiatorType::Other
+            && controller->task_destination().has<NonnullRefPtr<HTML::ParallelQueue>>()) {
+            controller->report_timing(controller->settings_object());
+            return;
+        }
+
         // 3. If fetchParams’s request’s initiator type is non-null and fetchParams’s request’s client’s global
         //    object is fetchParams’s task destination, then run fetchParams’s controller’s report timing steps
         //    given fetchParams’s request’s client’s global object.
