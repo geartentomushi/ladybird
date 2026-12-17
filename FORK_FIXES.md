@@ -7,6 +7,33 @@ Status tags:
 - **Partially superseded** — upstream covers part of the original fix; the entry lists the remaining fork behavior.
 - **Fixed upstream / Superseded** — upstream later landed its own fix or full implementation; our fork-only code was dropped during sync (regression tests kept where useful).
 
+## Linux sync regression fixtures
+
+| Fixtures | Fork fix |
+| --- | --- |
+| `service-worker-unregister.html` | [#12](https://github.com/geartentomushi/ladybird/pull/12) |
+| `service-worker-claim-bypass.html` | [#120](https://github.com/geartentomushi/ladybird/pull/120), building on [#23](https://github.com/geartentomushi/ladybird/pull/23) |
+| `service-worker-forwarded-fetch-abort.html` | [#144](https://github.com/geartentomushi/ladybird/pull/144) |
+| `service-worker-navigation-registration-on-worker-thread.html` | [#125](https://github.com/geartentomushi/ladybird/pull/125), registration and navigation |
+| `service-worker-navigation-cancelled-client.html` | [#120](https://github.com/geartentomushi/ladybird/pull/120) and [#125](https://github.com/geartentomushi/ladybird/pull/125), navigation client lifetime |
+| `service-worker-post-message-after-reload.html` | [#120](https://github.com/geartentomushi/ladybird/pull/120), building on [#22](https://github.com/geartentomushi/ladybird/pull/22) |
+| `service-worker-lifecycle.html` | [#11](https://github.com/geartentomushi/ladybird/pull/11) |
+| `service-worker-respond-with-stream.html` | [#129](https://github.com/geartentomushi/ladybird/pull/129) and [#310](https://github.com/geartentomushi/ladybird/pull/310) |
+| `anchor-fallback-scroll-order-and-visible-overflow.html` | [#183](https://github.com/geartentomushi/ladybird/pull/183) |
+| `content-visibility-auto-svg-group-invalidation.html` | [#97](https://github.com/geartentomushi/ladybird/pull/97), SVG group bounds invalidation (`4935153dc77`) |
+| `style-query-inherited-spelling.html`, `if-style-query-source-spelling.html`, `style-query-substituted-whitespace.html` | [#91](https://github.com/geartentomushi/ladybird/pull/91) |
+| `offset-path-url-change.html` | [#308](https://github.com/geartentomushi/ladybird/pull/308) |
+| `iframe-fixed-background-clip-border-area.html` | [#322](https://github.com/geartentomushi/ladybird/pull/322) |
+| `background-clip-border-area-fixed.html` | [#320](https://github.com/geartentomushi/ladybird/pull/320) |
+| `mask-image-inline-space-exclude.html`, `mask-image-inline-space-sliced.html` | Paint CSS image masks on inline line fragments ([#112](https://github.com/geartentomushi/ladybird/pull/112)) |
+| `svg-css-image-masks.html` | [#71](https://github.com/geartentomushi/ladybird/pull/71) |
+| `abspos-sideways-lr-text-fractional-offset.html`, `abspos-vertical-text-fractional-offset.html`, `sideways-text-skip-ink-fractional-offset.html` | [#156](https://github.com/geartentomushi/ladybird/pull/156) |
+| `mask-image-backdrop-filter-rounded-clip.html` | Keep masked backdrop-filter colors stable under rounded clips ([#146](https://github.com/geartentomushi/ladybird/pull/146)) |
+| `select-menulist-button-appearance.html` | [#242](https://github.com/geartentomushi/ladybird/pull/242) |
+| `nested-svg-width-inherit-animation.html` | [#209](https://github.com/geartentomushi/ladybird/pull/209) |
+
+---
+
 ### Fork sync follow-up — Restore navigation on sites that crash in LibJS *(Active)*
 - **Issue**: CapCut, Chaturbate and Telekom could crash the renderer while running JavaScript after the upstream sync.
 - **Fix**: temporary revert of upstream [`5669e9c4c98`](https://github.com/LadybirdBrowser/ladybird/commit/5669e9c4c98e1303f97302e0843eb5c6bbc78789) until upstream fixes it.
