@@ -117,11 +117,13 @@ Status tags:
 - **Issue**: Registering a service worker stopped before executing the worker script's `install` and `activate` lifecycle events.
 - **Why it existed**: Service worker registration created metadata without running the worker script or firing `ExtendableEvent` lifecycle transitions.
 - **Upstream**: `11abfa728e9` runs installation and activation in the Hub-owned service worker lifecycle.
+- **Sync regression coverage**: The [Install algorithm's `installFailed` branch](https://w3c.github.io/ServiceWorker/#installation-algorithm) runs Update Worker State with "redundant", then Update Registration State with "installing" and null. Exact upstream, Chrome 159, and Firefox 162 all report `registration.installing === null` in `service-worker-lifecycle.html`. The fixture still checks the full lifecycle and failed registration lookup.
 
-### [PR #12](https://github.com/geartentomushi/ladybird/pull/12) — Implement `ServiceWorkerRegistration.unregister()` *(Fixed upstream)*
+### [PR #12](https://github.com/geartentomushi/ladybird/pull/12) — Implement `ServiceWorkerRegistration.unregister()` *(Partially superseded)*
 - **Issue**: Pages calling `registration.unregister()` got an unimplemented failure or stale registration.
 - **Why it existed**: The `unregister()` method was not implemented in `ServiceWorkerRegistration` / `Job`.
 - **Upstream**: `11abfa728e9` schedules an unregister job through the Rust registration and Hub.
+- **Retained behavior**: Keep an unregistered worker alive through its activation event, then try to clear the unregistered registration once activation finishes (`04005b0ba64`).
 
 ### [PR #16](https://github.com/geartentomushi/ladybird/pull/16) — Expose service worker interfaces by default *(Fixed upstream)*
 - **Issue**: Sites feature-detecting `'serviceWorker' in navigator` treated Ladybird as lacking service worker support unless a flag was manually enabled.
@@ -143,7 +145,6 @@ Status tags:
 - **Why it existed**: The `Clients` interface and `claim()` algorithm were missing from `LibWeb/ServiceWorker`.
 - **Upstream**: `2100a034daf` adds Rust-backed `Clients`; `979f8023037` implements claiming clients through the Hub.
 
-- **Sync regression coverage**: The [Install algorithm's `installFailed` branch](https://w3c.github.io/ServiceWorker/#installation-algorithm) runs Update Worker State with "redundant", then Update Registration State with "installing" and null. Exact upstream, Chrome 159, and Firefox 162 all report `registration.installing === null` in `service-worker-lifecycle.html`. The fixture still checks the full lifecycle and failed registration lookup.
 ### Report Resource Timing for service worker responses *(Active; PR pending)*
 - **Issue**: Responses from `respondWith()` could report zero body sizes and connection timestamps that did not match `fetchStart`.
 - **Why it existed**: The outer fetch did not measure the body returned by the service worker, and Resource Timing returned zero when the outer fetch had no connection.

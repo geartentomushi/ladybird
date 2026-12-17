@@ -1886,7 +1886,8 @@ bool ServiceWorkerRegistry::service_worker_has_no_pending_events(Optional<Servic
     // 1. For each event of worker's set of extended events:
     //    1. If event is active, return false.
     // NB: The worker's process reports whether its set holds an active event.
-    if (worker.has_value() && (*worker)->has_pending_events)
+    if (worker.has_value()
+        && ((*worker)->has_pending_events || (*worker)->awaited_step == AwaitedStep::ActivateEvent || (*worker)->activate_event_waits_for_run))
         return false;
 
     // 2. Return true.
@@ -2149,11 +2150,14 @@ void ServiceWorkerRegistry::dispatch_activate_event(ServiceWorkerRecord& active_
 // https://w3c.github.io/ServiceWorker/#activation-algorithm
 void ServiceWorkerRegistry::finish_activate(ServiceWorkerRecord& worker)
 {
+    auto registration_id = worker.registration_id;
     worker.awaited_step = AwaitedStep::None;
 
     // 11. Run the Update Worker State algorithm passing registration's active worker and "activated" as the arguments.
     update_worker_state(worker, ServiceWorkerState::Activated);
     stop_workers_of_partitions_without_clients();
+    if (auto* registration = registration_by_id(registration_id); registration && is_unregistered(*registration))
+        try_clear_registration(*registration);
 }
 
 void ServiceWorkerRegistry::dispatch_lifecycle_event(ServiceWorkerRecord& worker, ServiceWorkerLifecycleEvent event)
