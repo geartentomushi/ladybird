@@ -2996,7 +2996,6 @@ mod tests {
             },
             winding_rule: WindingRule::Nonzero,
             should_anti_alias: ShouldAntiAlias::Yes,
-            compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,
         };
         let mut list_builder = DisplayListBuilder::default();
         for id in 1..=depth {

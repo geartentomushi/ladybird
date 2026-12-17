@@ -2223,11 +2223,9 @@ mod tests {
                 },
                 winding_rule: WindingRule::Nonzero,
                 should_anti_alias: ShouldAntiAlias::Yes,
-                compositing_and_blending_operator: CompositingAndBlendingOperator::Normal,
             };
             let mut builder = DisplayListBuilder::new();
             builder.append(&patterned_path(id), &[], root);
-            let draw_end = ListPosition::new(ChunkIndexInList(0), builder.byte_size() as u32);
             let mut tile = DisplayListBuilder::new();
             tile.append(&patterned_path(id + 1), &[], ContextRef::default());
             declare(&mut builder, id, tile.bytes());
@@ -2240,10 +2238,9 @@ mod tests {
             let stack = stack_of(&list, &tree);
             let list_keying = TileKeyingOfList::new(&list, &tree, &stack, NO_FRAME_STATE);
             let geometry = geometry_of_space(&tree, &stack, RasterSpaceIndex::VIEWPORT);
-            TileKeyingOfRasterSpace::new(&list_keying, &geometry).content_hash_of_records_within(ListSpan {
-                begin: ListPosition::new(ChunkIndexInList(0), 0),
-                end: draw_end,
-            })
+            TileKeyingOfRasterSpace::new(&list_keying, &geometry)
+                .content_hash_of_run(list.chunk(ChunkIndexInList(0)), RunIndexInChunk(0))
+                .hash
         };
         let hash = hash_of_draw(1, GREEN, BLUE);
         assert_eq!(hash, hash_of_draw(100, GREEN, RED));
