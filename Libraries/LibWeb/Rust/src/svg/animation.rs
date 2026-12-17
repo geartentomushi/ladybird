@@ -608,7 +608,7 @@ pub unsafe fn animation_target_element(cx: impl OnMainThread, element: &NodeCell
 }
 
 // https://svgwg.org/specs/animations/#AttributeNameAttribute
-fn target_property(main_thread: &MainThread<'_>, element: NodeRef) -> Option<u16> {
+fn target_property(main_thread: &MainThread<'_>, element: NodeRef, target: NodeRef) -> Option<u16> {
     if element.class_id() == NodeClassId::SVGAnimateMotionElement {
         // https://svgwg.org/specs/animations/#AnimateMotionElementPathAttribute
         // The effect of a motion path animation is to add a supplemental transformation matrix onto the CTM for the
@@ -627,7 +627,37 @@ fn target_property(main_thread: &MainThread<'_>, element: NodeRef) -> Option<u16
     let property_id = property_id_from_name(&attribute_name)?;
     // FIXME: If no matching property is found, the implementation must search for a matching attribute on the target
     //        element.
-    (property_id != property_id::CUSTOM && is_animatable_property(property_id)).then_some(property_id)
+    if property_id == property_id::CUSTOM || !is_animatable_property(property_id) {
+        return None;
+    }
+    if target.class_id() == NodeClassId::SVGSVGElement
+        && matches!(property_id, property_id::WIDTH | property_id::HEIGHT)
+        && svg_uses_xml_viewport_size(target)
+    {
+        return Some(match property_id {
+            property_id::WIDTH => property_id::_LIBWEB_SVG_VIEWPORT_WIDTH,
+            _ => property_id::_LIBWEB_SVG_VIEWPORT_HEIGHT,
+        });
+    }
+    Some(property_id)
+}
+
+fn svg_uses_xml_viewport_size(target: NodeRef) -> bool {
+    let mut child = target;
+    while let Some(parent) = child.parent() {
+        match parent.class_id() {
+            NodeClassId::SVGForeignObjectElement => return false,
+            NodeClassId::SVGSVGElement => return true,
+            _ if parent.is_element() => child = parent,
+            _ if parent.is_shadow_root() => {
+                return parent
+                    .host()
+                    .is_some_and(|host| host.class_id() == NodeClassId::SVGUseElement);
+            }
+            _ => break,
+        }
+    }
+    false
 }
 
 // https://svgwg.org/specs/animations/#DurAttribute
@@ -841,7 +871,7 @@ fn update_animation(main_thread: &mut MainThread<'_>, element: NodeRef) {
     let keyframes = if text_path_animation.is_some() {
         Vec::new()
     } else {
-        let Some(property_id) = target_property(main_thread, element) else {
+        let Some(property_id) = target_property(main_thread, element, target) else {
             return;
         };
         match element.class_id() {
