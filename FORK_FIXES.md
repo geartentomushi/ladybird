@@ -174,10 +174,11 @@ Status tags:
 - **Why it existed**: Upstream updates a reused Window's creation URL, but returning a cached ready promise does not retry the registration lookup.
 - **Fix**: Re-run the lookup when navigation reuses the initial Window or a worker activates. Pending promises retain their identity, and repeated reads do not queue additional lookups.
 
-### [PR #144](https://github.com/geartentomushi/ladybird/pull/144) — Abort fetches forwarded by service workers *(Fixed upstream)*
+### [PR #144](https://github.com/geartentomushi/ladybird/pull/144) — Abort fetches forwarded by service workers *(Partially superseded)*
 - **Issue**: A service worker could keep fetching a request that the page had already canceled.
 - **Why it existed**: The signal on the request the worker received was not connected to the page's fetch.
 - **Upstream**: `1b1e4481f90` sends cancellation and the serialized reason to the worker, which aborts the fetch event's request.
+- **Retained behavior**: Forward cancellation to the worker after response headers arrive if its response body is still streaming.
 
 ### [PR #125](https://github.com/geartentomushi/ladybird/pull/125) — Preserve service worker navigation client IDs and CORS filtering *(Partially superseded)*
 - **Issue**: A service worker only saw a page's subresource requests. Navigating a page or iframe inside its scope (an offline page, an app shell, a redirect) never reached the worker's `fetch` handler.

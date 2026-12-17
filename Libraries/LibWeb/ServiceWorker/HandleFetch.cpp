@@ -53,10 +53,16 @@ struct Cancellation : public RefCounted<Cancellation> {
     bool cancelled { false };
 };
 
+struct ResponseBodyReaderEntry {
+    WeakPtr<Fetch::Engine::FetchBodyDeliveryGate::Transport> reader;
+    WeakPtr<FetchEventChannel> channel;
+    FetchEventId fetch_id;
+};
+
 struct HandleFetchState {
     HashMap<ServiceWorkerRequestId, PendingMatch> pending_matches;
     HashMap<u64, PendingFetchEvent> pending_fetch_events;
-    HashMap<u64, WeakPtr<Fetch::Engine::FetchBodyDeliveryGate::Transport>> response_body_readers;
+    HashMap<u64, ResponseBodyReaderEntry> response_body_readers;
     Vector<ChannelEntry> channels;
     HashTable<ServiceWorkerId> service_workers_to_skip_fetch_events_of;
     HashMap<ServiceWorkerId, MonotonicTime> last_subresource_fetch_reports;
@@ -77,6 +83,7 @@ void forget_handle_fetch_state_of_this_agent()
     auto& state = handle_fetch_state();
     state.pending_matches.clear();
     state.pending_fetch_events.clear();
+    state.response_body_readers.clear();
     state.service_workers_to_skip_fetch_events_of.clear();
     state.last_subresource_fetch_reports.clear();
 
@@ -90,7 +97,7 @@ void forget_handle_fetch_state_of_this_agent()
 }
 
 // https://w3c.github.io/ServiceWorker/#create-fetch-event-and-dispatch
-static RefPtr<Fetch::Infrastructure::Response> response_from(u64 fetch_event_id, FetchEventResult&& result, NonnullRefPtr<Fetch::Infrastructure::FetchParams const> const& fetch_params)
+static RefPtr<Fetch::Infrastructure::Response> response_from(u64 fetch_event_id, FetchEventChannel& channel, FetchEventId fetch_id, FetchEventResult&& result, NonnullRefPtr<Fetch::Infrastructure::FetchParams const> const& fetch_params)
 {
     return result.visit(
         // 21.4. Return null.
@@ -124,8 +131,8 @@ static RefPtr<Fetch::Infrastructure::Response> response_from(u64 fetch_event_id,
                 // NB: A fetch that is stopped stops the reader of this process, which closes the body's channel. The
                 //     service worker's process then cancels reader.
                 auto& response_body_readers = handle_fetch_state().response_body_readers;
-                response_body_readers.remove_all_matching([](auto const&, auto const& reader) { return !reader; });
-                response_body_readers.set(fetch_event_id, reader.value()->make_weak_ptr());
+                response_body_readers.remove_all_matching([](auto const&, auto const& entry) { return !entry.reader; });
+                response_body_readers.set(fetch_event_id, { reader.value()->make_weak_ptr(), channel.make_weak_ptr(), fetch_id });
             }
             return response_of_type(descriptor.type, move(internal_response));
         });
@@ -246,8 +253,14 @@ static void send_fetch_event(FetchEventChannel& channel, u64 fetch_event_id)
     }
     pending->fetch_id = channel.dispatch_fetch_event(
         pending->request_waiting_for_channel.release_value(),
-        [fetch_event_id, fetch_params = pending->fetch_params](FetchEventResult result) {
-            complete_fetch_event(fetch_event_id, response_from(fetch_event_id, move(result), fetch_params));
+        [fetch_event_id, fetch_params = pending->fetch_params, channel = channel.make_weak_ptr()](FetchEventResult result) {
+            auto active_channel = channel.strong_ref();
+            auto pending = handle_fetch_state().pending_fetch_events.get(fetch_event_id);
+            if (!active_channel || !pending.has_value() || !pending->fetch_id.has_value()) {
+                complete_fetch_event(fetch_event_id, Fetch::Infrastructure::Response::network_error("The service worker fetch channel closed"_string));
+                return;
+            }
+            complete_fetch_event(fetch_event_id, response_from(fetch_event_id, *active_channel, *pending->fetch_id, move(result), fetch_params));
         },
         move(on_closed_before_settled));
 }
@@ -286,9 +299,12 @@ static void cancel_fetch_event(u64 fetch_event_id, Optional<HTML::IPCSerializati
     //    serialized abort reason and workerRealm.
     // NB: The worker's process deserializes the reason in workerRealm.
     auto& state = handle_fetch_state();
-    if (auto reader = state.response_body_readers.take(fetch_event_id); reader.has_value()) {
-        if (auto transport = reader->strong_ref())
+    if (auto entry = state.response_body_readers.take(fetch_event_id); entry.has_value()) {
+        if (auto transport = entry->reader.strong_ref()) {
+            if (auto channel = entry->channel.strong_ref())
+                channel->cancel_fetch(entry->fetch_id, serialized_abort_reason.map([](auto const& record) { return MUST(ByteBuffer::copy(record.data.span())); }));
             transport->stop();
+        }
         return;
     }
     auto pending = state.pending_fetch_events.take(fetch_event_id);
