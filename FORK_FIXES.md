@@ -20,7 +20,7 @@ Status tags:
 | `service-worker-lifecycle.html` | [#11](https://github.com/geartentomushi/ladybird/pull/11) |
 | `service-worker-respond-with-stream.html` | [#129](https://github.com/geartentomushi/ladybird/pull/129) and [#310](https://github.com/geartentomushi/ladybird/pull/310) |
 | `anchor-fallback-scroll-order-and-visible-overflow.html` | [#183](https://github.com/geartentomushi/ladybird/pull/183) |
-| `content-visibility-auto-svg-group-invalidation.html` | [#97](https://github.com/geartentomushi/ladybird/pull/97), SVG group bounds invalidation (`4935153dc77`) |
+| `content-visibility-auto-svg-group-invalidation.html` | [#97](https://github.com/geartentomushi/ladybird/pull/97), SVG group bounds invalidation (`4935153dc77`). Observe the iframe's initial skip event before load instead of inferring the state from a layout dump, which updates hosted documents. |
 | `style-query-inherited-spelling.html`, `if-style-query-source-spelling.html`, `style-query-substituted-whitespace.html` | [#91](https://github.com/geartentomushi/ladybird/pull/91) |
 | `offset-path-url-change.html` | [#308](https://github.com/geartentomushi/ladybird/pull/308) |
 | `iframe-fixed-background-clip-border-area.html` | [#322](https://github.com/geartentomushi/ladybird/pull/322) |
