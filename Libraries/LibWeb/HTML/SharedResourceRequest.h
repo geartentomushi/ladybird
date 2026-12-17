@@ -15,6 +15,7 @@
 #include <LibWeb/DOM/RustFFI.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/HTML/CORSSettingAttribute.h>
+#include <LibWebCommon/Fetch/Infrastructure/HTTP/RequestReferrer.h>
 #include <LibWebCommon/ReferrerPolicy/ReferrerPolicy.h>
 
 namespace Web::HTML {
@@ -46,7 +47,7 @@ public:
         Optional<String> image_mime_type;
         Optional<URL::Origin> response_origin {};
         ByteBuffer encoded_response {};
-        bool shares_across_orientations { false };
+        Optional<Fetch::Infrastructure::RequestReferrerType> orientation_reuse_referrer {};
     };
 
     [[nodiscard]] static GC::Ref<SharedResourceRequest> get_or_create(DOM::Document&, URL::URL const&, CORSSettingAttribute);

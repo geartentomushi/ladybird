@@ -153,15 +153,16 @@ void SharedResourceRequest::fetch_stylesheet_image(NonnullRefPtr<Fetch::Infrastr
     VERIFY(needs_fetching());
     auto policy_container = document().policy_container();
     auto& resource = *facts().resource;
-    resource.shares_across_orientations = policy_container->csp_list.policies().is_empty()
+    if (policy_container->csp_list.policies().is_empty()
         && policy_container->integrity_policy.is_empty()
-        && policy_container->report_only_integrity_policy.is_empty();
+        && policy_container->report_only_integrity_policy.is_empty())
+        resource.orientation_reuse_referrer = request->referrer();
     web_rust_shared_resource_request_will_fetch(this);
-    if (resource.shares_across_orientations) {
+    if (resource.orientation_reuse_referrer.has_value()) {
         auto other_key = key();
         other_key.apply_image_orientation = !other_key.apply_image_orientation;
         auto other = document().shared_resource_requests().get(other_key).value_or(nullptr);
-        if (other && other->facts().resource->shares_across_orientations
+        if (other && other->facts().resource->orientation_reuse_referrer == resource.orientation_reuse_referrer
             && (other->is_fetching() || other->facts().state == State::Finished)) {
             reuse_fetch_from(*other, move(request));
             return;
@@ -174,7 +175,7 @@ void SharedResourceRequest::reuse_fetch_from(SharedResourceRequest& other, Nonnu
 {
     auto finished = GC::create_function(GC::Heap::the(), GC::captures(GC::Weak { *this }, GC::Weak { other }, request), [](auto& weak_this, auto& weak_other, auto& request) {
         if (auto self = weak_this.ptr()) {
-            if (auto source = weak_other.ptr(); source && source->facts().resource->shares_across_orientations)
+            if (auto source = weak_other.ptr(); source && source->facts().resource->orientation_reuse_referrer.has_value())
                 self->finish_reusing_fetch_from(*source);
             else
                 self->start_fetch(request);
@@ -196,7 +197,7 @@ void SharedResourceRequest::finish_reusing_fetch_from(SharedResourceRequest& oth
     auto& source = *other.facts().resource;
     facts().resource->image_mime_type = source.image_mime_type;
     if (!source.encoded_response.is_empty()) {
-        facts().resource->shares_across_orientations = false;
+        facts().resource->orientation_reuse_referrer.clear();
         auto encoded_response = ByteBuffer::copy(source.encoded_response.bytes());
         if (encoded_response.is_error()) {
             handle_failed_fetch();
@@ -353,10 +354,10 @@ void SharedResourceRequest::handle_successful_fetch(URL::URL const& url_string, 
     if (auto sniffed_type = MimeSniff::Resource::sniff(data, { .sniffing_context = MimeSniff::SniffingContext::Image }); sniffed_type.is_image())
         facts().resource->image_mime_type = sniffed_type.essence();
 
-    if (facts().resource->shares_across_orientations && !image_data_is_cors_cross_origin) {
+    if (facts().resource->orientation_reuse_referrer.has_value() && !image_data_is_cors_cross_origin) {
         auto copy = ByteBuffer::copy(data.bytes());
         if (copy.is_error())
-            facts().resource->shares_across_orientations = false;
+            facts().resource->orientation_reuse_referrer.clear();
         else
             facts().resource->encoded_response = copy.release_value();
         facts().resource->response_origin = response_origin;

@@ -68,14 +68,14 @@
         println(`In-flight opaque image: ${size(opaque)}, requests=${await requestCount(pendingImage)}`);
 
         const referrerImage = await server.createEcho("GET", "/referrer-image.jxl", imageOptions);
-        async function loadStylesheet(path, orientation, imageURL) {
+        async function loadStylesheet(path, orientation, imageURL, elementID, modifier = "") {
             const url = await server.createEcho("GET", path, {
                 status: 200,
                 headers: { "Content-Type": "text/css" },
-                body: `#stylesheet {
+                body: `#${elementID} {
                     width: 3px;
                     height: 3px;
-                    mask-image: url("${imageURL}");
+                    mask-image: url("${imageURL}"${modifier});
                     image-orientation: ${orientation};
                 }`,
             });
@@ -86,19 +86,23 @@
             document.head.append(link);
             await loaded;
             await waitForImages();
-            return { link, url };
+            return url;
         }
 
-        const stylesheetImage = document.createElement("div");
-        stylesheetImage.id = "stylesheet";
-        stylesheetImage.style.display = "inline-block";
-        document.body.append(stylesheetImage);
-        const firstSheet = await loadStylesheet("/first.css", "from-image", new URL(referrerImage).pathname);
-        firstSheet.link.remove();
-        stylesheetImage.offsetWidth;
-        await loadStylesheet("/second.css", "none", referrerImage);
+        for (const id of ["first-sheet-image", "second-sheet-image"]) {
+            const element = document.createElement("div");
+            element.id = id;
+            element.style.display = "inline-block";
+            document.body.append(element);
+        }
+        const firstSheet = await loadStylesheet("/first.css", "from-image", new URL(referrerImage).pathname, "first-sheet-image");
+        const firstHeaders = await (await fetch(server.recordedRequestHeadersURL(referrerImage))).json();
+        println(`First sheet referrer: ${firstHeaders["Referer"]?.[0] === firstSheet}`);
+        // Masks already use anonymous CORS. Spell it out in the second value to keep
+        // the stylesheet contexts distinct without changing the fetch mode or credentials.
+        const secondSheet = await loadStylesheet("/second.css", "none", referrerImage, "second-sheet-image", " cross-origin(anonymous)");
         const headers = await (await fetch(server.recordedRequestHeadersURL(referrerImage))).json();
-        println(`Stylesheet image requests: ${await requestCount(referrerImage)}, first sheet referrer: ${headers["Referer"]?.[0] === firstSheet.url}`);
+        println(`Stylesheet image requests: ${await requestCount(referrerImage)}, second sheet referrer: ${headers["Referer"]?.[0] === secondSheet}`);
 
         const failedImage = await server.createEcho("GET", "/failed-image.jxl", { ...imageOptions, status: 404 });
         same.style.imageOrientation = "from-image";
