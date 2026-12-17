@@ -16,7 +16,7 @@ Status tags:
 | `service-worker-forwarded-fetch-abort.html` | [#144](https://github.com/geartentomushi/ladybird/pull/144) |
 | `service-worker-navigation-registration-on-worker-thread.html` | [#125](https://github.com/geartentomushi/ladybird/pull/125), registration and navigation |
 | `service-worker-navigation-cancelled-client.html` | [#120](https://github.com/geartentomushi/ladybird/pull/120) and [#125](https://github.com/geartentomushi/ladybird/pull/125), navigation client lifetime |
-| `service-worker-post-message-after-reload.html` | [#120](https://github.com/geartentomushi/ladybird/pull/120), building on [#22](https://github.com/geartentomushi/ladybird/pull/22) |
+| `service-worker-post-message-after-reload.html` | [#120](https://github.com/geartentomushi/ladybird/pull/120), building on [#22](https://github.com/geartentomushi/ladybird/pull/22). Explicitly terminate the worker so the reload still exercises stored-script startup now that the worker can outlive its registering document. |
 | `service-worker-lifecycle.html` | [#11](https://github.com/geartentomushi/ladybird/pull/11) |
 | `service-worker-respond-with-stream.html` | [#129](https://github.com/geartentomushi/ladybird/pull/129) and [#310](https://github.com/geartentomushi/ladybird/pull/310) |
 | `anchor-fallback-scroll-order-and-visible-overflow.html` | [#183](https://github.com/geartentomushi/ladybird/pull/183) |

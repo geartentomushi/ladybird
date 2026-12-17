@@ -50,6 +50,7 @@
                     parent.postMessage({ reloaded, reply: await response }, location.origin);
                     if (!reloaded) {
                         sessionStorage.setItem(location.pathname, "reload");
+                        internals.terminateServiceWorker(container.controller);
                         location.reload();
                     }
                 })();
