@@ -1182,8 +1182,8 @@ void record_stylesheet_attached(StyleSheetState& sheet, DOM::Node& document_or_s
 // sheets they name. The user sheet is rebuilt rather than edited when content blockers change, so
 // the set is compared by identity. A set that keeps the order of the sheets it had attaches only the
 // sheets new to it; any other difference re-attaches the set whole.
-// The key the document's user-agent and user sheets are collected under: its mode, whether it holds MathML or SVG, its
-// kind, and its user sheet, which is rebuilt rather than edited.
+// The key the document's user-agent and user sheets are collected under: its mode, whether it holds MathML, SVG or
+// HTML form elements, its kind, and its user sheet, which is rebuilt rather than edited.
 static StyleEngineFFI::FfiNonAuthorSheetsKey non_author_style_sheets_key(DOM::Document& document)
 {
     auto& style_scope = document.style_scope();
@@ -1192,6 +1192,7 @@ static StyleEngineFFI::FfiNonAuthorSheetsKey non_author_style_sheets_key(DOM::Do
         .in_quirks_mode = document.in_quirks_mode(),
         .needs_mathml_and_svg_user_agent_style_sheets = document.needs_mathml_and_svg_user_agent_style_sheets(),
         .is_html_document = document.document_type() == DOM::Document::Type::HTML,
+        .has_form_or_fieldset_element = document.has_form_or_fieldset_element(),
         .user_style_sheet = style_scope.m_user_style_sheet ? style_scope.m_user_style_sheet->native_sheet().identity() : 0,
         .injected_user_style_sheets_version = style_scope.injected_user_style_sheets_version(),
     };

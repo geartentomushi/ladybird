@@ -20,6 +20,7 @@ pub struct FfiNonAuthorSheetsKey {
     pub in_quirks_mode: bool,
     pub needs_mathml_and_svg_user_agent_style_sheets: bool,
     pub is_html_document: bool,
+    pub has_form_or_fieldset_element: bool,
     /// The native identity of the user sheet, which is rebuilt rather than edited, or 0.
     pub user_style_sheet: u64,
     pub injected_user_style_sheets_version: u64,
