@@ -1655,7 +1655,7 @@ void SkiaPainter::push_layer(ReplayLayer const& layer)
         return;
     }
 
-    if (layer.is_masked && layer.blend_mode == Gfx::CompositingAndBlendingOperator::Normal)
+    if (layer.is_masked && layer.opacity == 1.0f && layer.blend_mode == Gfx::CompositingAndBlendingOperator::Normal)
         paint.setBlender(masked_backdrop_source_over_blender());
     canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &paint, backdrop_image_filter(layer, true).get(), 0));
 }

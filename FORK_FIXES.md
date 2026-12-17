@@ -795,7 +795,7 @@ Status tags:
 ### Keep masked backdrop-filter colors stable under rounded clips *(Active; PR pending)*
 - **Issue**: A rounded overflow clip changed the colors of a masked backdrop filter even away from the rounded corners.
 - **Why it existed**: Skia's source-over paths for rectangular and antialiased clips rounded partially transparent pixels differently.
-- **Fix**: Use the same source-over calculation when drawing a masked backdrop with or without a rounded clip.
+- **Fix**: Use the same source-over calculation for masked backdrop layers at full element opacity with or without a rounded clip. Keep the upstream blend path when the element also has group opacity.
 
 ### Resolve external SVG mask fragments *(Active; PR pending)*
 - **Issue**: A CSS mask URL naming a `<mask>` in an external SVG painted the SVG as an ordinary image.
