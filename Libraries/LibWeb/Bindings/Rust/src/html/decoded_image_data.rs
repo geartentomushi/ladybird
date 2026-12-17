@@ -76,6 +76,7 @@ unsafe extern "C" {
         root: NonNull<c_void>,
         key: &FfiVectorImageKey,
         color_scheme_changed: bool,
+        temporary_color_scheme: bool,
     ) -> *const c_void;
     /// Rasterizes the rendering for the key that `host` keeps into a new Gfx::DecodedImageFrame of the size, allocated
     /// with new for the caller to take over, or null.
@@ -349,6 +350,10 @@ impl Vector {
     }
 
     fn render(&self, key: &FfiVectorImageKey) -> *const c_void {
+        self.render_with_color_scheme(key, false)
+    }
+
+    fn render_with_color_scheme(&self, key: &FfiVectorImageKey, temporary: bool) -> *const c_void {
         let color_scheme = key.color_scheme;
         // SAFETY: The root element is live.
         let host = unsafe { web_svg_image_kept_rendering(self.root(), key) };
@@ -359,7 +364,7 @@ impl Vector {
         // `prefers-color-scheme` inside the image answers with the embedding element's used scheme, so the media query
         // has to be evaluated again whenever that differs from the last recording.
         let color_scheme_changed = self.color_scheme.get() != color_scheme;
-        if color_scheme_changed {
+        if color_scheme_changed && !temporary {
             self.color_scheme.set(color_scheme);
             self.rendered_frames.borrow_mut().clear();
             self.natural_size.set(None);
@@ -371,7 +376,7 @@ impl Vector {
             return core::ptr::null();
         }
         // SAFETY: The root element is live.
-        let host = unsafe { web_svg_image_render(self.root(), key, color_scheme_changed) };
+        let host = unsafe { web_svg_image_render(self.root(), key, color_scheme_changed, temporary) };
         self.is_recording_display_list.set(false);
         host
     }
@@ -411,24 +416,32 @@ impl Vector {
         });
     }
 
+    fn cached_frame(&self, size: (i32, i32), color_scheme: u8) -> *const c_void {
+        if self.color_scheme.get() != color_scheme {
+            return core::ptr::null();
+        }
+        self.rendered_frames
+            .borrow()
+            .iter()
+            .find(|(frame_size, _)| *frame_size == size)
+            .map_or(core::ptr::null(), |(_, frame)| frame.as_raw())
+    }
+
     fn current_frame(&self, size: (i32, i32)) -> *const c_void {
         if size.0 <= 0 || size.1 <= 0 {
             return core::ptr::null();
         }
-        if let Some((_, frame)) = self
-            .rendered_frames
-            .borrow()
-            .iter()
-            .find(|(frame_size, _)| *frame_size == size)
-        {
-            return frame.as_raw();
+        let color_scheme = self.color_scheme.get();
+        let frame = self.cached_frame(size, color_scheme);
+        if !frame.is_null() {
+            return frame;
         }
 
         let key = VectorImageKey {
             css_width: CssPixels::from_integer(i64::from(size.0)),
             css_height: CssPixels::from_integer(i64::from(size.1)),
             raster_scale: 1.0,
-            color_scheme: self.color_scheme.get(),
+            color_scheme,
         };
         let host = self.render_at_scale(key);
         if host.is_null() {
@@ -955,6 +968,26 @@ pub extern "C" fn web_rust_decoded_image_data_vector_frame(
 ) -> *const c_void {
     let (_, data) = lent(cell);
     data.vector().current_frame((width, height))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn web_rust_decoded_image_data_cached_vector_frame(
+    cell: &EmbedderCell<DecodedImageData>,
+    width: i32,
+    height: i32,
+    color_scheme: u8,
+) -> *const c_void {
+    let (_, data) = lent(cell);
+    data.vector().cached_frame((width, height), color_scheme)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn web_rust_decoded_image_data_render_shape(
+    cell: &EmbedderCell<DecodedImageData>,
+    key: &FfiVectorImageKey,
+) -> *const c_void {
+    let (_, data) = lent(cell);
+    data.vector().render_with_color_scheme(key, true)
 }
 
 /// Writes how to paint an SVG image into a destination rectangle of the size, which the visual context chain shows at the

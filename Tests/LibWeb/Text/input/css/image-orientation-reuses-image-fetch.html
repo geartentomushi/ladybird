@@ -9,7 +9,8 @@
 <div class="image" id="opaque"></div>
 <script>
     async function waitForImages() {
-        document.body.offsetWidth;
+        // Allow a rendering update to attach image resources before checking pending fetches.
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         while (internals.hasPendingImageLoads)
             await new Promise(resolve => requestAnimationFrame(resolve));
     }
@@ -31,6 +32,7 @@
         const opaque = document.getElementById("opaque");
         same.style.setProperty("--image", `url("${sameOriginImage}")`);
         opaque.style.setProperty("--image", `url("${opaqueImage}")`);
+        await Promise.all([server.waitForRequest(sameOriginImage), server.waitForRequest(opaqueImage)]);
         await waitForImages();
 
         const size = element => `${element.offsetWidth}×${element.offsetHeight}`;
@@ -101,8 +103,11 @@
         const failedImage = await server.createEcho("GET", "/failed-image.jxl", { ...imageOptions, status: 404 });
         same.style.imageOrientation = "from-image";
         same.style.setProperty("--image", `url("${failedImage}")`);
+        await server.waitForRequest(failedImage);
         await waitForImages();
         same.style.imageOrientation = "none";
+        for (let attempt = 0; attempt < 120 && await requestCount(failedImage) < 2; ++attempt)
+            await animationFrame();
         await waitForImages();
         println(`Failed image requests: ${await requestCount(failedImage)}`);
 
@@ -130,6 +135,7 @@
         const policyImage = await server.createEcho("GET", "/policy-image.jxl", imageOptions);
         same.style.imageOrientation = "from-image";
         same.style.setProperty("--image", `url("${policyImage}")`);
+        await server.waitForRequest(policyImage);
         await waitForImages();
         println(`Before image policy: ${size(same)}`);
 

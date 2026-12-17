@@ -27,11 +27,13 @@ namespace Web::HTML {
 
 extern "C" {
 // Called by Bindings/Rust/src/html/html_link_element.rs.
+bool web_html_link_element_can_apply_preload_synchronously(HTMLLinkElement&, Fetch::Infrastructure::Request const&);
+void web_html_link_element_wait_for_fetch(HTMLLinkElement&, u64 fetch_generation);
 void web_html_link_element_set_fetch_controller(HTMLLinkElement&, Fetch::Infrastructure::FetchController*);
 bool web_html_link_element_stylesheet_linked_resource_fetch_setup_steps(HTMLLinkElement&, Fetch::Infrastructure::Request&);
 void web_html_link_element_remove_associated_css_style_sheet(HTMLLinkElement&);
 void web_html_link_element_stop_blocking_on_style_sheet(HTMLLinkElement&);
-void web_html_link_element_process_linked_resource(HTMLLinkElement&, bool success, URL::FFI::RustUrl const* request_url, Fetch::Infrastructure::ResponseView const&, bool origin_clean, Core::ImmutableBytes const*);
+void web_html_link_element_process_linked_resource(HTMLLinkElement&, bool success, URL::FFI::RustUrl const* request_url, Fetch::Infrastructure::ResponseView const&, bool origin_clean, Core::ImmutableBytes const*, bool synchronous);
 }
 
 class WEB_API HTMLLinkElement final : public HTMLElement {
@@ -97,11 +99,13 @@ public:
     void finished_loading_critical_style_subresources(AnyFailed);
 
 private:
+    friend bool web_html_link_element_can_apply_preload_synchronously(HTMLLinkElement&, Fetch::Infrastructure::Request const&);
+    friend void web_html_link_element_wait_for_fetch(HTMLLinkElement&, u64);
     friend void web_html_link_element_set_fetch_controller(HTMLLinkElement&, Fetch::Infrastructure::FetchController*);
     friend bool web_html_link_element_stylesheet_linked_resource_fetch_setup_steps(HTMLLinkElement&, Fetch::Infrastructure::Request&);
     friend void web_html_link_element_remove_associated_css_style_sheet(HTMLLinkElement&);
     friend void web_html_link_element_stop_blocking_on_style_sheet(HTMLLinkElement&);
-    friend void web_html_link_element_process_linked_resource(HTMLLinkElement&, bool success, URL::FFI::RustUrl const* request_url, Fetch::Infrastructure::ResponseView const&, bool origin_clean, Core::ImmutableBytes const*);
+    friend void web_html_link_element_process_linked_resource(HTMLLinkElement&, bool success, URL::FFI::RustUrl const* request_url, Fetch::Infrastructure::ResponseView const&, bool origin_clean, Core::ImmutableBytes const*, bool synchronous);
 
     explicit HTMLLinkElement(DOM::RustMadePrefix);
 
@@ -117,9 +121,9 @@ private:
 
     bool stylesheet_linked_resource_fetch_setup_steps(Fetch::Infrastructure::Request&);
 
-    void process_linked_resource(bool success, URL::URL const& request_url, Fetch::Infrastructure::ResponseView const&, CSS::StyleScope::OriginClean, Core::ImmutableBytes const*);
+    void process_linked_resource(bool success, URL::URL const& request_url, Fetch::Infrastructure::ResponseView const&, CSS::StyleScope::OriginClean, Core::ImmutableBytes const*, bool synchronous);
     void process_icon_resource(bool success, URL::URL const& request_url, Fetch::Infrastructure::ResponseView const&, ByteBuffer);
-    void process_stylesheet_resource(bool success, Fetch::Infrastructure::ResponseView const&, CSS::StyleScope::OriginClean, ReadonlyBytes);
+    void process_stylesheet_resource(bool success, Fetch::Infrastructure::ResponseView const&, CSS::StyleScope::OriginClean, ReadonlyBytes, bool synchronous);
     void remove_associated_css_style_sheet();
     void associate_style_sheet(CSS::StyleSheetState&, CSS::StyleScope::OriginClean);
     void associate_empty_style_sheet(Fetch::Infrastructure::ResponseView const&, CSS::StyleScope::OriginClean);

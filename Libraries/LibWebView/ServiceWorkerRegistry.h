@@ -396,7 +396,7 @@ private:
     void try_activate(Registration&);
     void unregister(RegistrationKey const& job_queue_key, Job&);
     void try_clear_registration(Registration&);
-    void clear_registration(Registration&);
+    void clear_registration(Registration&, Optional<Web::ServiceWorker::ServiceWorkerJobError> = {});
     void update_registration_state(Registration&, Web::ServiceWorker::ServiceWorkerRegistrationSlot target, Optional<Web::ServiceWorker::ServiceWorkerId> source);
     void update_worker_state(ServiceWorkerRecord&, Web::ServiceWorker::ServiceWorkerState);
 
@@ -428,7 +428,7 @@ private:
     void store_registration(Registration&);
     void forget_stored_registration(Registration&, KeepWorkersRunnable);
     Optional<Vector<Web::ServiceWorker::ServiceWorkerScriptResource>> script_resource_map_of(ServiceWorkerRecord const&) const;
-    void clear_registrations_matching(Function<bool(Registration const&)> const&);
+    void clear_registrations_matching(Function<bool(Registration const&)> const&, Optional<Web::ServiceWorker::ServiceWorkerJobError> = {});
     void finish_clients_request_if_described(u64 clients_request_id);
     void finish_clients_request(u64 clients_request_id);
     void for_each_process_in_partition(Partition const&, Function<void(ServiceWorkerClientConnection const&)> const&) const;

@@ -20,6 +20,7 @@
 #include <LibWeb/HTML/AttributeNames.h>
 #include <LibWeb/Layout/LayoutRustBridge.h>
 #include <LibWeb/Layout/Node.h>
+#include <LibWeb/Namespace.h>
 #include <LibWeb/Painting/BoxViews.h>
 #include <LibWeb/SVG/ParserRustFFI.h>
 #include <LibWeb/SVG/SVGClipPathElement.h>
@@ -33,6 +34,7 @@
 #include <LibWeb/SVG/SVGPatternElement.h>
 #include <LibWeb/SVG/SVGSVGElement.h>
 #include <LibWeb/SVG/SVGSymbolElement.h>
+#include <LibWeb/SVG/SVGTextPathElement.h>
 #include <LibWeb/SVG/SVGTitleElement.h>
 #include <LibWeb/SVG/SVGUseElement.h>
 #include <LibWeb/SVG/TagNames.h>
@@ -477,6 +479,11 @@ void SVGElement::attribute_changed(Utf16FlyString const& local_name, Optional<Ut
         mark_resource_box_referencing_elements_for_layout_update();
 
     if (old_value != value) {
+        if (is<SVGTextPathElement>(*this)
+            && ((!namespace_.has_value() && local_name.is_one_of(AttributeNames::path, AttributeNames::startOffset, AttributeNames::href))
+                || (namespace_ == Namespace::XLink && local_name == AttributeNames::href)))
+            set_needs_layout_update(DOM::SetNeedsLayoutReason::SVGResourceElementAttributeChange);
+
         update_presentation_attribute_style(local_name, value, namespace_);
         invalidate_element_instances(ElementInstancesToInvalidate::All);
         update_use_elements_that_reference_this();

@@ -58,6 +58,7 @@ enum Web::ServiceWorker::ServiceWorkerJobType : u8 {
 enum Web::ServiceWorker::ServiceWorkerJobError : u8 {
     TypeError,
     SecurityError,
+    AbortError,
 }
 
 [ExistingCpp]

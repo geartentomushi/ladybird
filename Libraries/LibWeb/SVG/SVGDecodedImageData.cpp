@@ -230,7 +230,7 @@ void web_svg_image_sizing(SVGSVGElement& root, DOM::RustFFI::VectorSizing* sizin
 bool web_svg_image_has_active_view_box(SVGSVGElement const& root);
 bool web_svg_image_has_mask_fragment(SVGSVGElement const& root);
 Layout::RustFFI::DocumentHost const* web_svg_image_kept_rendering(SVGSVGElement& root, Layout::RustFFI::FfiVectorImageKey const&);
-Layout::RustFFI::DocumentHost const* web_svg_image_render(SVGSVGElement& root, Layout::RustFFI::FfiVectorImageKey const&, bool color_scheme_changed);
+Layout::RustFFI::DocumentHost const* web_svg_image_render(SVGSVGElement& root, Layout::RustFFI::FfiVectorImageKey const&, bool color_scheme_changed, bool temporary_color_scheme);
 Gfx::DecodedImageFrame* web_svg_image_rasterize(SVGSVGElement& root, Layout::RustFFI::DocumentHost const* host, i32 css_width, i32 css_height, u8 color_scheme, i32 width, i32 height);
 i8 web_svg_image_classify_for_force_dark(SVGSVGElement& root, i32 css_width, i32 css_height, float raster_scale, u8 color_scheme, i8 verdict);
 void web_svg_image_forget_renderings(SVGSVGElement& root);
@@ -291,7 +291,7 @@ Layout::RustFFI::DocumentHost const* web_svg_image_kept_rendering(SVGSVGElement&
     return nullptr;
 }
 
-Layout::RustFFI::DocumentHost const* web_svg_image_render(SVGSVGElement& root, Layout::RustFFI::FfiVectorImageKey const& ffi_key, bool color_scheme_changed)
+Layout::RustFFI::DocumentHost const* web_svg_image_render(SVGSVGElement& root, Layout::RustFFI::FfiVectorImageKey const& ffi_key, bool color_scheme_changed, bool temporary_color_scheme)
 {
     auto& document = root.document();
     auto key = vector_image_key(ffi_key.css_width.raw_value(), ffi_key.css_height.raw_value(), ffi_key.raster_scale, ffi_key.color_scheme);
@@ -310,11 +310,18 @@ Layout::RustFFI::DocumentHost const* web_svg_image_render(SVGSVGElement& root, L
         page_client.set_device_pixels_per_css_pixel(previous_device_pixels_per_css_pixel);
     };
 
-    if (color_scheme_changed) {
-        document.set_svg_image_color_scheme(key.color_scheme);
+    auto set_color_scheme = [&](Optional<CSS::PreferredColorScheme> scheme) {
+        document.set_svg_image_color_scheme(scheme);
         document.style_scope().invalidate_style_cache();
         document.record_style_environment_change(DOM::StyleEnvironmentChange::ColorScheme | DOM::StyleEnvironmentChange::MediaFeatures);
-    }
+    };
+    auto previous_scheme = document.svg_image_color_scheme();
+    ScopeGuard restore_color_scheme = [&] {
+        if (temporary_color_scheme && color_scheme_changed)
+            set_color_scheme(previous_scheme);
+    };
+    if (color_scheme_changed)
+        set_color_scheme(key.color_scheme);
 
     navigable.set_viewport_size(key.css_size);
     Layout::ForcedReadScope read { document };

@@ -45,6 +45,8 @@ void web_rust_decoded_image_data_restart_animation(DecodedImageData*);
 void web_rust_decoded_image_data_document_state_changed(DecodedImageData*, DOM::RustFFI::DocumentStateChange);
 Gfx::DecodedImageFrame const* web_rust_decoded_image_data_animated_default_frame(DecodedImageData const*);
 Gfx::DecodedImageFrame const* web_rust_decoded_image_data_vector_frame(DecodedImageData const*, i32 width, i32 height);
+Gfx::DecodedImageFrame const* web_rust_decoded_image_data_cached_vector_frame(DecodedImageData const*, i32 width, i32 height, u8 color_scheme);
+Layout::RustFFI::DocumentHost const* web_rust_decoded_image_data_render_shape(DecodedImageData const*, Layout::RustFFI::FfiVectorImageKey const&);
 bool web_rust_decoded_image_data_vector_image_paint(DecodedImageData const*, float dest_width, float dest_height, float accumulated_scale_x, float accumulated_scale_y, u8 color_scheme, DOM::RustFFI::VectorImagePaint*);
 Layout::RustFFI::DocumentHost const* web_rust_decoded_image_data_render_at_scale(DecodedImageData const*, Layout::RustFFI::FfiVectorImageKey const&, bool classifies_for_force_dark);
 size_t web_rust_svg_shape_note_rasterization(DecodedImageData const*, bool increment);
@@ -200,8 +202,13 @@ Optional<Gfx::DecodedImageFrame> DecodedImageData::vector_frame(Gfx::IntSize siz
 Optional<Gfx::DecodedImageFrame> DecodedImageData::rasterize_shape_frame(CSSPixelSize size, CSS::PreferredColorScheme color_scheme) const
 {
     VERIFY(is_vector());
+    auto integer_size = size.to_type<int>();
+    if (integer_size.to_type<CSSPixels>() == size) {
+        if (auto frame = frame_at(web_rust_decoded_image_data_cached_vector_frame(this, integer_size.width(), integer_size.height(), to_underlying(color_scheme))); frame.has_value())
+            return frame;
+    }
     Painting::VectorImageKey key { size, 1, color_scheme, {} };
-    auto const* host = render_at_scale(key);
+    auto const* host = web_rust_decoded_image_data_render_shape(this, Painting::vector_image_key_to_ffi(key));
     if (!host)
         return {};
     web_rust_svg_shape_note_rasterization(this, true);

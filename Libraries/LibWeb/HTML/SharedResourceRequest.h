@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <AK/ByteBuffer.h>
 #include <AK/Utf16String.h>
 #include <LibGC/Cell.h>
 #include <LibGC/Function.h>
@@ -43,6 +44,9 @@ public:
 
         Key key;
         Optional<String> image_mime_type;
+        Optional<URL::Origin> response_origin {};
+        ByteBuffer encoded_response {};
+        bool shares_across_orientations { false };
     };
 
     [[nodiscard]] static GC::Ref<SharedResourceRequest> get_or_create(DOM::Document&, URL::URL const&, CORSSettingAttribute);
@@ -66,10 +70,12 @@ public:
 
     [[nodiscard]] GC::Ptr<DecodedImageData> image_data() const { return facts().image_data; }
     [[nodiscard]] bool can_be_pruned_from_memory_cache() const;
+    [[nodiscard]] size_t encoded_response_capacity() const { return facts().resource->encoded_response.capacity(); }
     [[nodiscard]] u64 cache_touch_serial() const { return facts().cache_touch_serial; }
     void touch_memory_cache_entry();
 
     void fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request>);
+    void fetch_stylesheet_image(NonnullRefPtr<Fetch::Infrastructure::Request>);
 
     // Records a user that waits for the fetch without callbacks, so that the fetch delays the load event for it.
     void wait_without_callbacks();
@@ -91,6 +97,10 @@ public:
 
 private:
     [[nodiscard]] static GC::Ref<SharedResourceRequest> get_or_create(DOM::Document&, Key);
+    void start_fetch(NonnullRefPtr<Fetch::Infrastructure::Request>);
+    void reuse_fetch_from(SharedResourceRequest&, NonnullRefPtr<Fetch::Infrastructure::Request>);
+    void finish_reusing_fetch_from(SharedResourceRequest&);
+    void decode_bitmap(ByteBuffer, bool image_data_is_cors_cross_origin, Optional<URL::Origin>);
 
     enum class IsSVGImage {
         No,

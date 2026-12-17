@@ -1,0 +1,30 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const token = crypto.randomUUID();
+        const scopePath = `/register-clear-site-data-${token}/`;
+        const scope = server.echoURL(scopePath);
+        const workerURL = await server.createEcho("GET", `${scopePath}worker.js`, {
+            status: 200,
+            headers: { "Content-Type": "text/javascript", "Service-Worker-Allowed": "/", "Cache-Control": "no-store" },
+            body: "",
+            wait_for_unblock: token,
+        });
+        const clearURL = await server.createEcho("GET", "/register-clear-site-data", {
+            status: 200, headers: { "Clear-Site-Data": '"storage"' }, body: "cleared",
+        });
+
+        const result = navigator.serviceWorker.register(workerURL, { scope, updateViaCache: "none" })
+            .then(() => "registered", error => error.name);
+        try {
+            await server.waitForRequest(workerURL);
+            await fetch(clearURL, { cache: "no-store" });
+            println(await result);
+            println("registration removed: " + !(await navigator.serviceWorker.getRegistration(scope)));
+        } finally {
+            await fetch(new URL(`/unblock/${token}`, workerURL));
+        }
+    });
+</script>

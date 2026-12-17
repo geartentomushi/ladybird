@@ -474,7 +474,11 @@ pub(crate) fn attribute_change_steps(
             LinkAttribute::Other
         };
         if attribute_change_fetches(attribute, relationship, old_relationship) {
-            fetch_and_process_the_linked_resource(main_thread, link);
+            let promoting_preload = attribute == LinkAttribute::Rel
+                && old_relationship & LINK_TYPE_PRELOAD != 0
+                && old_relationship & LINK_TYPE_STYLESHEET == 0
+                && relationship & LINK_TYPE_STYLESHEET != 0;
+            fetch_and_process_the_linked_resource(main_thread, link, promoting_preload);
         }
     }
 
@@ -502,12 +506,12 @@ pub(crate) fn insertion_steps(main_thread: &mut MainThread<'_>, link: NodeRef) {
         // The appropriate times to fetch and process this type of link are:
         //  - When the external resource link is created on a link element that is already browsing-context connected.
         //  - When the external resource link's link element becomes browsing-context connected.
-        fetch_and_process_the_linked_resource(main_thread, link);
+        fetch_and_process_the_linked_resource(main_thread, link, false);
     }
 }
 
 /// https://html.spec.whatwg.org/multipage/semantics.html#fetch-and-process-the-linked-resource
-fn fetch_and_process_the_linked_resource(main_thread: &mut MainThread<'_>, link: NodeRef) {
+fn fetch_and_process_the_linked_resource(main_thread: &mut MainThread<'_>, link: NodeRef, promoting_preload: bool) {
     let core = link_core(&link);
     core.current_fetch_generation
         .set(core.current_fetch_generation.get() + 1);
@@ -522,7 +526,7 @@ fn fetch_and_process_the_linked_resource(main_thread: &mut MainThread<'_>, link:
             | LINK_TYPE_PREFETCH)
         != 0
     {
-        default_fetch_and_process_the_linked_resource(main_thread, link, relationship)
+        default_fetch_and_process_the_linked_resource(main_thread, link, relationship, promoting_preload)
     } else if relationship & LINK_TYPE_MODULE_PRELOAD != 0 {
         fetch_and_process_the_linked_modulepreload_resource(main_thread, link)
     } else if relationship & LINK_TYPE_PRELOAD != 0 {
@@ -550,6 +554,7 @@ fn default_fetch_and_process_the_linked_resource(
     main_thread: &mut MainThread<'_>,
     link: NodeRef,
     relationship: u8,
+    promoting_preload: bool,
 ) -> (LinkStep, usize) {
     let element = as_element(main_thread, link);
 
@@ -575,7 +580,7 @@ fn default_fetch_and_process_the_linked_resource(
         return (LinkStep::RemoveAssociatedStyleSheet, 0);
     }
 
-    (LinkStep::DefaultFetchAndProcess, 0)
+    (LinkStep::DefaultFetchAndProcess, usize::from(promoting_preload))
 }
 
 /// The step that ends the fetch and process the linked resource steps for the preload link type for `link`, with its

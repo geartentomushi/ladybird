@@ -961,16 +961,16 @@ Status tags:
 - **Why it existed**: Flexbox formatting context only computed first baselines, ignoring `last baseline`.
 - **Fix**: Computed and aligned last baselines for flex items.
 
-### [PR #17](https://github.com/geartentomushi/ladybird/pull/17) — Align grid items by their last baselines *(Active)*
+### [PR #17](https://github.com/geartentomushi/ladybird/pull/17) — Align grid items by their last baselines *(Partially superseded)*
 - **Issue**: CSS Grid items using `last baseline` alignment were positioned using first baselines or start edges.
 - **Why it existed**: Grid layout lacked last-baseline collection and alignment support.
-- **Fix**: Added last-baseline alignment support to CSS Grid layout.
-- **Sync follow-up**: Keep absolutely positioned grid children with `last baseline` self-end aligned even when they overflow, without changing explicit `safe` alignment.
+- **Upstream**: `4b9591cc777` implements in-flow grid row last-baseline alignment; the fork uses upstream's eligibility and placement rules.
+- **Retained**: Keep absolutely positioned grid children with `last baseline` self-end aligned even when they overflow, without changing explicit `safe` alignment.
 
 ### [PR #21](https://github.com/geartentomushi/ladybird/pull/21) — Scroller item baselines & vertical central baselines *(Active)*
 - **Issue**: Scrollable flex/grid items aligned to the wrong baseline, and vertical writing modes misaligned central-baseline items.
 - **Why it existed**: Scroll containers synthesized a box-edge baseline instead of deriving it from content, and vertical central-baseline synthesis was missing.
-- **Fix**: Derived flex scroller baselines from content and added central-baseline alignment in vertical writing modes. Grid scrollers use upstream's last-baseline rules.
+- **Fix**: Derived flex scroller and vertical grid scroller baselines from content and added central-baseline alignment in vertical writing modes. Horizontal grid scrollers use upstream's last-baseline rules.
 - **Sync follow-up**: Empty text editors reserve one line in their logical block axis and export both baseline coordinates, so typing in a vertical text input does not move adjacent content.
 
 ### Outside marker baselines for nested first lines *(Active)*
@@ -1456,7 +1456,7 @@ Status tags:
 ### Honor the `Clear-Site-Data` response header *(Active; [PR #127](https://github.com/geartentomushi/ladybird/pull/127))*
 - **Issue**: Sites could not use a response header to reset stored data, and service workers could continue controlling pages after a site requested a reset.
 - **Why it existed**: Ladybird did not process `Clear-Site-Data` on network responses.
-- **Fix**: Clear the requested origin's HTTP cache and storage, unregister its service workers immediately, and clear cookies for the response site's registered domain in the request's cookie partition.
+- **Fix**: Clear the requested origin's HTTP cache and storage, unregister its service workers immediately, abort in-progress service worker registrations, and clear cookies for the response site's registered domain in the request's cookie partition.
 - **Limitations**: `executionContexts` is not implemented. Ladybird has no client-hints, prefetch, or prerender cache to clear. The Hub clears IndexedDB, service worker registrations, and shared CacheStorage for the affected partition; HTTP memory caches in worker agents are not yet cleared. The response proceeds after five seconds if an affected renderer has not acknowledged clearing.
 
 ### Skip speculative fetches for lazy images *(Active)*

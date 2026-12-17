@@ -241,17 +241,6 @@ pub unsafe extern "C" fn web_rust_fetch_method_create_body_stream(fetch_call: No
     cell_into_abi(allocate(Vm::of_this_thread(), |_| ReadableStream::new(realm)))
 }
 
-/// # Safety
-/// The caller lends a live realm and either null or a live IPC serialization record.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_deserialize_serialized_abort_reason(
-    realm: Gc<Realm>,
-    abort_reason: *const c_void,
-) -> u64 {
-    // SAFETY: The caller lends the record for the duration of this call.
-    unsafe { deserialize_a_serialized_abort_reason(Vm::of_this_thread(), realm, abort_reason) }.to_raw()
-}
-
 /// https://fetch.spec.whatwg.org/#deserialize-a-serialized-abort-reason
 ///
 /// # Safety

@@ -4747,21 +4747,6 @@ impl<'pass> GridFormattingContext<'pass> {
         });
     }
 
-    /// Whether a grid item with this style that is baseline-aligned in the block axis aligns by its last baseline.
-    /// https://drafts.csswg.org/css-align-3/#valdef-align-self-last-baseline
-    fn aligns_by_last_baseline(&self, style: StyleValues<'_>) -> bool {
-        if style.align_self() == align_self::AUTO {
-            self.container_style.align_items_is_last_baseline()
-        } else {
-            style.align_self_is_last_baseline()
-        }
-    }
-
-    fn item_aligns_by_last_baseline(&self, item: GridItem) -> bool {
-        self.item_alignment(item, Axis::Row).position == SelfPosition::Baseline
-            && self.aligns_by_last_baseline(self.item_style(item))
-    }
-
     /// The alignment of `node` in the given axis, where Start and End are the left/top and right/bottom sides of its
     /// grid area.
     fn item_alignment_of(&self, node: Node, axis: Axis) -> SelfAlignment {
@@ -4790,20 +4775,6 @@ impl<'pass> GridFormattingContext<'pass> {
         if self.node_is_subgridded(node, axis) {
             return SelfAlignment {
                 position: SelfPosition::Stretch,
-                ..alignment
-            };
-        }
-        // NB: Last baseline computes to its fallback alignment, safe self-end, but an in-flow grid item participates
-        //     in last-baseline alignment along the block axis instead.
-        if axis == Axis::Row
-            && container_start_is_low
-            && !self.facts(node).is_absolutely_positioned()
-            && !self.lanes.is_some_and(|lanes| lanes.stacking_axis() == axis)
-            && self.aligns_by_last_baseline(style)
-        {
-            return SelfAlignment {
-                position: SelfPosition::Baseline,
-                safety: OverflowSafety::Default,
                 ..alignment
             };
         }
@@ -5471,21 +5442,6 @@ impl<'pass> GridFormattingContext<'pass> {
                 style.margin_bottom().is_auto(),
             )
         };
-        // NB: An item aligned by its last baseline is laid out at the end of its grid area, from where baseline
-        //     alignment moves it, and where it stays, safely, when it cannot participate in baseline alignment.
-        let alignment_in_area = if !axis.is_column() && self.item_aligns_by_last_baseline(item) {
-            SelfAlignment {
-                position: SelfPosition::Edge(AxisEdge::End),
-                safety: if self.item_participates_in_row_baseline_alignment(item) {
-                    alignment.safety
-                } else {
-                    OverflowSafety::Safe
-                },
-                ..alignment
-            }
-        } else {
-            alignment
-        };
         let resolve_alignment = |size, size_is_auto| {
             let margin_box_start = self.item_margin_box_start(item, axis);
             let margin_box_end = self.item_margin_box_end(item, axis);
@@ -5506,7 +5462,7 @@ impl<'pass> GridFormattingContext<'pass> {
                 start_auto,
                 end_auto,
                 Self::aligned_position(
-                    alignment_in_area,
+                    alignment,
                     size_is_auto && !facts.is_replaced_box(),
                     containing - size - margin_box_start - margin_box_end,
                 ),
@@ -6277,7 +6233,9 @@ impl<'pass> GridFormattingContext<'pass> {
                 .min(border_box_right),
             Some(baseline) => margin_box_left + baseline,
             // https://drafts.csswg.org/css-align-3/#synthesize-baseline
-            None if !self.run.pass.frame.is_transposed() => metrics.margin_left,
+            None if !self.run.pass.frame.is_transposed() && !self.item_establishes_orthogonal_flow(item) => {
+                metrics.margin_left
+            }
             None => border_box_right,
         }
     }
@@ -6442,7 +6400,8 @@ impl<'pass> GridFormattingContext<'pass> {
             let participates = if axis.is_column() {
                 self.item_participates_in_column_baseline_alignment(item)
             } else {
-                self.item_participates_in_row_baseline_alignment(item) && !self.item_aligns_by_last_baseline(item)
+                self.item_participates_in_row_baseline_alignment(item)
+                    && !self.item_aligns_by_last_baseline_in_rows(item)
             };
             if !participates {
                 return None;
@@ -6999,7 +6958,7 @@ impl<'pass> GridFormattingContext<'pass> {
         let is_last = baseline_set == formatting_context::BaselineSet::Last;
         let participating = self.items.iter().filter(|item| {
             self.item_participates_in_row_baseline_alignment(**item)
-                && self.item_aligns_by_last_baseline(**item) == is_last
+                && self.item_aligns_by_last_baseline_in_rows(**item) == is_last
                 && if is_last {
                     !self.rows.is_empty() && self.item_last_row(**item) == self.rows.len() - 1
                 } else {

@@ -1335,8 +1335,8 @@ pub(crate) fn box_baseline_with_content_dominant_baselines(
     // baseline-source is auto (the initial value) a block-level or inline-level block container that is a scroll
     // container always has a last baseline set, whose baselines all correspond to its block-end margin edge". First
     // baseline sets always derive from content; so do flex and grid containers, which are not block containers.
-    // NB: That exception covers block-level and inline-level boxes, not flex and grid items, whose baselines a scroll
-    //     container derives from its content like any other box's.
+    // NB: Flex items, grid items with vertical baselines, and line-clamped legacy boxes also derive their last
+    //     baseline from content.
     // AD-HOC: A box with button layout derives its baselines from its content even when its overflow makes it a
     //         scroll container, rather than taking its block-end margin edge, so that a button with overflow: hidden
     //         sits on the line by the text it shows, as pages expect.
@@ -1344,10 +1344,17 @@ pub(crate) fn box_baseline_with_content_dominant_baselines(
     let is_flex_or_grid_item = facts.parent_is_flex_or_grid_container()
         && !facts.is_absolutely_positioned()
         && !facts.is_fieldset_content_wrapper();
+    let item_derives_last_baseline_from_content = is_flex_or_grid_item
+        && (has_vertical_baselines(style)
+            || (style.display_before_box_type_transformation().is_webkit_box_inside()
+                && block_formatting_context::is_line_clamp_container(pass, box_))
+            || StyleValues::for_node(pass, pass.parent(box_))
+                .display()
+                .is_flex_inside());
     let derive_baseline_from_content = baseline_set == BaselineSet::First
         || style.baseline_source() != crate::css::css_enums::baseline_source::AUTO
         || is_flex_or_grid_container
-        || is_flex_or_grid_item
+        || item_derives_last_baseline_from_content
         || facts.uses_button_layout()
         || !facts.is_scroll_container();
 

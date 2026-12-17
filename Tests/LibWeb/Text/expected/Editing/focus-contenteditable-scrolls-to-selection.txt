@@ -5,4 +5,4 @@ Missing selection falls back to box: true
 Unpaintable caret (visibility) falls back to box: true
 Unpaintable caret (opacity) falls back to box: true
 Unpaintable caret (contentEditable) falls back to box: true
-Plain focus still centers the box: true
+Plain focus reveals the box's nearest edge: true

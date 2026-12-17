@@ -33,8 +33,8 @@
         scrollTo(0, 0);
         editor.addEventListener("focus", () => selection.removeAllRanges(), { once: true });
         editor.focus();
-        const centered = () => Math.abs(editor.getBoundingClientRect().top + 3000 - innerHeight / 2) <= 1;
-        println(`Missing selection falls back to box: ${centered()}`);
+        const boxTopIsVisible = element => Math.abs(element.getBoundingClientRect().top) <= 1;
+        println(`Missing selection falls back to box: ${boxTopIsVisible(editor)}`);
 
         for (const [property, value] of [["visibility", "hidden"], ["opacity", "0"], ["contentEditable", "false"]]) {
             editor.blur();
@@ -45,7 +45,7 @@
                 offscreen.style[property] = value;
             editor.addEventListener("focus", () => selection.collapse(offscreen.firstChild, 1), { once: true });
             editor.focus();
-            println(`Unpaintable caret (${property}) falls back to box: ${centered()}`);
+            println(`Unpaintable caret (${property}) falls back to box: ${boxTopIsVisible(editor)}`);
             if (property === "contentEditable")
                 offscreen.removeAttribute("contenteditable");
             else
@@ -56,6 +56,6 @@
         plain.hidden = false;
         scrollTo(0, 0);
         plain.focus();
-        println(`Plain focus still centers the box: ${Math.abs(plain.getBoundingClientRect().top + 3000 - innerHeight / 2) <= 1}`);
+        println(`Plain focus reveals the box's nearest edge: ${boxTopIsVisible(plain)}`);
     });
 </script>

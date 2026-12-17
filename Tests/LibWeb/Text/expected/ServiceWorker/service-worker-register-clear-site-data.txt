@@ -1,0 +1,2 @@
+AbortError
+registration removed: true

@@ -1086,7 +1086,7 @@ impl super::StyleEngine {
         RecordFont {
             metrics: inputs.map_or(base.metrics, |inputs| FfiFontMetrics {
                 font_size: inputs.font_size,
-                x_height: drive_font_metric(inputs.font_x_height),
+                x_height: f64::from(inputs.font_x_height),
                 cap_height: drive_font_metric(inputs.font_cap_height),
                 zero_advance: drive_font_metric(inputs.font_zero_advance),
                 line_height: CssPixels::from_raw(inputs.line_height_used_raw).to_double(),

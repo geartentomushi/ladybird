@@ -43,6 +43,7 @@ enum class ServiceWorkerJobType : u8 {
 enum class ServiceWorkerJobError : u8 {
     TypeError,
     SecurityError,
+    AbortError,
 };
 
 // https://w3c.github.io/ServiceWorker/#update-registration-state-algorithm

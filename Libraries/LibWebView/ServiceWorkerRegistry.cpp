@@ -1738,7 +1738,9 @@ void ServiceWorkerRegistry::fail_update(ServiceWorkerRecord& worker, ServiceWork
     terminate_service_worker(worker);
 
     auto job_queue = m_scope_to_job_queue_map.get(job_in_progress.job_queue_key);
+    VERIFY(job_queue.has_value() && !job_queue->is_empty());
     auto& job = *job_queue->first();
+    VERIFY(job.id == job_in_progress.job_id);
     auto* registration = registration_by_id(worker.registration_id);
 
     // 8. If script is null or Is Async Module with script's record, script's base URL, and « » is true, then:
@@ -3318,7 +3320,7 @@ void ServiceWorkerRegistry::try_clear_registration(Registration& registration)
 }
 
 // https://w3c.github.io/ServiceWorker/#clear-registration-algorithm
-void ServiceWorkerRegistry::clear_registration(Registration& registration)
+void ServiceWorkerRegistry::clear_registration(Registration& registration, Optional<ServiceWorkerJobError> error)
 {
     // NB: A job that waits for one of the registration's workers finishes once the registration is cleared. Terminating
     //     the worker does not finish the step it awaited.
@@ -3366,7 +3368,12 @@ void ServiceWorkerRegistry::clear_registration(Registration& registration)
 
     if (interrupted_job.has_value()) {
         auto job_queue = m_scope_to_job_queue_map.get(interrupted_job->job_queue_key);
-        finish_job(interrupted_job->job_queue_key, *job_queue->first());
+        VERIFY(job_queue.has_value() && !job_queue->is_empty());
+        auto& job = *job_queue->first();
+        VERIFY(job.id == interrupted_job->job_id);
+        if (error.has_value())
+            reject_job_promise(job, *error);
+        finish_job(interrupted_job->job_queue_key, job);
     }
 }
 
@@ -3748,7 +3755,7 @@ void ServiceWorkerRegistry::clear_registrations_for_testing(URL::Origin const& t
     m_cache_storage.remove_caches_of_partitions_matching([&](Partition const& partition) { return is_of_test(partition); });
 }
 
-void ServiceWorkerRegistry::clear_registrations_matching(Function<bool(Registration const&)> const& matches)
+void ServiceWorkerRegistry::clear_registrations_matching(Function<bool(Registration const&)> const& matches, Optional<ServiceWorkerJobError> error)
 {
     Vector<RegistrationKey> registration_keys;
     for (auto& [key, registration] : m_registration_map) {
@@ -3760,7 +3767,7 @@ void ServiceWorkerRegistry::clear_registrations_matching(Function<bool(Registrat
         if (!registration.has_value())
             continue;
         forget_stored_registration(**registration, KeepWorkersRunnable::No);
-        clear_registration(**registration);
+        clear_registration(**registration, error);
     }
 
     Vector<NonnullOwnPtr<Registration>> unregistered_registrations;
@@ -3771,7 +3778,7 @@ void ServiceWorkerRegistry::clear_registrations_matching(Function<bool(Registrat
             ++i;
     }
     for (auto& registration : unregistered_registrations)
-        clear_registration(*registration);
+        clear_registration(*registration, error);
 }
 
 void ServiceWorkerRegistry::clear_site_data_for_origin(URL::Origin const& origin, Utf16String const& top_level_site)
@@ -3791,7 +3798,33 @@ void ServiceWorkerRegistry::clear_site_data_for_origin(URL::Origin const& origin
         return true;
     });
 
-    clear_registrations_matching([&](Registration const& registration) { return matches(registration.key.partition); });
+    Vector<JobInProgress> fetching_updates;
+    m_ongoing_updates.remove_all_matching([&](OngoingUpdate& update) {
+        if (!matches(update.job_queue_key.partition))
+            return false;
+        update.script_fetch->cancel();
+        fetching_updates.append({ update.job_id, update.job_queue_key, update.newest_worker });
+        return true;
+    });
+    Vector<ServiceWorkerId> starting_workers;
+    for (auto const& [id, worker] : m_service_workers) {
+        if (worker->awaited_step == AwaitedStep::Start && matches(worker->partition))
+            starting_workers.append(id);
+    }
+
+    clear_registrations_matching([&](Registration const& registration) { return matches(registration.key.partition); }, ServiceWorkerJobError::AbortError);
+    for (auto const& update : fetching_updates) {
+        auto job_queue = m_scope_to_job_queue_map.get(update.job_queue_key);
+        VERIFY(job_queue.has_value() && !job_queue->is_empty());
+        auto& job = *job_queue->first();
+        VERIFY(job.id == update.job_id);
+        reject_job_promise(job, ServiceWorkerJobError::AbortError);
+        finish_job(update.job_queue_key, job);
+    }
+    for (auto id : starting_workers) {
+        if (auto worker = m_service_workers.get(id); worker.has_value())
+            fail_update(**worker, ServiceWorkerJobError::AbortError);
+    }
     m_cache_storage.remove_caches_of_partitions_matching(matches);
     for (auto worker : detached_workers)
         forget_service_worker_if_unused(worker);

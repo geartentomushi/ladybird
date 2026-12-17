@@ -74,7 +74,11 @@ unsafe extern "C" {
         settings_object: *mut c_void,
         request: *mut c_void,
         process_response_consume_body: *mut c_void,
+        synchronous: bool,
     ) -> *mut c_void;
+
+    fn web_html_link_element_can_apply_preload_synchronously(link: *mut c_void, request: *mut c_void) -> bool;
+    fn web_html_link_element_wait_for_fetch(link: *mut c_void, fetch_generation: u64);
 
     /// Sets the controller of the fetch that the link element stops when it fetches again, which can be null.
     fn web_html_link_element_set_fetch_controller(link: *mut c_void, controller: *mut c_void);
@@ -100,6 +104,7 @@ unsafe extern "C" {
         response: *mut c_void,
         origin_clean: bool,
         body_bytes: *const ImmutableBytes,
+        synchronous: bool,
     );
 
     /// Resolves the host of the URL, if there is a ResourceLoader.
@@ -294,6 +299,7 @@ fn fetch(
     settings_object: &CppEnvironmentSettingsObject,
     request: &CppRequest,
     process_response_consume_body: ProcessResponseConsumeBody,
+    synchronous: bool,
 ) -> CppFetchController {
     let steps = PROCESS_RESPONSE_CONSUME_BODY_CLASS.allocate(vm, |_| process_response_consume_body);
     // SAFETY: The settings object, the request and the cell are live, and LibWeb returns a live fetch controller.
@@ -302,6 +308,7 @@ fn fetch(
             settings_object.as_ptr(),
             request.as_ptr(),
             steps.as_ptr().cast(),
+            synchronous,
         ))
     }
 }
@@ -439,17 +446,20 @@ struct DefaultFetch {
     fetch_generation: u64,
     #[gc(untraced)]
     request_url: Url,
+    #[gc(untraced)]
+    synchronous: bool,
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn web_html_link_element_default_fetch_and_process_the_linked_resource(
     el: &LentCppCell<cpp_class::Element>,
+    promoting_preload: bool,
 ) {
-    default_fetch_and_process_the_linked_resource(el.vm(), &CppElement::from_lent(el));
+    default_fetch_and_process_the_linked_resource(el.vm(), &CppElement::from_lent(el), promoting_preload);
 }
 
 /// https://html.spec.whatwg.org/multipage/semantics.html#default-fetch-and-process-the-linked-resource
-fn default_fetch_and_process_the_linked_resource(vm: &Vm, el: &CppElement) {
+fn default_fetch_and_process_the_linked_resource(vm: &Vm, el: &CppElement, promoting_preload: bool) {
     // 1. Let options be the result of creating link options from el.
     let options = create_link_options_from_element(el);
 
@@ -479,12 +489,17 @@ fn default_fetch_and_process_the_linked_resource(vm: &Vm, el: &CppElement) {
     // 6. Fetch request with processResponseConsumeBody set to the following steps given response response and null,
     //    failure, or a byte sequence bodyBytes:
     // NB: DefaultFetch::process_response() runs these steps.
+    // SAFETY: The element and request are live.
+    let synchronous = promoting_preload
+        && unsafe { web_html_link_element_can_apply_preload_synchronously(el.as_ptr(), request.as_ptr()) };
+    let fetch_generation = fetch_generation_of(el);
     let steps = ProcessResponseConsumeBody::Default(DefaultFetch {
         element: el.clone(),
-        fetch_generation: fetch_generation_of(el),
+        fetch_generation,
         request_url: request.parsed_url(),
+        synchronous,
     });
-    let controller = fetch(vm, &el.relevant_settings_object(), &request, steps);
+    let controller = fetch(vm, &el.relevant_settings_object(), &request, steps, synchronous);
     set_fetch_controller(el, Some(&controller));
 
     // AD-HOC: A stopped fetch, such as one of a document that was stopped, never processes its response. Stop blocking
@@ -497,6 +512,11 @@ fn default_fetch_and_process_the_linked_resource(vm: &Vm, el: &CppElement) {
         // SAFETY: The element is live.
         unsafe { web_html_link_element_stop_blocking_on_style_sheet(el.as_ptr()) };
     });
+
+    if synchronous {
+        // SAFETY: The element is live.
+        unsafe { web_html_link_element_wait_for_fetch(el.as_ptr(), fetch_generation) };
+    }
 }
 
 impl DefaultFetch {
@@ -542,6 +562,7 @@ impl DefaultFetch {
                 response.as_ptr(),
                 origin_clean,
                 successful_body_bytes,
+                self.synchronous,
             );
         }
     }
@@ -758,7 +779,13 @@ pub extern "C" fn web_html_link_element_fetch_and_process_the_linked_prefetch_re
     // 7. The user agent should fetch request, with processResponseConsumeBody set to processPrefetchResponse. User
     //    agents may delay the fetching of request to prioritize other requests that are necessary for the current
     //    document.
-    let controller = fetch(vm, &el.relevant_settings_object(), &request, process_prefetch_response);
+    let controller = fetch(
+        vm,
+        &el.relevant_settings_object(),
+        &request,
+        process_prefetch_response,
+        false,
+    );
     set_fetch_controller(&el, Some(&controller));
 }
 
@@ -912,7 +939,7 @@ fn preload(vm: &Vm, options: &mut LinkProcessingOptions, process_response: Optio
         process_response,
         entry: entry.clone(),
     });
-    let controller = fetch(vm, &options.environment, &request, steps);
+    let controller = fetch(vm, &options.environment, &request, steps, false);
     entry.set_controller(&controller);
 
     // AD-HOC: A stopped preload cancels its entry, so no consumer waits for a response that may never come.

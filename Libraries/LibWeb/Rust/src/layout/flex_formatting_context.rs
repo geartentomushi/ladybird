@@ -3538,8 +3538,10 @@ impl<'pass> FlexFormattingContext<'pass> {
                 .collect();
             let mut low_distances: [Option<CssPixels>; 2] = [None, None];
             let mut high_distances: [Option<CssPixels>; 2] = [None, None];
+            let mut has_last_baseline = [false; 2];
             for &(index, end_group, baseline) in &participants {
                 let group = usize::from(end_group);
+                has_last_baseline[group] |= self.item_aligns_by_last_baseline(index);
                 let from_high = self.flex_items[index].outer_cross_size() - baseline;
                 low_distances[group] = Some(low_distances[group].map_or(baseline, |low| low.max(baseline)));
                 high_distances[group] = Some(high_distances[group].map_or(from_high, |high| high.max(from_high)));
@@ -3549,7 +3551,12 @@ impl<'pass> FlexFormattingContext<'pass> {
             for (index, end_group, baseline) in participants {
                 let group = usize::from(end_group);
                 let shared_baseline = if end_group {
-                    (line_cross_size - high_distances[group].unwrap()).max(low_distances[group].unwrap())
+                    let from_end = line_cross_size - high_distances[group].unwrap();
+                    if has_last_baseline[group] && !self.run.pass.frame.vertical_axis_is_reversed() {
+                        from_end.max(low_distances[group].unwrap())
+                    } else {
+                        from_end
+                    }
                 } else if reverse_first_group {
                     // Until line sizing accounts for baseline groups, keep an oversized group from
                     // overflowing the line's low edge.

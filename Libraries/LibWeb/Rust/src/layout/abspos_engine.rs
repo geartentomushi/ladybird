@@ -4737,6 +4737,7 @@ impl<'pass> AbsposEngine<'pass> {
         let hidden_by_position_visibility = anchor_style.position_visibility_no_overflow
             && !anchor_style.position_visibility_always
             && !self.margin_box_is_within_inset_modified_containing_block(node, &inputs, &metrics, used_insets, None);
+        used_insets = self.restore_stretched_insets(node, &inputs, used_insets);
         // https://drafts.csswg.org/css-anchor-position-1/#position-area
         // The used value of any auto inset properties and auto margin properties resolves to 0.
         // https://drafts.csswg.org/css-anchor-position-1/#anchor-center

@@ -485,11 +485,6 @@ pub extern "C" fn render_state_begin_svg_shape_batch(host: &DocumentHost) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn render_state_svg_shape_index_bytes(host: &DocumentHost) -> usize {
-    host.svg_shape_indexes.borrow().bytes()
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn render_state_svg_shape_index_work_counts(
     host: &DocumentHost,
     alpha_scans: &mut usize,

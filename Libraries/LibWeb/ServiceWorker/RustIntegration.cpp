@@ -351,7 +351,7 @@ void service_worker_job_settled(ServiceWorkerRequestId request_id, ServiceWorker
             web_rust_service_worker_job_settled(request_id, 1, nullptr, value);
         },
         [&](ServiceWorkerJobError error) {
-            web_rust_service_worker_job_settled(request_id, error == ServiceWorkerJobError::TypeError ? 2 : 3, nullptr, false);
+            web_rust_service_worker_job_settled(request_id, 2 + to_underlying(error), nullptr, false);
         });
 }
 

@@ -127,7 +127,7 @@ pub unsafe extern "C" fn web_rust_service_worker_container_of_service_worker_cli
 }
 
 /// The job of a request of this process settled. `kind` is 0 for a registration, which `registration` lends, 1 for
-/// the boolean, 2 for a TypeError and 3 for a "SecurityError" DOMException.
+/// the boolean, 2 for a TypeError, 3 for a "SecurityError" DOMException, and 4 for an "AbortError" DOMException.
 ///
 /// # Safety
 ///
@@ -146,6 +146,7 @@ pub unsafe extern "C" fn web_rust_service_worker_job_settled(
         1 => ServiceWorkerJobResult::Boolean(boolean),
         2 => ServiceWorkerJobResult::TypeError,
         3 => ServiceWorkerJobResult::SecurityError,
+        4 => ServiceWorkerJobResult::AbortError,
         _ => unreachable!("C++ passes a kind of job result"),
     };
     service_worker_job_settled(vm, request_id, result);

@@ -565,9 +565,8 @@ void StyleEngineFFI::web_css_republish_context_of_moved_subtree(DOM::Node const*
             StyleEngineFFI::style_engine_record_element_facts(descendant, StyleEngineFFI::ELEMENT_FACTS_ADJUSTMENT | StyleEngineFFI::ELEMENT_FACTS_BOX_KIND);
             style_engine.record_derived_element_style_input_change(descendant->style_node_id(), StyleEngine::RecomputeStyle);
         }
-        // A table cell's hints come from the table it is now under.
-        if (auto* descendant = as_if<DOM::Element>(node); descendant && descendant->namespace_uri() == Namespace::HTML && descendant->style_node_id() != no_style_node
-            && first_is_one_of(descendant->local_name(), HTML::TagNames::td, HTML::TagNames::th))
+        // Table parts take hints from the table they are now under.
+        if (auto* descendant = as_if<DOM::Element>(node); descendant && descendant->style_node_id() != no_style_node && can_take_table_rules_hint(*descendant))
             republish_presentational_hints(*descendant);
         return TraversalDecision::Continue;
     });

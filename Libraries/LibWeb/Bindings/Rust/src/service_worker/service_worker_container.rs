@@ -300,6 +300,7 @@ pub(crate) enum ServiceWorkerJobResult {
     Boolean(bool),
     TypeError,
     SecurityError,
+    AbortError,
 }
 
 #[derive(Trace)]
@@ -790,6 +791,13 @@ pub(crate) fn service_worker_job_settled(vm: &Vm, request_id: u64, result: Servi
                 Exception::Dom(
                     "SecurityError",
                     Utf16String::from_utf8("Service worker registration is not allowed"),
+                ),
+            ),
+            ServiceWorkerJobResult::AbortError => settlement.promise.reject_with_exception(
+                vm,
+                Exception::Dom(
+                    "AbortError",
+                    Utf16String::from_utf8("Service worker registration was cleared"),
                 ),
             ),
         });

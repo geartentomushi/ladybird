@@ -643,57 +643,6 @@ pub extern "C" fn layout_script_viewport_scrollbar_size(
     });
 }
 
-/// Whether the box or one of its ancestors is sticky positioned, which moves the box by an offset that depends on the
-/// scroll position.
-#[unsafe(no_mangle)]
-pub extern "C" fn layout_script_has_sticky_positioned_inclusive_ancestor(
-    host: &DocumentHost,
-    slot: NodeSlotId,
-) -> bool {
-    read_rows(host, |arena| {
-        let mut node = slot;
-        while let Some(row) = arena.node(node) {
-            if let Some(style) = row.style()
-                && crate::painting::style_queries::is_sticky_position(style)
-            {
-                return true;
-            }
-            node = row.parent;
-        }
-        false
-    })
-}
-
-/// The offset by which sticky positioning moves the box, as the sum of the offsets of the sticky positioned box and
-/// its sticky positioned ancestors.
-#[unsafe(no_mangle)]
-pub extern "C" fn layout_script_accumulated_sticky_offset(
-    host: &DocumentHost,
-    slot: NodeSlotId,
-    viewport_mapping: FfiViewportMapping<'_>,
-    out: &mut FfiCssPixelPoint,
-) {
-    let viewport_mapping = viewport_mapping.resolve();
-    *out = read_rows(host, |arena| viewport_mapping.mapping().sticky_offset(arena, slot)).into();
-}
-
-/// The offset by which scrolling, sticky positioning and anchor scroll shifts move the box, without its transforms.
-#[unsafe(no_mangle)]
-pub extern "C" fn layout_script_offset_to_viewport_ignoring_transforms(
-    host: &DocumentHost,
-    slot: NodeSlotId,
-    viewport_mapping: FfiViewportMapping<'_>,
-    out: &mut FfiCssPixelPoint,
-) {
-    let viewport_mapping = viewport_mapping.resolve();
-    *out = read_rows(host, |arena| {
-        viewport_mapping
-            .mapping()
-            .offset_to_viewport_ignoring_transforms(arena, slot)
-    })
-    .into();
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn layout_script_paintable_absolute_border_box_rect(
     host: &DocumentHost,

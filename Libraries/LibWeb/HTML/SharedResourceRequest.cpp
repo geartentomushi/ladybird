@@ -27,6 +27,7 @@
 #include <LibWeb/SVG/SVGDecodedImageData.h>
 #include <LibWebCommon/Fetch/Infrastructure/HTTP/MIME.h>
 #include <LibWebCommon/Fetch/Infrastructure/HTTP/Statuses.h>
+#include <LibWebCommon/HTML/PolicyContainers.h>
 #include <LibWebCommon/MimeSniff/Resource.h>
 
 namespace Web::HTML {
@@ -142,8 +143,76 @@ void SharedResourceRequest::touch_memory_cache_entry()
 
 void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::Request> request)
 {
-    auto& settings_object = HTML::relevant_settings_object(document());
     VERIFY(needs_fetching());
+    web_rust_shared_resource_request_will_fetch(this);
+    start_fetch(move(request));
+}
+
+void SharedResourceRequest::fetch_stylesheet_image(NonnullRefPtr<Fetch::Infrastructure::Request> request)
+{
+    VERIFY(needs_fetching());
+    auto policy_container = document().policy_container();
+    auto& resource = *facts().resource;
+    resource.shares_across_orientations = policy_container->csp_list.policies().is_empty()
+        && policy_container->integrity_policy.is_empty()
+        && policy_container->report_only_integrity_policy.is_empty();
+    web_rust_shared_resource_request_will_fetch(this);
+    if (resource.shares_across_orientations) {
+        auto other_key = key();
+        other_key.apply_image_orientation = !other_key.apply_image_orientation;
+        auto other = document().shared_resource_requests().get(other_key).value_or(nullptr);
+        if (other && other->facts().resource->shares_across_orientations
+            && (other->is_fetching() || other->facts().state == State::Finished)) {
+            reuse_fetch_from(*other, move(request));
+            return;
+        }
+    }
+    start_fetch(move(request));
+}
+
+void SharedResourceRequest::reuse_fetch_from(SharedResourceRequest& other, NonnullRefPtr<Fetch::Infrastructure::Request> request)
+{
+    auto finished = GC::create_function(GC::Heap::the(), GC::captures(GC::Weak { *this }, GC::Weak { other }, request), [](auto& weak_this, auto& weak_other, auto& request) {
+        if (auto self = weak_this.ptr()) {
+            if (auto source = weak_other.ptr(); source && source->facts().resource->shares_across_orientations)
+                self->finish_reusing_fetch_from(*source);
+            else
+                self->start_fetch(request);
+        }
+    });
+    auto failed = GC::create_function(GC::Heap::the(), GC::captures(GC::Weak { *this }, move(request)), [](auto& weak_this, auto& request) {
+        if (auto self = weak_this.ptr())
+            self->start_fetch(request);
+    });
+    auto stopped = GC::create_function(GC::Heap::the(), GC::captures(GC::Weak { *this }), [](auto& weak_this) {
+        if (auto self = weak_this.ptr())
+            self->handle_stopped_fetch();
+    });
+    (void)other.add_removable_callbacks(finished, failed, stopped, DelaysLoadEvent::No);
+}
+
+void SharedResourceRequest::finish_reusing_fetch_from(SharedResourceRequest& other)
+{
+    auto& source = *other.facts().resource;
+    facts().resource->image_mime_type = source.image_mime_type;
+    if (!source.encoded_response.is_empty()) {
+        facts().resource->shares_across_orientations = false;
+        auto encoded_response = ByteBuffer::copy(source.encoded_response.bytes());
+        if (encoded_response.is_error()) {
+            handle_failed_fetch();
+            return;
+        }
+        begin_rendering_pending_operation(rendering_pending_operation_token(*this), document(), RenderingPendingReason::ImageDecodes);
+        decode_bitmap(encoded_response.release_value(), false, source.response_origin);
+        return;
+    }
+    VERIFY(other.image_data());
+    web_rust_shared_resource_request_did_load(this, other.image_data().ptr());
+}
+
+void SharedResourceRequest::start_fetch(NonnullRefPtr<Fetch::Infrastructure::Request> request)
+{
+    auto& settings_object = HTML::relevant_settings_object(document());
 
     if (!ResourceLoader::is_initialized()) {
         handle_failed_fetch();
@@ -203,8 +272,6 @@ void SharedResourceRequest::fetch_resource(NonnullRefPtr<Fetch::Infrastructure::
 
         response->body()->fully_read(settings_object, process_body, process_body_error, GC::Ref { settings_object });
     });
-
-    web_rust_shared_resource_request_will_fetch(this);
 
     auto fetch_controller = Fetch::Fetching::fetch(
         settings_object,
@@ -286,6 +353,19 @@ void SharedResourceRequest::handle_successful_fetch(URL::URL const& url_string, 
     if (auto sniffed_type = MimeSniff::Resource::sniff(data, { .sniffing_context = MimeSniff::SniffingContext::Image }); sniffed_type.is_image())
         facts().resource->image_mime_type = sniffed_type.essence();
 
+    if (facts().resource->shares_across_orientations && !image_data_is_cors_cross_origin) {
+        auto copy = ByteBuffer::copy(data.bytes());
+        if (copy.is_error())
+            facts().resource->shares_across_orientations = false;
+        else
+            facts().resource->encoded_response = copy.release_value();
+        facts().resource->response_origin = response_origin;
+    }
+    decode_bitmap(move(data), image_data_is_cors_cross_origin, move(response_origin));
+}
+
+void SharedResourceRequest::decode_bitmap(ByteBuffer data, bool image_data_is_cors_cross_origin, Optional<URL::Origin> response_origin)
+{
     // NB: Nothing tells the document of an SVG image how large it draws its images, so they are decoded at full size.
     bool may_decode_at_reduced_sizes = !document().is_decoded_svg();
     auto ideal_size = may_decode_at_reduced_sizes ? ideal_size_for_first_decode_in(document()) : Optional<Gfx::IntSize> {};
@@ -326,6 +406,7 @@ void SharedResourceRequest::handle_successful_fetch(URL::URL const& url_string, 
 
 void SharedResourceRequest::handle_failed_fetch()
 {
+    facts().resource->encoded_response = {};
     web_rust_shared_resource_request_did_fail(this);
 }
 
