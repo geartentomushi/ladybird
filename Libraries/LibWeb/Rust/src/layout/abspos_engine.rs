@@ -4946,16 +4946,13 @@ impl<'pass> AbsposEngine<'pass> {
         // 1. Let current styles be the current used styles of abspos, as derived from the computed base style (which
         //    might be the result of earlier fallback).
         // NB: A choice whose @position-try rule changed since is no longer one the box can be laid out with.
+        let valid_choice = |choice: &abspos_inputs::PositionOptionChoice| {
+            entry_of(choice.option).map_or(crate::css::style::position_try::PositionTryRuleID::NONE, |(_, rule)| {
+                rule
+            }) == choice.rule
+        };
         let index_of_choice = |choice: Option<abspos_inputs::PositionOptionChoice>| {
-            let option = choice
-                .filter(|choice| {
-                    entry_of(choice.option)
-                        .map_or(crate::css::style::position_try::PositionTryRuleID::NONE, |(_, rule)| {
-                            rule
-                        })
-                        == choice.rule
-                })
-                .map_or(0, |choice| choice.option);
+            let option = choice.filter(valid_choice).map_or(0, |choice| choice.option);
             options
                 .iter()
                 .position(|&option_in_list| option_in_list == option && option_style(option).is_some())
@@ -4970,7 +4967,8 @@ impl<'pass> AbsposEngine<'pass> {
                 .position_option_in_use(node)
                 .or_else(|| arena.last_successful_position_option(node)),
         );
-        let last_successful = index_of_choice(arena.last_successful_position_option(node));
+        let last_successful_option = arena.last_successful_position_option(node).filter(valid_choice);
+        let last_successful = index_of_choice(last_successful_option);
         let choice_of = |option: u32| abspos_inputs::PositionOptionChoice {
             option,
             rule: entry_of(option).map_or(crate::css::style::position_try::PositionTryRuleID::NONE, |(_, rule)| {
@@ -4987,9 +4985,8 @@ impl<'pass> AbsposEngine<'pass> {
             })
         };
         // NB: The box determines its position fallback styles only where it overflows with its current styles.
-        // INTEROP: Other browsers take the first option of a list that position-try-order sorted that fits, even
-        //          where the base styles fit too.
-        let chosen = if anchor.has_position_try_order {
+        // INTEROP: Start with the first fitting sorted option if no option has succeeded yet.
+        let chosen = if anchor.has_position_try_order && last_successful_option.is_none() {
             (0..options.len()).find(|&index| fits(index)).unwrap_or(last_successful)
         } else if fits(current) {
             current

@@ -1091,6 +1091,7 @@ Status tags:
 - **Issue**: An anchored popup could move outside its containing box when scrolling, even when a different position would still fit.
 - **Why it existed**: Scrolling moved the popup visually without rechecking its position against the available space.
 - **Fix**: Recheck position options against the scrolled anchor geometry and keep the current option when it still fits.
+- **Sync regression coverage**: `anchor-fallback-scroll-order-and-visible-overflow.html` verifies that a successful fallback remains in use while it still fits, even when `position-try-order` would now prefer another option.
 
 ### [PR #217](https://github.com/geartentomushi/ladybird/pull/217) — Keep anchors available inside columns *(Active)*
 - **Issue**: An absolutely positioned box inside a column could lose its anchor's position and size.
