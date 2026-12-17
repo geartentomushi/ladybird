@@ -208,6 +208,28 @@ class NightlyRegressionsTest(unittest.TestCase):
                     expected.add(known)
                 self.assertEqual({entry["test"] for entry in candidates}, expected)
 
+    def test_deliberate_upstream_changes_exclude_only_specific_subtests(self):
+        path = "/domparsing/DOMParser-parseFromString-xml.html"
+        known = {
+            json.dumps(["", path, f"XMLDocument interface for {parsed} parsed document with type {mime_type}"])
+            for parsed in ("correctly", "incorrectly")
+            for mime_type in ("application/xhtml+xml", "application/xml", "image/svg+xml", "text/xml")
+        }
+        known.add(
+            json.dumps(
+                [
+                    "",
+                    "/third_party/test262/test/language/identifier-resolution/assign-to-global-undefined.test262.strict.html",
+                    "Test",
+                ]
+            )
+        )
+        sibling = json.dumps(["", path, "DOMParser error document content"])
+        previous = dict.fromkeys(known | {sibling}, "PASS")
+        current = dict.fromkeys(previous, "FAIL")
+        candidates, _ = wpt_candidates(previous, current, "", {})
+        self.assertEqual({entry["test"] for entry in candidates}, {sibling})
+
     def test_known_flaky_wpt_timeout_only_excludes_the_matching_file_result(self):
         for path in (
             "/navigation-timing/prefetch-transfer-size-executor.html",

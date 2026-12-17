@@ -39,6 +39,27 @@ WPT_KNOWN_SUBTEST_FAILURES = {
             "mediaDevices.enumerateDevices() is working - after video capture",
         ]
     ),
+    # Upstream a2d112bc2f1 deliberately returns XMLDocument for XML MIME types.
+    # https://github.com/whatwg/html/issues/11372
+    *(
+        json.dumps(
+            [
+                "",
+                "/domparsing/DOMParser-parseFromString-xml.html",
+                f"XMLDocument interface for {parsed} parsed document with type {mime_type}",
+            ]
+        )
+        for parsed in ("correctly", "incorrectly")
+        for mime_type in ("application/xhtml+xml", "application/xml", "image/svg+xml", "text/xml")
+    ),
+    # Upstream b04cc3b238e deliberately allows this assignment for web compatibility.
+    json.dumps(
+        [
+            "",
+            "/third_party/test262/test/language/identifier-resolution/assign-to-global-undefined.test262.strict.html",
+            "Test",
+        ]
+    ),
 }
 WptRerun = Callable[[str, str, float], dict[str, str]]
 SITE_BASELINE_STATUSES = {
