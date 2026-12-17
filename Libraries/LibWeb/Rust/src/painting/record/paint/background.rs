@@ -805,7 +805,26 @@ fn paint_background_layers<O: Observer>(
             recorder.recorder.finish_mask_content(group, effect, mask.rect);
             let context = recorder.recorder.accumulated_visual_context();
             recorder.with_context(ContextRef { effect, ..context }, |recorder| {
-                recorder.record_with_inline_clips(&layer_inline_clips, |recorder| paint_layer(recorder, false));
+                if let Some(mut context) = recorder
+                    .source
+                    .with_paintable_visual_context_node_handles(paintable, |handles| {
+                        handles.background_context(inputs.part, layer.attachment, layer.clip)
+                    })
+                {
+                    context.effect = effect;
+                    paint_attached_image_layer(
+                        recorder,
+                        paintable,
+                        inputs,
+                        layer,
+                        context,
+                        css_clip_rect,
+                        clip_rect,
+                        blend,
+                    );
+                } else {
+                    recorder.record_with_inline_clips(&layer_inline_clips, |recorder| paint_layer(recorder, true));
+                }
             });
         } else if text_mask.is_some() || border_mask.is_some() {
             paint_masked_background_part(
