@@ -7,6 +7,11 @@ Status tags:
 - **Partially superseded** — upstream covers part of the original fix; the entry lists the remaining fork behavior.
 - **Fixed upstream / Superseded** — upstream later landed its own fix or full implementation; our fork-only code was dropped during sync (regression tests kept where useful).
 
+### Fork sync follow-up — Restore navigation on sites that crash in LibJS *(Active)*
+- **Issue**: CapCut, Chaturbate and Telekom could crash the renderer while running JavaScript after the upstream sync.
+- **Fix**: temporary revert of upstream [`5669e9c4c98`](https://github.com/LadybirdBrowser/ladybird/commit/5669e9c4c98e1303f97302e0843eb5c6bbc78789) until upstream fixes it.
+- **Verification**: CapCut loaded 8/8 times on the parent commit and crashed 8/8 times on the reverted commit. All three sites loaded 8/8 times on the sync branch with the revert applied.
+
 ### [PR #300](https://github.com/geartentomushi/ladybird/pull/300) — Give form submissions priority over javascript: URL results *(Active)*
 - **Issue**: When a `javascript:` URL submitted a form and returned HTML, the frame could load that HTML before the form response.
 - **Why it existed**: Scheduling the form submission canceled queued `javascript:` URLs but missed the one already running.
