@@ -143,6 +143,7 @@ Status tags:
 - **Why it existed**: The `Clients` interface and `claim()` algorithm were missing from `LibWeb/ServiceWorker`.
 - **Upstream**: `2100a034daf` adds Rust-backed `Clients`; `979f8023037` implements claiming clients through the Hub.
 
+- **Sync regression coverage**: The [Install algorithm's `installFailed` branch](https://w3c.github.io/ServiceWorker/#installation-algorithm) runs Update Worker State with "redundant", then Update Registration State with "installing" and null. Exact upstream, Chrome 159, and Firefox 162 all report `registration.installing === null` in `service-worker-lifecycle.html`. The fixture still checks the full lifecycle and failed registration lookup.
 ### Report Resource Timing for service worker responses *(Active; PR pending)*
 - **Issue**: Responses from `respondWith()` could report zero body sizes and connection timestamps that did not match `fetchStart`.
 - **Why it existed**: The outer fetch did not measure the body returned by the service worker, and Resource Timing returned zero when the outer fetch had no connection.

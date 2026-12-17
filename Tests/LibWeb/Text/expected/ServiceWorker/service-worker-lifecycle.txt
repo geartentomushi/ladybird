@@ -16,7 +16,7 @@ skip-waiting: getRegistration() finds it: true
 failed-install: resolved with a ServiceWorkerRegistration: true
 failed-install: installing worker's script URL matches: true
 failed-install: states: installing -> redundant
-failed-install: active worker: false, installing: [object ServiceWorker], waiting: null
+failed-install: active worker: false, installing: null, waiting: null
 failed-install: getRegistration() finds it: false
 throwing-script: rejected with TypeError
 throwing-script: getRegistration() after: undefined
