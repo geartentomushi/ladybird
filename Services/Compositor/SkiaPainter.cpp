@@ -12,6 +12,7 @@
 #include <AK/Time.h>
 #include <AK/Vector.h>
 #include <core/SkBitmap.h>
+#include <core/SkBlender.h>
 #include <core/SkBlurTypes.h>
 #include <core/SkCanvas.h>
 #include <core/SkColorFilter.h>
@@ -1572,6 +1573,21 @@ void SkiaPainter::push_transform(Gfx::AffineTransform const& transform)
     canvas.concat(to_skia_matrix(transform));
 }
 
+static sk_sp<SkBlender> masked_backdrop_source_over_blender()
+{
+    // Use the same rounding whether or not a rounded clip prevents the packed source-over blitter.
+    static auto* blender = [] {
+        auto result = SkRuntimeEffect::MakeForBlender(SkString(R"(
+            half4 main(half4 source, half4 destination) {
+                return source + destination * (1.0 - source.a);
+            }
+        )"));
+        VERIFY(result.effect);
+        return result.effect->makeBlender(nullptr).release();
+    }();
+    return sk_ref_sp(blender);
+}
+
 // https://drafts.fxtf.org/filter-effects-2/#BackdropFilterProperty
 // Skia reads a layer's backdrop from the layer's parent, so the filtered backdrop has to become the
 // layer's initial content here, where the layer is opened. The canvas clip is not narrowed to the
@@ -1639,6 +1655,8 @@ void SkiaPainter::push_layer(ReplayLayer const& layer)
         return;
     }
 
+    if (layer.is_masked && layer.blend_mode == Gfx::CompositingAndBlendingOperator::Normal)
+        paint.setBlender(masked_backdrop_source_over_blender());
     canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &paint, backdrop_image_filter(layer, true).get(), 0));
 }
 
