@@ -1339,7 +1339,7 @@ Status tags:
 - **Issue**: Style queries could match distinct unregistered custom-property values such as `100.00` and `100` or `a   b` and `a b`.
 - **Why it existed**: The equality check normalized numeric tokens and collapsed whitespace.
 - **Upstream**: `ad3675557c0` compares unregistered custom properties by their computed text, including after substitution. [CSS Conditional 5 §6.2](https://drafts.csswg.org/css-conditional-5/#style-container) compares the property's computed value with the query value computed against the same container. [CSS Variables 1 §4.1](https://drafts.csswg.org/css-variables-1/#serializing-custom-props) preserves authored numeric spelling in the computed text after replacing `var()`.
-- **Retained behavior**: For container queries against literal values, compare authored tokens, including numeric spelling and internal whitespace.
+- **Retained behavior**: For container queries against literal values, compare authored tokens, including numeric spelling and internal whitespace. Preserve the authored declaration text for `if()` so that style conditions can also compare the original spelling and spacing (`6f991695e0f`).
 - **Sync regression coverage**: `style-query-inherited-spelling.html` now expects an inherited `var()` substitution of `1.0` not to match `1`, as observed in Chrome 159 and Firefox 162. The two literal inheritance assertions are unchanged.
 
 ### [PR #78](https://github.com/geartentomushi/ladybird/pull/78) — Resolve `attr()` against the container in style queries *(Active)*
