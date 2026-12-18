@@ -4427,9 +4427,10 @@ impl<'pass> GridFormattingContext<'pass> {
                     return None;
                 }
                 let display = self.item_facts(item).display();
-                let baseline = if self.grid_item_is_column_only_subgrid(item)
-                    || display.is_flex_inside()
-                    || display.is_grid_inside()
+                let baseline = if !self.item_establishes_orthogonal_flow(item)
+                    && (self.grid_item_is_column_only_subgrid(item)
+                        || display.is_flex_inside()
+                        || display.is_grid_inside())
                 {
                     self.item_row_baseline_for_track_sizing(item, set)
                 } else {
@@ -6625,7 +6626,8 @@ impl<'pass> GridFormattingContext<'pass> {
                     sizing_context::SizedBox::new(item.box_, &metrics),
                     probe_inline_size,
                 );
-                let used_size = self.block_size_contribution_with_aspect_ratio_minimum(item, Axis::Row, transferred_size);
+                let used_size =
+                    self.block_size_contribution_with_aspect_ratio_minimum(item, Axis::Row, transferred_size);
                 metrics.set_content_block_size(self.clamp_to_block_size_limits(item, used_size));
                 metrics.has_definite_block_size = true;
                 Some(self.clamp_to_block_size_limits(item, transferred_size))
