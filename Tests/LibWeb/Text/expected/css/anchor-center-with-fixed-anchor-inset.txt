@@ -1,0 +1,3 @@
+Document scroll: 70
+In-flow anchor top: 80
+Target ends at fixed boundary: true

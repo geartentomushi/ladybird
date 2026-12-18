@@ -1762,14 +1762,19 @@ impl AbsposEngine<'_> {
     }
 
     fn nearest_scroll_container_ancestor(&self, node: Node) -> Node {
+        let mut contained = node;
         let mut ancestor = self.placement_containing_block(node);
         while !ancestor.is_invalid() {
+            if self.facts(ancestor).is_viewport() && self.facts(contained).is_fixed_position() {
+                break;
+            }
             if self.facts(ancestor).is_scroll_container() {
                 return ancestor;
             }
             if ancestor == self.state.root() {
                 break;
             }
+            contained = ancestor;
             ancestor = self.placement_containing_block(ancestor);
         }
         NodeSlotId::INVALID

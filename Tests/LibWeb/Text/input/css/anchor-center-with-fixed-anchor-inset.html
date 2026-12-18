@@ -1,0 +1,28 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    body { margin: 0; min-height: 200vh; }
+    #anchor { anchor-name: --anchor; margin-top: 150px; height: 20px; }
+    #boundary { anchor-name: --boundary; position: fixed; top: 90px; width: 20px; height: 20px; }
+    #target {
+        position: fixed;
+        position-anchor: --anchor;
+        align-self: anchor-center;
+        bottom: anchor(--boundary top);
+        left: 0;
+        height: 50px;
+        width: 20px;
+    }
+</style>
+<div id="anchor"></div>
+<div id="boundary"></div>
+<div id="target" hidden></div>
+<script>
+    test(() => {
+        scrollTo(0, 70);
+        target.hidden = false;
+        println(`Document scroll: ${scrollY}`);
+        println(`In-flow anchor top: ${anchor.getBoundingClientRect().top}`);
+        println(`Target ends at fixed boundary: ${target.getBoundingClientRect().bottom === boundary.getBoundingClientRect().top}`);
+    });
+</script>
