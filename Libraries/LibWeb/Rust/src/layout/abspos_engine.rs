@@ -1762,14 +1762,19 @@ impl AbsposEngine<'_> {
     }
 
     fn nearest_scroll_container_ancestor(&self, node: Node) -> Node {
+        let mut contained = node;
         let mut ancestor = self.placement_containing_block(node);
         while !ancestor.is_invalid() {
+            if self.facts(ancestor).is_viewport() && self.facts(contained).is_fixed_position() {
+                break;
+            }
             if self.facts(ancestor).is_scroll_container() {
                 return ancestor;
             }
             if ancestor == self.state.root() {
                 break;
             }
+            contained = ancestor;
             ancestor = self.placement_containing_block(ancestor);
         }
         NodeSlotId::INVALID
@@ -1868,6 +1873,42 @@ impl AbsposEngine<'_> {
     /// The sum of the scroll offsets of the scroll container ancestors of `anchor_box`, up to but not including the
     /// containing block of `positioned_box`, in the axes of the frame.
     fn anchor_scroll_offset(&self, anchor_box: Node, positioned_box: Node) -> CssPixelPoint {
+        let mut anchor = anchor_box;
+        let mut positioned = positioned_box;
+        let mut inline = true;
+        let mut block = true;
+        let mut offset = CssPixelPoint::default();
+        let mut visited = Vec::new();
+        while !visited.contains(&anchor) && visited.len() < 32 {
+            visited.push(anchor);
+            let shift = self.direct_anchor_scroll_offset(anchor, positioned);
+            if inline {
+                offset.x += shift.x;
+            }
+            if block {
+                offset.y += shift.y;
+            }
+            let Some(shift) = self
+                .fragments
+                .and_then(|fragments| fragments.find_anchor_candidate(anchor))
+                .and_then(|candidate| candidate.default_scroll_shift)
+                .filter(|shift| !shift.anchor.is_invalid())
+            else {
+                break;
+            };
+            let (compensates_inline, compensates_block) = self.scroll_compensated_axes(shift);
+            inline &= compensates_inline;
+            block &= compensates_block;
+            if !inline && !block {
+                break;
+            }
+            positioned = anchor;
+            anchor = shift.anchor;
+        }
+        offset
+    }
+
+    fn direct_anchor_scroll_offset(&self, anchor_box: Node, positioned_box: Node) -> CssPixelPoint {
         let arena = self.pass.arena();
         let containing_block = self.placement_containing_block(positioned_box);
         let mut offset = CssPixelPoint::default();
@@ -1898,17 +1939,23 @@ impl AbsposEngine<'_> {
             contained = ancestor;
             ancestor = self.placement_containing_block(ancestor);
         }
-        // NB: A fixed positioned box whose containing block is the viewport stays put as the viewport scrolls its
-        //     anchors, unless they are fixed to the viewport too.
-        if ancestor == containing_block
-            && !containing_block.is_invalid()
-            && self.facts(containing_block).is_viewport()
-            && self.facts(positioned_box).is_fixed_position()
-            && !self.facts(contained).is_fixed_position()
+        if ancestor == containing_block && !containing_block.is_invalid() && self.facts(containing_block).is_viewport()
         {
             let scrolled = arena.row_scroll_offset(containing_block);
-            offset.x += scrolled.x;
-            offset.y += scrolled.y;
+            match (
+                self.facts(positioned_box).is_fixed_position(),
+                self.facts(contained).is_fixed_position(),
+            ) {
+                (true, false) => {
+                    offset.x += scrolled.x;
+                    offset.y += scrolled.y;
+                }
+                (false, true) => {
+                    offset.x -= scrolled.x;
+                    offset.y -= scrolled.y;
+                }
+                _ => {}
+            }
         }
         // NB: Scrolling is physical, while the axes of the anchor rect are those of the frame.
         let offset = self.pass.frame.offset_from_physical(FfiCssPixelPoint {
@@ -2166,14 +2213,12 @@ impl AbsposEngine<'_> {
         }
         let containing_block_geometry = *entry_containing_block_geometry;
         let default_anchor_box = self.default_anchor(node).unwrap_or(NodeSlotId::INVALID);
-        let mut resolution_state = AnchorResolutionState {
-            default_anchor_box,
-            compensates_for_horizontal_scroll: false,
-            compensates_for_vertical_scroll: false,
-            resolved_against_anchor_box: false,
-        };
-        let mut resolve_inset = |inset: style_values::InsetValue<'_>, axis: AnchorValueAxis| {
-            inset.contains_anchor_function().then(|| {
+        let resolve_inset = |inset: style_values::InsetValue<'_>, axis: AnchorValueAxis| {
+            let mut resolution_state = AnchorResolutionState {
+                default_anchor_box,
+                ..AnchorResolutionState::NO_SCROLL_SHIFT
+            };
+            let value = inset.contains_anchor_function().then(|| {
                 self.resolve_anchor_value(
                     std::ptr::from_ref(inset.style_value().unwrap()).cast(),
                     node,
@@ -2187,49 +2232,63 @@ impl AbsposEngine<'_> {
                     style_values::ResolvedInsetOverride::Auto,
                     style_values::ResolvedInsetOverride::Pixels,
                 )
-            })
+            });
+            (
+                value,
+                matches!(value, Some(style_values::ResolvedInsetOverride::Pixels(_)))
+                    && (resolution_state.compensates_for_horizontal_scroll
+                        || resolution_state.compensates_for_vertical_scroll),
+            )
         };
+        let (top, top_moves) = resolve_inset(
+            style.inset_top(),
+            AnchorValueAxis {
+                is_from_end: false,
+                is_horizontal: false,
+                containing_block_extent: containing_block_geometry.padding_box_block_size(),
+            },
+        );
+        let (right, right_moves) = resolve_inset(
+            style.inset_right(),
+            AnchorValueAxis {
+                is_from_end: true,
+                is_horizontal: true,
+                containing_block_extent: containing_block_geometry.padding_box_inline_size(),
+            },
+        );
+        let (bottom, bottom_moves) = resolve_inset(
+            style.inset_bottom(),
+            AnchorValueAxis {
+                is_from_end: true,
+                is_horizontal: false,
+                containing_block_extent: containing_block_geometry.padding_box_block_size(),
+            },
+        );
+        let (left, left_moves) = resolve_inset(
+            style.inset_left(),
+            AnchorValueAxis {
+                is_from_end: false,
+                is_horizontal: true,
+                containing_block_extent: containing_block_geometry.padding_box_inline_size(),
+            },
+        );
         let resolved = formatting_context::ResolvedAnchorInsets {
-            top: resolve_inset(
-                style.inset_top(),
-                AnchorValueAxis {
-                    is_from_end: false,
-                    is_horizontal: false,
-                    containing_block_extent: containing_block_geometry.padding_box_block_size(),
-                },
-            ),
-            right: resolve_inset(
-                style.inset_right(),
-                AnchorValueAxis {
-                    is_from_end: true,
-                    is_horizontal: true,
-                    containing_block_extent: containing_block_geometry.padding_box_inline_size(),
-                },
-            ),
-            bottom: resolve_inset(
-                style.inset_bottom(),
-                AnchorValueAxis {
-                    is_from_end: true,
-                    is_horizontal: false,
-                    containing_block_extent: containing_block_geometry.padding_box_block_size(),
-                },
-            ),
-            left: resolve_inset(
-                style.inset_left(),
-                AnchorValueAxis {
-                    is_from_end: false,
-                    is_horizontal: true,
-                    containing_block_extent: containing_block_geometry.padding_box_inline_size(),
-                },
-            ),
+            top,
+            right,
+            bottom,
+            left,
+            moves_with_default_anchor: [top_moves, right_moves, bottom_moves, left_moves],
         };
-
-        let default_scroll_shift =
-            if resolution_state.compensates_for_horizontal_scroll || resolution_state.compensates_for_vertical_scroll {
-                resolution_state
-            } else {
-                AnchorResolutionState::NO_SCROLL_SHIFT
-            };
+        let default_scroll_shift = if left_moves || right_moves || top_moves || bottom_moves {
+            AnchorResolutionState {
+                default_anchor_box,
+                compensates_for_horizontal_scroll: left_moves || right_moves,
+                compensates_for_vertical_scroll: top_moves || bottom_moves,
+                resolved_against_anchor_box: true,
+            }
+        } else {
+            AnchorResolutionState::NO_SCROLL_SHIFT
+        };
         (Some(resolved), default_scroll_shift)
     }
 
@@ -2373,11 +2432,13 @@ impl AbsposEngine<'_> {
         );
         // NB: The containing block rect is relative to the containing block's content box, while anchor_rect() is
         //     relative to its padding box.
-        let anchor_centered = |anchor_start: CssPixels, anchor_size| abspos_inputs::AxisPlacement {
+        let scroll_offset = self.anchor_scroll_offset(anchor_box, positioned_box);
+        let anchor_centered = |anchor_start: CssPixels, anchor_size, scroll_offset| abspos_inputs::AxisPlacement {
             mode: abspos_inputs::AbsposAxisMode::InsetFromRect,
             alignment: Some(AbsposAxisAlignment::AnchorCenter {
                 anchor_start,
                 anchor_size,
+                scroll_offset,
             }),
         };
         let rect = containing_block_info.rect;
@@ -2385,12 +2446,14 @@ impl AbsposEngine<'_> {
             containing_block_info.inline_placement = anchor_centered(
                 anchor_rect.left() - containing_block_geometry.padding_left - rect.offset.inline_offset,
                 anchor_rect.width,
+                scroll_offset.x,
             );
         }
         if centers_block {
             containing_block_info.block_placement = anchor_centered(
                 anchor_rect.top() - containing_block_geometry.padding_top - rect.offset.block_offset,
                 anchor_rect.height,
+                scroll_offset.y,
             );
         }
         // NB: Scrolling is physical, while the axes the box is centered in are those of the frame.
@@ -2432,6 +2495,7 @@ impl AbsposEngine<'_> {
             right: zero_if_auto(style.inset_right(), stretches_inline, insets.right),
             bottom: zero_if_auto(style.inset_bottom(), stretches_block, insets.bottom),
             left: zero_if_auto(style.inset_left(), stretches_inline, insets.left),
+            ..insets
         })
     }
 
@@ -2632,6 +2696,7 @@ impl AbsposEngine<'_> {
             AbsposAxisAlignment::AnchorCenter {
                 anchor_start: anchor_inline_offset - inline_offset,
                 anchor_size: anchor_rect.width,
+                scroll_offset: CssPixels::default(),
             },
         );
         let block_alignment = self_alignment_for_position_area(
@@ -2641,6 +2706,7 @@ impl AbsposEngine<'_> {
             AbsposAxisAlignment::AnchorCenter {
                 anchor_start: anchor_block_offset - block_offset,
                 anchor_size: anchor_rect.height,
+                scroll_offset: CssPixels::default(),
             },
         );
         let stretches = (
@@ -4492,13 +4558,35 @@ impl<'pass> AbsposEngine<'pass> {
                     Some(AbsposAxisAlignment::AnchorCenter {
                         anchor_start,
                         anchor_size,
-                    }) => Some(
-                        start_inset
-                            + shift_into_containing_block(
-                                anchor_start + (anchor_size - margin_box_size) / 2 - start_inset,
-                                available,
-                            ),
-                    ),
+                        scroll_offset,
+                    }) => {
+                        let (start_side, end_side) = if inline_axis {
+                            (geometry::Side::Left, geometry::Side::Right)
+                        } else {
+                            (geometry::Side::Top, geometry::Side::Bottom)
+                        };
+                        let inset_scroll = |side: geometry::Side| {
+                            if inputs
+                                .resolved_anchor_insets
+                                .as_ref()
+                                .is_some_and(|insets| insets.moves_with_default_anchor[side as usize])
+                            {
+                                scroll_offset
+                            } else {
+                                CssPixels::default()
+                            }
+                        };
+                        let start_inset = start_inset - inset_scroll(start_side);
+                        let end_inset = end_inset + inset_scroll(end_side);
+                        Some(
+                            start_inset
+                                + shift_into_containing_block(
+                                    anchor_start + (anchor_size - margin_box_size) / 2 - start_inset - scroll_offset,
+                                    containing_block_size - start_inset - end_inset - margin_box_size,
+                                )
+                                + scroll_offset,
+                        )
+                    }
                     // NB: An overflowing box with a position area aligns as its own self-alignment's explicit
                     //     overflow alignment says, or else minimizes its overflow, aligning with the start of its
                     //     containing block's axis where it does not fit.

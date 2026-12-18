@@ -19,6 +19,7 @@ pub(crate) struct ResolvedAnchorInsets {
     pub(crate) right: Option<style_values::ResolvedInsetOverride>,
     pub(crate) bottom: Option<style_values::ResolvedInsetOverride>,
     pub(crate) left: Option<style_values::ResolvedInsetOverride>,
+    pub(crate) moves_with_default_anchor: [bool; 4],
 }
 
 impl ResolvedAnchorInsets {

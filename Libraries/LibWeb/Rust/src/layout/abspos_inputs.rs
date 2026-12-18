@@ -111,6 +111,7 @@ pub(crate) enum AbsposAxisAlignment {
     AnchorCenter {
         anchor_start: CssPixels,
         anchor_size: CssPixels,
+        scroll_offset: CssPixels,
     },
 }
 

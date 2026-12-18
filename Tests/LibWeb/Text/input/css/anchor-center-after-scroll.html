@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #container { position: relative; width: 100px; height: 100px; }
+    #scroller { overflow: hidden; width: 100%; height: 100%; }
+    #content { display: grid; place-items: end; width: 200px; height: 200px; }
+    #anchor { anchor-name: --anchor; width: 100px; height: 100px; }
+    #target {
+        position: absolute;
+        position-anchor: --anchor;
+        place-self: anchor-center;
+        width: 100px;
+        height: 100px;
+    }
+</style>
+<div id="container">
+    <div id="scroller"><div id="content"><div id="anchor"></div></div></div>
+    <div id="target" hidden></div>
+</div>
+<script>
+    test(() => {
+        scroller.scrollBy(100, 100);
+        target.hidden = false;
+        const a = anchor.getBoundingClientRect();
+        const t = target.getBoundingClientRect();
+        println(`Centered horizontally: ${t.left === a.left}`);
+        println(`Centered vertically: ${t.top === a.top}`);
+    });
+</script>
