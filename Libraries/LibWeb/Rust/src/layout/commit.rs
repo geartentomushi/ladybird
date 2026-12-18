@@ -1086,7 +1086,7 @@ impl<'tree> Commit<'_, 'tree> {
                 .replace(line_data.clone())
         };
         if !same_arc && (item_order_changed || previous_content.is_none()) {
-            self.refresh_paint_order_inputs_that_disagree_with_the_atomic_inlines_of(
+            self.refresh_paint_order_inputs_that_disagree_with_the_boxes_on_lines_of(
                 previous_content.as_deref(),
                 Some(line_data),
             );
@@ -1123,30 +1123,38 @@ impl<'tree> Commit<'_, 'tree> {
     fn clear_line_data(&mut self, slot: NodeSlotId) {
         if self.arena().committed_side_data(slot).inline_content.is_some() {
             let previous_content = self.arena_mut().committed_side_data_mut(slot).inline_content.take();
-            self.refresh_paint_order_inputs_that_disagree_with_the_atomic_inlines_of(previous_content.as_deref(), None);
+            self.refresh_paint_order_inputs_that_disagree_with_the_boxes_on_lines_of(previous_content.as_deref(), None);
         }
     }
 
-    fn refresh_paint_order_inputs_that_disagree_with_the_atomic_inlines_of(
+    fn refresh_paint_order_inputs_that_disagree_with_the_boxes_on_lines_of(
         &mut self,
         previous_content: Option<&crate::layout::inline_content::InlineContent>,
         content: Option<&crate::layout::inline_content::InlineContent>,
     ) {
-        fn atomic_inlines_of(
+        // The atomic inlines of the content, and the block-level boxes that take up its lines.
+        fn boxes_placed_on_lines_of(
             content: Option<&crate::layout::inline_content::InlineContent>,
-        ) -> impl Iterator<Item = NodeSlotId> + '_ {
-            content
-                .into_iter()
-                .flat_map(|content| content.fragments.iter())
-                .filter(|fragment| fragment.is_atomic_inline)
-                .map(|fragment| fragment.layout_node)
+        ) -> impl Iterator<Item = (NodeSlotId, bool)> + '_ {
+            content.into_iter().flat_map(|content| {
+                content.fragments.iter().filter_map(|fragment| {
+                    if fragment.is_atomic_inline {
+                        return Some((fragment.layout_node, true));
+                    }
+                    content
+                        .lines
+                        .get(fragment.line_index as usize)
+                        .is_some_and(|line| line.has_block_level_box)
+                        .then_some((fragment.layout_node, false))
+                })
+            })
         }
-        // OPTIMIZATION: The inputs of a box were settled against the content before, so only a box that is an atomic
-        //     inline of one content and not the other can disagree now. A relayout mostly keeps the atomic inlines in
-        //     the same order, adding or removing a few, so the runs both contents share at their ends are skipped
+        // OPTIMIZATION: The inputs of a box were settled against the content before, so only a box that is placed on
+        //     a line of one content and not the other can disagree now. A relayout mostly keeps those boxes in the
+        //     same order, adding or removing a few, so the runs both contents share at their ends are skipped
         //     without reading any box.
-        let mut prev_iter = atomic_inlines_of(previous_content);
-        let mut next_iter = atomic_inlines_of(content);
+        let mut prev_iter = boxes_placed_on_lines_of(previous_content);
+        let mut next_iter = boxes_placed_on_lines_of(content);
         let (first_before, first_after) = loop {
             match (prev_iter.next(), next_iter.next()) {
                 (Some(a), Some(b)) if a == b => continue,
@@ -1154,8 +1162,8 @@ impl<'tree> Commit<'_, 'tree> {
                 pair => break pair,
             }
         };
-        let mut before: Vec<NodeSlotId> = first_before.into_iter().chain(prev_iter).collect();
-        let mut after: Vec<NodeSlotId> = first_after.into_iter().chain(next_iter).collect();
+        let mut before: Vec<(NodeSlotId, bool)> = first_before.into_iter().chain(prev_iter).collect();
+        let mut after: Vec<(NodeSlotId, bool)> = first_after.into_iter().chain(next_iter).collect();
         let common_suffix = before
             .iter()
             .rev()
@@ -1167,9 +1175,15 @@ impl<'tree> Commit<'_, 'tree> {
         if before.is_empty() && after.is_empty() {
             return;
         }
-        after.sort_unstable_by_key(|node| node.index);
-        for &node in before.iter().chain(after.iter()) {
-            let is_atomic_inline_now = after.binary_search_by_key(&node.index, |node| node.index).is_ok();
+        after.sort_unstable_by_key(|(node, is_atomic_inline)| (node.index, *is_atomic_inline));
+        for &(node, _) in before.iter().chain(after.iter()) {
+            let is_now = |atomic_inline: bool| {
+                after
+                    .binary_search_by_key(&(node.index, atomic_inline), |(node, is_atomic_inline)| {
+                        (node.index, *is_atomic_inline)
+                    })
+                    .is_ok()
+            };
             let arena = self.arena();
             if !arena.slot_is_live(node) || !arena.paintable_row_is_populated(node) {
                 continue;
@@ -1177,7 +1191,10 @@ impl<'tree> Commit<'_, 'tree> {
             let inputs_disagree = arena
                 .committed_side_data(node)
                 .prepared_order_inputs()
-                .is_some_and(|inputs| inputs.is_atomic_inline_content() != is_atomic_inline_now);
+                .is_some_and(|inputs| {
+                    inputs.is_atomic_inline_content() != is_now(true)
+                        || inputs.is_block_level_box_on_line() != is_now(false)
+                });
             if inputs_disagree {
                 self.arena_mut().refresh_paint_order_inputs(node);
             }
