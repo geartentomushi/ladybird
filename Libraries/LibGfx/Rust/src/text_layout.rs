@@ -67,7 +67,7 @@ impl ShapingScript {
     }
 
     fn is_boundary(code_point: u32) -> bool {
-        matches!(code_point, 0x0a | 0x0d | 0x2028 | 0x2029 | 0xfffc)
+        matches!(code_point, 0x0a | 0x0c | 0x0d | 0x85 | 0x2028 | 0x2029 | 0xfffc)
     }
 
     pub fn after_text(self, text: &[u16]) -> Self {
