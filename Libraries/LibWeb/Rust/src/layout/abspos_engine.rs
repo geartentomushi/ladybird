@@ -4444,8 +4444,10 @@ impl<'pass> AbsposEngine<'pass> {
                                        axis: SizingAxis,
                                        has_auto_margin: bool| {
                 let inline_axis = matches!(axis, SizingAxis::Inline);
+                let (keyword, safety) = self.self_alignment_keyword(sized, inline_axis);
                 if start.is_auto() != end.is_auto()
-                    && !matches!(placement.alignment, Some(AbsposAxisAlignment::AnchorCenter { .. }))
+                    && (!matches!(placement.alignment, Some(AbsposAxisAlignment::AnchorCenter { .. }))
+                        || keyword == SelfKeyword::Normal)
                 {
                     return None;
                 }
@@ -4508,14 +4510,15 @@ impl<'pass> AbsposEngine<'pass> {
                             || inputs.containing_block.is_invalid()
                             || !self.style(inputs.containing_block).inline_axis_is_reverse();
                         let offset = start_inset + edge.offset(available);
-                        let (keyword, safety) = self.self_alignment_keyword(sized, inline_axis);
-                        match (!matches!(keyword, SelfKeyword::Normal | SelfKeyword::Stretch)).then_some(safety) {
-                            Some(OverflowSafety::Unsafe) => Some(offset),
+                        match safety {
+                            OverflowSafety::Unsafe => Some(offset),
                             // https://drafts.csswg.org/css-align-3/#overflow-values
                             // safe: If the size of the alignment subject overflows the alignment container, the
                             // alignment subject is instead aligned as if the alignment mode were start.
-                            Some(OverflowSafety::Safe) if start_is_low_side => Some(start_inset),
-                            Some(OverflowSafety::Safe) => Some(start_inset + available),
+                            OverflowSafety::Safe if keyword != SelfKeyword::Normal && start_is_low_side => {
+                                Some(start_inset)
+                            }
+                            OverflowSafety::Safe if keyword != SelfKeyword::Normal => Some(start_inset + available),
                             _ => Some(minimize_overflow(
                                 offset,
                                 start_inset,
