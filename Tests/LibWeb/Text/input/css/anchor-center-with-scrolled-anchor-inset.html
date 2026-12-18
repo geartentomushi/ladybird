@@ -1,0 +1,28 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    #container { position: relative; height: 100px; width: 100px; }
+    #scroller { overflow: hidden; height: 100px; }
+    #anchor { anchor-name: --anchor; margin-top: 100px; height: 20px; }
+    #spacer { height: 200px; }
+    #target {
+        position: absolute;
+        position-anchor: --anchor;
+        align-self: anchor-center;
+        bottom: anchor(top);
+        left: 0;
+        height: 50px;
+        width: 20px;
+    }
+</style>
+<div id="container">
+    <div id="scroller"><div id="anchor"></div><div id="spacer"></div></div>
+    <div id="target" hidden></div>
+</div>
+<script>
+    test(() => {
+        scroller.scrollTop = 30;
+        target.hidden = false;
+        println(`Target ends at scrolled anchor: ${target.getBoundingClientRect().bottom === anchor.getBoundingClientRect().top}`);
+    });
+</script>
