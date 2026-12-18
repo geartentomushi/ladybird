@@ -259,17 +259,24 @@ impl GridFormattingContext<'_> {
         // NB: An auto-placed item may land in any of the rows it could start in, so for track sizing it shares a
         //     baseline with the items placed in each of them and with every other auto-placed item that could start
         //     there too.
-        let baselines = if axis.is_column() {
+        let row_baselines = if axis.is_column() {
             Vec::new()
         } else {
-            self.row_first_baselines_for_track_sizing()
+            self.row_baselines_for_track_sizing()
         };
+        let baselines_for_set = |set| {
+            row_baselines
+                .iter()
+                .map(|baseline| {
+                    baseline
+                        .filter(|baseline| baseline.set == set)
+                        .map(|baseline| baseline.baseline)
+                })
+                .collect::<Vec<_>>()
+        };
+        let baselines = baselines_for_set(formatting_context::BaselineSet::First);
         let mut shared_baselines = self.shared_row_baselines(&baselines);
-        let last_baselines = if axis.is_column() {
-            Vec::new()
-        } else {
-            self.row_last_baselines_for_track_sizing()
-        };
+        let last_baselines = baselines_for_set(formatting_context::BaselineSet::Last);
         let column_shims = if axis.is_column() {
             self.baseline_shims(axis)
         } else {

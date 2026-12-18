@@ -1046,6 +1046,11 @@ Status tags:
 - **Why it existed**: Column sizing ignored the extra room that moving an item to its shared baseline takes.
 - **Fix**: Included the baseline shift in each item's intrinsic contribution to the column it spans.
 
+### Fork sync follow-up — Restore CSS Grid baseline alignment *(Active)*
+- **Issue**: Nightly run 50220476489 found baseline alignment regressions in flex and scrollable grid items and in grids with vertical writing modes.
+- **Fix**: Measure fixed-height containers at their definite height for last-baseline shims, align scrollable grid items by their clamped content baselines, and account for vertical first baselines when sizing rows. In horizontal grids, synthesize a missing vertical-lr column baseline at the item's line-under edge.
+- **Upstream**: Adapted the vertical row shims and vertical-lr synthesis from `d459532974a` and `2b1a82f50f8` to the fork's existing probes and subgrid baseline sharing.
+
 ### [PR #40](https://github.com/geartentomushi/ladybird/pull/40) — Improve short final lines with `text-wrap: pretty` *(Active)*
 - **Issue**: Paragraphs using `text-wrap: pretty` still ended with abrupt, very short last lines.
 - **Why it existed**: Ladybird understood the CSS `text-wrap: pretty` setting but used its normal greedy line-wrapping rules.
