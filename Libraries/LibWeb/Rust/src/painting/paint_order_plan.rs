@@ -728,11 +728,20 @@ impl<R: PaintRead, LeavesOut: PlanLeavesOut> PaintOrderBuilder<'_, R, LeavesOut>
         }
         let end = before_line.min(content.lines.len() as u32);
         self.next_block_level_line = Some((root, end));
-        for line in &content.lines[start as usize..end as usize] {
-            if !line.has_block_level_box || line.fragment_count == 0 {
+        let block_level_box_of = |line_index: usize| {
+            let line = &content.lines[line_index];
+            (line.has_block_level_box && line.fragment_count != 0)
+                .then(|| content.fragments[line.first_fragment as usize].layout_node)
+        };
+        for line_index in start as usize..end as usize {
+            let Some(node) = block_level_box_of(line_index) else {
+                continue;
+            };
+            // A block-level box split across columns takes up a line in each, one after another, and its scope
+            // paints all of its fragments.
+            if line_index > 0 && block_level_box_of(line_index - 1) == Some(node) {
                 continue;
             }
-            let node = content.fragments[line.first_fragment as usize].layout_node;
             if !arena.paintable_row_is_populated(node)
                 || !self.inputs(node).is_block_level_box_on_line()
                 || self.has_stacking_context(node)
