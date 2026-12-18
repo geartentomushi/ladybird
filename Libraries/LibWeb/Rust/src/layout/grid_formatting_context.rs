@@ -6597,6 +6597,7 @@ impl<'pass> GridFormattingContext<'pass> {
         let constraints = self.intrinsic_contribution_constraints(item, Axis::Row);
         let display = self.item_facts(item).display();
         let is_orthogonal = self.item_establishes_orthogonal_flow(item);
+        let mut probe_inline_size = self.item_available_space(item).inline_size.to_px_or_zero();
         let probe_block_size = if !is_orthogonal
             && !self.grid_item_is_subgridded(item, Axis::Row)
             && (display.is_flex_inside() || display.is_grid_inside())
@@ -6615,6 +6616,19 @@ impl<'pass> GridFormattingContext<'pass> {
                 Some(metrics.content_block_size)
             } else if metrics.has_definite_block_size {
                 Some(metrics.content_block_size)
+            } else if preferred.is_auto()
+                && metrics.has_definite_inline_size
+                && self.item_facts(item).has_preferred_aspect_ratio()
+            {
+                probe_inline_size = metrics.content_inline_size;
+                let transferred_size = self.sizing().content_block_size_from_aspect_ratio(
+                    sizing_context::SizedBox::new(item.box_, &metrics),
+                    probe_inline_size,
+                );
+                let used_size = self.block_size_contribution_with_aspect_ratio_minimum(item, Axis::Row, transferred_size);
+                metrics.set_content_block_size(self.clamp_to_block_size_limits(item, used_size));
+                metrics.has_definite_block_size = true;
+                Some(self.clamp_to_block_size_limits(item, transferred_size))
             } else {
                 None
             }
@@ -6628,7 +6642,7 @@ impl<'pass> GridFormattingContext<'pass> {
         } else {
             self.sizing().measure_content_block_size_and_baselines(
                 item.box_,
-                self.item_available_space(item).inline_size.to_px_or_zero(),
+                probe_inline_size,
                 probe_block_size,
                 constraints,
             )
