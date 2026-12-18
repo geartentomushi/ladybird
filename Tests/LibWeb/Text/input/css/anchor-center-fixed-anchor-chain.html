@@ -1,0 +1,22 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    body { min-height: 200vh; }
+    div { height: 20px; width: 20px; }
+    #anchor { position: fixed; top: 100px; anchor-name: --anchor; }
+    #middle { position: absolute; position-anchor: --anchor; top: anchor(top); anchor-name: --middle; }
+    #target { position: fixed; position-anchor: --middle; align-self: anchor-center; }
+</style>
+<div id="anchor"></div>
+<div id="middle" hidden></div>
+<div id="target" hidden></div>
+<script>
+    test(() => {
+        scrollTo(0, 200);
+        middle.hidden = target.hidden = false;
+        println(`Document scroll: ${scrollY}`);
+        println(`Anchor top: ${anchor.getBoundingClientRect().top}`);
+        println(`Absolute middle top: ${middle.getBoundingClientRect().top}`);
+        println(`Fixed target top: ${target.getBoundingClientRect().top}`);
+    });
+</script>

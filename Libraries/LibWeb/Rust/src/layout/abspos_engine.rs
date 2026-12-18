@@ -1934,17 +1934,25 @@ impl AbsposEngine<'_> {
             contained = ancestor;
             ancestor = self.placement_containing_block(ancestor);
         }
-        // NB: A fixed positioned box whose containing block is the viewport stays put as the viewport scrolls its
-        //     anchors, unless they are fixed to the viewport too.
         if ancestor == containing_block
             && !containing_block.is_invalid()
             && self.facts(containing_block).is_viewport()
-            && self.facts(positioned_box).is_fixed_position()
-            && !self.facts(contained).is_fixed_position()
         {
             let scrolled = arena.row_scroll_offset(containing_block);
-            offset.x += scrolled.x;
-            offset.y += scrolled.y;
+            match (
+                self.facts(positioned_box).is_fixed_position(),
+                self.facts(contained).is_fixed_position(),
+            ) {
+                (true, false) => {
+                    offset.x += scrolled.x;
+                    offset.y += scrolled.y;
+                }
+                (false, true) => {
+                    offset.x -= scrolled.x;
+                    offset.y -= scrolled.y;
+                }
+                _ => {}
+            }
         }
         // NB: Scrolling is physical, while the axes of the anchor rect are those of the frame.
         let offset = self.pass.frame.offset_from_physical(FfiCssPixelPoint {
