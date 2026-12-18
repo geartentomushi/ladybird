@@ -2505,10 +2505,13 @@ impl AbsposEngine<'_> {
                 .frame
                 .size_to_physical(geometry.padding_box_inline_size(), geometry.padding_box_block_size());
             let rect = self.pass.frame.rect_from_physical(scrollable_block, padding_size);
+            let scrollport_offset = self
+                .position_option_scrollport
+                .map_or_else(FfiCssPixelPoint::default, |scrollport| self.scrollport_offset(positioned_box, scrollport));
             let scrollable_rect = geometry::LogicalRect {
                 offset: geometry::LogicalOffset {
-                    inline_offset: rect.x - geometry.padding_left,
-                    block_offset: rect.y - geometry.padding_top,
+                    inline_offset: rect.x - geometry.padding_left - scrollport_offset.x,
+                    block_offset: rect.y - geometry.padding_top - scrollport_offset.y,
                 },
                 size: geometry::LogicalSize {
                     inline_size: rect.width,

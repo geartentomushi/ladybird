@@ -1,0 +1,26 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    #scroller { position: relative; overflow: hidden; height: 100px; width: 100px; }
+    #anchor { anchor-name: --anchor; height: 20px; }
+    #spacer { height: 200px; }
+    #target {
+        position: absolute;
+        position-anchor: --anchor;
+        position-area: bottom span-all;
+        position-try-fallbacks: flip-block;
+        inset: 0;
+    }
+</style>
+<div id="scroller">
+    <div id="anchor"></div>
+    <div id="spacer"></div>
+    <div id="target"></div>
+</div>
+<script>
+    test(() => {
+        println(`Before scrolling: ${target.offsetHeight}, ${scroller.scrollHeight}`);
+        scroller.scrollTop = 40;
+        println(`After scrolling: ${target.offsetHeight}, ${scroller.scrollHeight}`);
+    });
+</script>
