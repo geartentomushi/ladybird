@@ -1750,8 +1750,10 @@ bool EventLoop::finish_ended_rendering_update_as_its_layout_flew()
         if (auto navigable = document.navigable())
             navigable->clamp_viewport_scroll_offset();
         document.forget_disconnected_last_remembered_sizes();
-        if (auto* layout_node_arena = document.layout_node_arena_if_created())
+        if (auto* layout_node_arena = document.layout_node_arena_if_created()) {
             Layout::RustFFI::render_state_record_last_remembered_sizes(layout_node_arena->host());
+            Layout::RustFFI::render_state_record_last_successful_position_options(layout_node_arena->host());
+        }
         update_the_rendering_after_style_and_layout(update->docs, update->frame_timestamp, update->serial, TakenLayout::AsItFlew, update.ptr());
     }
     update_whether_font_face_sets_are_pending_on_the_environment(update->docs, TakenLayout::AsItFlew);
