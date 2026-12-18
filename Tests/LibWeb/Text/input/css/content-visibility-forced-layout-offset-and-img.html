@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+body {
+    margin: 0;
+    padding: 0;
+}
+#outer {
+    position: relative;
+    width: 100px;
+    height: 100px;
+    content-visibility: hidden;
+}
+#inner {
+    border: 25px solid black;
+    margin: 20px;
+    width: 40px;
+    height: 40px;
+}
+#locked {
+    position: relative;
+    width: 100px;
+    height: 100px;
+    content-visibility: hidden;
+}
+#oof {
+    position: absolute;
+}
+#host {
+    position: relative;
+}
+#img-container {
+    content-visibility: hidden;
+}
+#pic {
+    position: absolute;
+    left: 15px;
+    top: 25px;
+}
+</style>
+<div id="outer"><div id="inner"></div></div>
+<div id="locked">text<div id="oof">a</div></div>
+<div id="host"><div id="slotted"></div></div>
+<div id="img-container"><img id="pic" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAeCAYAAAAsEj5rAAAAJElEQVR4nO3MoQEAAAjAoP3/tF5gMxKoNDWfEgqFQqFQKBTeFmakq42UXKqPAAAAAElFTkSuQmCC"></div>
+<script>
+asyncTest(done => {
+    window.addEventListener("load", () => {
+        const inner = document.getElementById("inner");
+        println("offsetParent: " + (inner.offsetParent ? inner.offsetParent.id : "null"));
+        println("offsetLeft: " + inner.offsetLeft);
+        println("offsetTop: " + inner.offsetTop);
+        println("offsetWidth: " + inner.offsetWidth);
+        println("offsetHeight: " + inner.offsetHeight);
+
+        const locked = document.getElementById("locked");
+        const oof = document.getElementById("oof");
+        const initialWidth = oof.offsetWidth;
+        println("oof initialWidth > 0: " + (initialWidth > 0));
+        oof.firstChild.data = "aaaaaaaaaa";
+        document.body.offsetTop;
+        locked.style.contentVisibility = "visible";
+        println("oof grew after unlock: " + (oof.offsetWidth > initialWidth));
+
+        const host = document.getElementById("host");
+        const slotted = document.getElementById("slotted");
+        const shadowRoot = host.attachShadow({ mode: "open" });
+        shadowRoot.innerHTML = "<style>.hidden { content-visibility: hidden; }</style><div class='hidden'><div style='height: 20px;'></div><slot></slot></div>";
+        println("slotted offsetTop: " + slotted.offsetTop);
+
+        const pic = document.getElementById("pic");
+        println("img width: " + pic.width);
+        println("img height: " + pic.height);
+        println("img x: " + pic.x);
+        println("img y: " + pic.y);
+        done();
+    });
+});
+</script>

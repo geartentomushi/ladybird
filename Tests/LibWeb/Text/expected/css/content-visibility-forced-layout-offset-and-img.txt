@@ -1,0 +1,12 @@
+offsetParent: outer
+offsetLeft: 20
+offsetTop: 20
+offsetWidth: 90
+offsetHeight: 90
+oof initialWidth > 0: true
+oof grew after unlock: true
+slotted offsetTop: 20
+img width: 20
+img height: 30
+img x: 15
+img y: 225
