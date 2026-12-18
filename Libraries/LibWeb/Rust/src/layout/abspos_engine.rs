@@ -4872,8 +4872,11 @@ impl<'pass> AbsposEngine<'pass> {
                 inputs = trial.pending_child_layout_inputs(&mut trial_child).0;
                 let offset = trial.position_option_anchor_scroll_offset(default_scroll_shift.anchor);
                 // Keep the trial's size and alignment while leaving its visual translation to paint.
-                inputs.containing_block_info.rect.offset.inline_offset += offset.x;
-                inputs.containing_block_info.rect.offset.block_offset += offset.y;
+                let info = &mut inputs.containing_block_info;
+                for rect in std::iter::once(&mut info.rect).chain(info.position_area_original_rect.as_mut()) {
+                    rect.offset.inline_offset += offset.x;
+                    rect.offset.block_offset += offset.y;
+                }
             }
             inputs.position_option = position_option.choice;
             engine.layout_element(&run, child_box, cells, inputs, Some(default_scroll_shift))
