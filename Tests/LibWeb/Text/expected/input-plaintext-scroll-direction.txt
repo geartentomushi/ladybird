@@ -1,0 +1,8 @@
+plaintext direction: ltr
+plaintext content can't overflow to the right: true
+plaintext maximum scrollLeft: 0
+plaintext minimum scrollLeft: 0
+auto direction: rtl
+auto content overflows: true
+auto maximum scrollLeft: 0
+auto can scroll to the inline end: true
