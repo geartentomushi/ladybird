@@ -2493,6 +2493,33 @@ impl AbsposEngine<'_> {
         let anchor_block_offset = anchor_rect.top() - containing_block_geometry.padding_top;
         let anchor_inline_end = anchor_rect.right() - containing_block_geometry.padding_left;
         let anchor_block_end = anchor_rect.bottom() - containing_block_geometry.padding_top;
+        let mut original_containing_block_rect = original_containing_block_rect;
+        if !self.facts(positioned_box).is_fixed_position()
+            && let Some(scrollable_block) = self
+                .placed_box_fragments()
+                .scrollable_containing_block(&self.pass, containing_block)
+        {
+            let geometry = containing_block_geometry;
+            let padding_size = self
+                .pass
+                .frame
+                .size_to_physical(geometry.padding_box_inline_size(), geometry.padding_box_block_size());
+            let rect = self.pass.frame.rect_from_physical(scrollable_block, padding_size);
+            let scrollable_rect = geometry::LogicalRect {
+                offset: geometry::LogicalOffset {
+                    inline_offset: rect.x - geometry.padding_left,
+                    block_offset: rect.y - geometry.padding_top,
+                },
+                size: geometry::LogicalSize {
+                    inline_size: rect.width,
+                    block_size: rect.height,
+                },
+            };
+            if containing_block_info.rect == original_containing_block_rect {
+                containing_block_info.rect = scrollable_rect;
+            }
+            original_containing_block_rect = scrollable_rect;
+        }
         let containing_block_end = geometry::LogicalOffset {
             inline_offset: containing_block_info.rect.offset.inline_offset
                 + containing_block_info.rect.size.inline_size,
@@ -2536,7 +2563,6 @@ impl AbsposEngine<'_> {
         //     scrolled, which moves it away from its original containing block where it was shifted into that. The
         //     original containing block is where it is as seen from the unscrolled anchor, so that the box stays
         //     within it once the scroll is compensated for.
-        let mut original_containing_block_rect = original_containing_block_rect;
         if self.position_option_scrollport.is_none() {
             let scroll_offset = self.anchor_scroll_offset(anchor_box, positioned_box);
             original_containing_block_rect.offset.inline_offset += scroll_offset.x;
