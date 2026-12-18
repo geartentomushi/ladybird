@@ -1166,7 +1166,7 @@ Status tags:
 - **Why it existed**: The upstream alignment code treated implicit and explicit anchor centering alike, and discarded the explicit overflow modifier for normal alignment.
 - **Fix**: Keep the one-auto-inset exception for explicit anchor centering and honor unsafe alignment on a position area.
 
-### PR: TBD — Align anchor-positioned boxes with their scrolled anchors *(Active)*
+### [PR #337](https://github.com/geartentomushi/ladybird/pull/337) — Align anchor-positioned boxes with their scrolled anchors *(Active)*
 - **Issue**: A centered popup could shift away from a scrolled anchor, including when that anchor was itself anchor-positioned.
 - **Why it existed**: Layout clamped the popup using the anchor's unscrolled position and did not account for scroll adjustments inherited through an anchor chain.
 - **Fix**: Include chained scroll adjustments when correcting anchor geometry, and clamp anchor-centered placement before painting applies the scroll adjustment.
