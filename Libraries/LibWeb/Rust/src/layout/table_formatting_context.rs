@@ -3450,6 +3450,52 @@ impl<'pass> TableFormattingContext<'pass> {
             }
         }
         self.grow_rows_to_aligned_cells(|row| &mut row.reference_block_size);
+        self.grow_rows_to_row_group_block_sizes();
+    }
+
+    /// The block size of `group`, a row group, if it is a length.
+    fn row_group_length_block_size(&self, group: Node) -> Option<CssPixels> {
+        if group == self.run.box_ || !self.node_facts(group).is_table_row_group_kind() {
+            return None;
+        }
+        let height = self.style(group).height();
+        // NOTE: A <length> block size resolves without a percentage basis.
+        height.is_length().then(|| height.to_px(CssPixels::default()))
+    }
+
+    /// Makes the rows of each row group with a length block size at least as tall as that size together, growing their
+    /// reference block sizes in proportion to them.
+    // INTEROP: CSS 2.1 leaves the effect of a block size of a row group undefined, and css-tables-3 does not define it
+    //          yet. Like Chrome, a length block size of a row group is a minimum for the rows it holds, including the
+    //          border spacing between them.
+    fn grow_rows_to_row_group_block_sizes(&mut self) {
+        let spacing = self.border_spacing_block();
+        let mut start = 0;
+        while start < self.rows.len() {
+            let group = self.parent(self.rows[start].box_);
+            let mut end = start + 1;
+            while end < self.rows.len() && self.parent(self.rows[end].box_) == group {
+                end += 1;
+            }
+            let rows = (start..end)
+                .filter(|&index| !self.rows[index].is_collapsed)
+                .collect::<Vec<_>>();
+            start = end;
+            let Some(group_block_size) = self.row_group_length_block_size(group) else {
+                continue;
+            };
+            if rows.is_empty() {
+                continue;
+            }
+            let rows_block_size = rows.iter().fold((rows.len() - 1) * spacing, |sum, &index| {
+                sum + self.rows[index].reference_block_size
+            });
+            if group_block_size > rows_block_size {
+                self.grow_rows_proportionally(&rows, group_block_size - rows_block_size, |row| {
+                    &mut row.reference_block_size
+                });
+            }
+        }
     }
 
     /// Makes each row at least as tall as its baseline-aligned cells reach once they are aligned. A cell whose
@@ -3582,23 +3628,33 @@ impl<'pass> TableFormattingContext<'pass> {
         let acts_as_auto = |size: &ComputedSize| {
             size.is_auto() || (size.contains_percentage() && size.percentage_fraction().is_none())
         };
+        // NB: A row in a row group with a length block size has had its share of that size (see
+        //     grow_rows_to_row_group_block_sizes), so it is not auto either.
         acts_as_auto(self.style(self.rows[row_index].box_).height())
+            && self
+                .row_group_length_block_size(self.parent(self.rows[row_index].box_))
+                .is_none()
             && cells_of_row
                 .iter()
                 .all(|&cell_index| acts_as_auto(self.style(self.cells[cell_index].box_).height()))
     }
 
-    /// Adds `amount` to the final block sizes of `rows`, in proportion to their current final block sizes, or in
-    /// equal shares if they are all empty.
-    fn grow_rows_proportionally(&mut self, rows: &[usize], amount: CssPixels) {
+    /// Adds `amount` to the `block_size` of `rows`, in proportion to their current `block_size`, or in equal shares if
+    /// they are all empty.
+    fn grow_rows_proportionally(
+        &mut self,
+        rows: &[usize],
+        amount: CssPixels,
+        block_size: impl Fn(&mut Row) -> &mut CssPixels,
+    ) {
         let total = rows.iter().fold(CssPixels::default(), |sum, &index| {
-            sum + self.rows[index].final_block_size
+            sum + *block_size(&mut self.rows[index])
         });
         let weights = rows
             .iter()
             .map(|&index| {
                 if total > CssPixels::default() {
-                    self.rows[index].final_block_size.to_double()
+                    block_size(&mut self.rows[index]).to_double()
                 } else {
                     1.0
                 }
@@ -3611,7 +3667,7 @@ impl<'pass> TableFormattingContext<'pass> {
         for (&index, weight) in rows.iter().zip(weights) {
             accumulated_weight += weight;
             let target = CssPixels::nearest_value_for(amount.to_double() * accumulated_weight / total_weight);
-            self.rows[index].final_block_size += target - distributed;
+            *block_size(&mut self.rows[index]) += target - distributed;
             distributed = target;
         }
     }
@@ -3696,9 +3752,9 @@ impl<'pass> TableFormattingContext<'pass> {
                     .filter(|&index| self.row_is_auto(index, &cells_by_row[index]))
                     .collect::<Vec<_>>();
                 if auto_rows.is_empty() {
-                    self.grow_rows_proportionally(&growing_rows, excess);
+                    self.grow_rows_proportionally(&growing_rows, excess, |row| &mut row.final_block_size);
                 } else {
-                    self.grow_rows_proportionally(&auto_rows, excess);
+                    self.grow_rows_proportionally(&auto_rows, excess, |row| &mut row.final_block_size);
                 }
             }
         }

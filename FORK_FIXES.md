@@ -265,6 +265,11 @@ Status tags:
 
 ## Layout & Rendering
 
+### Honor fixed heights on table row groups *(Active; PR pending)*
+- **Issue**: A table section with a fixed height, such as a 20px `<thead>` above a 30px `<tbody>` in a 100px table, did not keep its height: after the upstream sync the header came out 19px and the body 81px, failing table 29 of `css-tables/tentative/table-height-redistribution.html`.
+- **Why it existed**: Ladybird ignored the `height` of row groups altogether. The header only came out at 20px before because its text line happened to be 20px tall; the sync made that line 19px, and the table's spare height was handed out by row size, so the body took the leftover.
+- **Fix**: A section's fixed height is now a minimum for its rows, and those rows no longer soak up the table's spare height the way rows with no height do; that goes to the other sections. This matches Chrome (20px/80px). Firefox gives 45px/55px. Percentage section heights are still ignored.
+
 ### Paint inline parts after a block inside the inline *(Active)*
 - **Issue**: When a block sits inside an inline such as a bordered `<span>`, the part of the span after the block could paint underneath the block's text instead of on top of it. Four CSS2 tests (`block-in-inline-empty-001/004`, `emptyspan-1/4`) started failing after the upstream sync, which moved the empty span 1px into the text.
 - **Why it existed**: Ladybird painted every line's inline borders and text first, then painted the content of blocks nested inside inlines afterwards. CSS 2 splits the inline around the block, so the parts after the block come after it in painting order ([CSS 2 §9.2.1.1](https://drafts.csswg.org/css2/#anonymous-block-level)).
