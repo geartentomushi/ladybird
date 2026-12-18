@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #grid {
+        display: inline-grid;
+        writing-mode: vertical-rl;
+        grid-template-columns: 40px 40px;
+        align-items: baseline;
+    }
+    #subject, #peer { writing-mode: horizontal-tb; height: 20px; }
+    #subject { display: flex; width: max-content; }
+    #peer { width: 100px; }
+    span { display: inline-block; width: 50px; }
+</style>
+<div id="grid"><div id="subject"><div><span></span><wbr><span></span></div></div><div id="peer"></div></div>
+<script>
+    test(() => {
+        println(`Grid width: ${grid.offsetWidth}`);
+        println(`Item offsets: ${subject.offsetLeft - grid.offsetLeft}, ${peer.offsetLeft - grid.offsetLeft}`);
+    });
+</script>

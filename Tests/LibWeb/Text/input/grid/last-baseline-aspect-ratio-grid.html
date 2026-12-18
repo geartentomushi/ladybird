@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #grid { display: grid; grid-template-columns: 100px 100px; align-items: last baseline; font: 20px/20px monospace; }
+    #subject { display: grid; align-content: start; aspect-ratio: 1; }
+    #peer { height: 100px; }
+</style>
+<div id="grid"><div id="subject"><div>A</div></div><div id="peer">A</div></div>
+<script>
+    test(() => {
+        println(`Grid height: ${grid.offsetHeight}`);
+        println(`Item offsets: ${subject.offsetTop - grid.offsetTop}, ${peer.offsetTop - grid.offsetTop}`);
+    });
+</script>

@@ -1,0 +1,2 @@
+Grid width: 100
+Item offsets: 0, 0

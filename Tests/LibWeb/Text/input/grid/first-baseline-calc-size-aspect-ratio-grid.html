@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #grid { display: grid; grid-template-columns: 100px 100px; align-items: baseline; font: 20px/20px monospace; }
+    #subject { display: grid; align-content: end; aspect-ratio: 1; height: calc-size(auto, size / 2); }
+    #peer { box-sizing: border-box; height: 100px; padding-top: 30px; }
+</style>
+<div id="grid"><div id="subject"><div id="inner">A</div></div><div id="peer">A</div></div>
+<script>
+    test(() => {
+        println(`Grid and item heights: ${grid.offsetHeight}, ${subject.offsetHeight}`);
+        println(`Baseline line starts: ${inner.offsetTop - grid.offsetTop}, ${peer.offsetTop - grid.offsetTop + 30}`);
+    });
+</script>
