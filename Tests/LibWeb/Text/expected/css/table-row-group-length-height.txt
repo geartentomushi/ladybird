@@ -6,3 +6,7 @@ fixed-bodies: table 100, groups 60 / 40, rows 60 / 40
 fixed-and-auto-rows: table 100, groups 100, rows 20 / 80
 percentage-row: table 100, groups 100, rows 50 / 50
 auto-body-with-fixed-row: table 100, groups 30 / 70, rows 30 / 70
+percentage-row-in-auto-table: table 100, groups 100, rows 50 / 50
+percentage-rows-in-fixed-body: table 100, groups 60 / 40, rows 30 / 30 / 40
+fixed-bodies-share-extra: table 200, groups 100 / 100, rows 100 / 100
+fixed-bodies-mixed-rows: table 200, groups 100 / 100, rows 100 / 30 / 70

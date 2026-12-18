@@ -34,6 +34,21 @@
     <tbody style="height: 30px"><tr><td>x</td></tr></tbody>
     <tbody><tr style="height: 20px"><td>x</td></tr></tbody>
 </table>
+<table id="percentage-row-in-auto-table">
+    <tbody style="height: 100px"><tr style="height: 50%"><td>x</td></tr><tr><td>x</td></tr></tbody>
+</table>
+<table id="percentage-rows-in-fixed-body" style="height: 100px">
+    <tbody style="height: 60px"><tr style="height: 50%"><td>x</td></tr><tr style="height: 50%"><td>x</td></tr></tbody>
+    <tbody><tr><td>x</td></tr></tbody>
+</table>
+<table id="fixed-bodies-share-extra" style="height: 200px">
+    <tbody style="height: 50px"><tr><td>x</td></tr></tbody>
+    <tbody style="height: 50px"><tr style="height: 20px"><td>x</td></tr></tbody>
+</table>
+<table id="fixed-bodies-mixed-rows" style="height: 200px">
+    <tbody style="height: 50px"><tr><td>x</td></tr></tbody>
+    <tbody style="height: 50px"><tr style="height: 30px"><td>x</td></tr><tr><td>x</td></tr></tbody>
+</table>
 <script>
     test(() => {
         const height = element => element.getBoundingClientRect().height;

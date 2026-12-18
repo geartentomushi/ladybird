@@ -150,6 +150,34 @@ fn grid_line_offsets(sizes: impl ExactSizeIterator<Item = CssPixels>) -> Vec<Css
     offsets
 }
 
+/// Splits `amount` in proportion to `sizes`, or evenly if they are all zero, into shares that add up to exactly `amount`.
+fn proportional_shares(sizes: &[CssPixels], amount: CssPixels) -> Vec<CssPixels> {
+    let total = sizes.iter().fold(CssPixels::default(), |sum, &size| sum + size);
+    let weights = sizes
+        .iter()
+        .map(|size| {
+            if total > CssPixels::default() {
+                size.to_double()
+            } else {
+                1.0
+            }
+        })
+        .collect::<Vec<_>>();
+    let total_weight: f64 = weights.iter().sum();
+    let mut accumulated_weight = 0.0;
+    let mut distributed = CssPixels::default();
+    weights
+        .into_iter()
+        .map(|weight| {
+            accumulated_weight += weight;
+            let target = CssPixels::nearest_value_for(amount.to_double() * accumulated_weight / total_weight);
+            let share = target - distributed;
+            distributed = target;
+            share
+        })
+        .collect()
+}
+
 pub(crate) struct CollapsedBorderGrid {
     horizontal_lines: Vec<Vec<CollapsedBorderEdge>>,
     vertical_lines: Vec<Vec<CollapsedBorderEdge>>,
@@ -3492,12 +3520,12 @@ impl<'pass> TableFormattingContext<'pass> {
                 sum + self.rows[index].reference_block_size
             });
             if group_block_size > rows_block_size {
+                // INTEROP: Like Chrome, the percentage block sizes of these rows resolve against the group's.
                 self.grow_rows(
-                    &rows,
                     &rows,
                     &cells_by_row,
                     group_block_size - rows_block_size,
-                    self.table_percentage_basis,
+                    group_block_size,
                     |row| &mut row.reference_block_size,
                 );
             }
@@ -3648,12 +3676,39 @@ impl<'pass> TableFormattingContext<'pass> {
         cells_by_row
     }
 
+    /// Adds `amount` to the final block sizes of `rows`, all in row groups with a length block size: to each group in
+    /// proportion to its block size, and then to its rows (see grow_rows).
+    fn grow_sized_row_groups(&mut self, rows: &[usize], cells_by_row: &[Vec<usize>], amount: CssPixels) {
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for &index in rows {
+            let parent = self.parent(self.rows[index].box_);
+            match groups.last_mut() {
+                Some(group) if self.parent(self.rows[group[0]].box_) == parent => group.push(index),
+                _ => groups.push(vec![index]),
+            }
+        }
+        let spacing = self.border_spacing_block();
+        let group_block_sizes = groups
+            .iter()
+            .map(|group| {
+                group.iter().fold((group.len() - 1) * spacing, |sum, &index| {
+                    sum + self.rows[index].final_block_size
+                })
+            })
+            .collect::<Vec<_>>();
+        let shares = proportional_shares(&group_block_sizes, amount);
+        for ((group, group_block_size), share) in groups.iter().zip(group_block_sizes).zip(shares) {
+            self.grow_rows(group, cells_by_row, share, group_block_size + share, |row| {
+                &mut row.final_block_size
+            });
+        }
+    }
+
     /// Adds `amount` to the `block_size` of `rows`: first to the rows with a percentage block size, up to that size,
-    /// then to the auto rows among `proportional_rows` in proportion to their sizes, or to all of them if none is auto.
+    /// then to the auto rows in proportion to their sizes, or to all of them if none is auto.
     fn grow_rows(
         &mut self,
         rows: &[usize],
-        proportional_rows: &[usize],
         cells_by_row: &[Vec<usize>],
         mut amount: CssPixels,
         percentage_basis: CssPixels,
@@ -3673,13 +3728,13 @@ impl<'pass> TableFormattingContext<'pass> {
         if amount <= CssPixels::default() {
             return;
         }
-        let auto_rows = proportional_rows
+        let auto_rows = rows
             .iter()
             .copied()
             .filter(|&index| self.row_is_auto(index, &cells_by_row[index]))
             .collect::<Vec<_>>();
         if auto_rows.is_empty() {
-            self.grow_rows_proportionally(proportional_rows, amount, block_size);
+            self.grow_rows_proportionally(rows, amount, block_size);
         } else {
             self.grow_rows_proportionally(&auto_rows, amount, block_size);
         }
@@ -3693,28 +3748,12 @@ impl<'pass> TableFormattingContext<'pass> {
         amount: CssPixels,
         block_size: impl Fn(&mut Row) -> &mut CssPixels,
     ) {
-        let total = rows.iter().fold(CssPixels::default(), |sum, &index| {
-            sum + *block_size(&mut self.rows[index])
-        });
-        let weights = rows
+        let sizes = rows
             .iter()
-            .map(|&index| {
-                if total > CssPixels::default() {
-                    block_size(&mut self.rows[index]).to_double()
-                } else {
-                    1.0
-                }
-            })
+            .map(|&index| *block_size(&mut self.rows[index]))
             .collect::<Vec<_>>();
-        let total_weight: f64 = weights.iter().sum();
-        // Hand out cumulative shares so that the rounded increments add up to exactly `amount`.
-        let mut accumulated_weight = 0.0;
-        let mut distributed = CssPixels::default();
-        for (&index, weight) in rows.iter().zip(weights) {
-            accumulated_weight += weight;
-            let target = CssPixels::nearest_value_for(amount.to_double() * accumulated_weight / total_weight);
-            *block_size(&mut self.rows[index]) += target - distributed;
-            distributed = target;
+        for (&index, share) in rows.iter().zip(proportional_shares(&sizes, amount)) {
+            *block_size(&mut self.rows[index]) += share;
         }
     }
 
@@ -3777,7 +3816,8 @@ impl<'pass> TableFormattingContext<'pass> {
                 (body_rows, body_sum + excess)
             };
             // INTEROP: Like Chrome, rows in row groups with a length block size, which already hold that size (see
-            //          grow_rows_to_row_group_block_sizes), only grow further when every growing row is in one.
+            //          grow_rows_to_row_group_block_sizes), only grow further when every growing row is in one, and
+            //          then those groups share the extra size in proportion to their block sizes.
             let rows_outside_sized_groups = growing_rows
                 .iter()
                 .copied()
@@ -3786,19 +3826,17 @@ impl<'pass> TableFormattingContext<'pass> {
                         .is_none()
                 })
                 .collect::<Vec<_>>();
-            let proportional_rows = if rows_outside_sized_groups.is_empty() {
-                &growing_rows
+            if rows_outside_sized_groups.is_empty() {
+                self.grow_sized_row_groups(&growing_rows, &cells_by_row, excess);
             } else {
-                &rows_outside_sized_groups
-            };
-            self.grow_rows(
-                &growing_rows,
-                proportional_rows,
-                &cells_by_row,
-                excess,
-                percentage_basis,
-                |row| &mut row.final_block_size,
-            );
+                self.grow_rows(
+                    &rows_outside_sized_groups,
+                    &cells_by_row,
+                    excess,
+                    percentage_basis,
+                    |row| &mut row.final_block_size,
+                );
+            }
         }
         // Add undistributable space due to border spacing: https://www.w3.org/TR/css-tables-3/#computing-undistributable-space.
         let spacing = self.border_spacing_block();
