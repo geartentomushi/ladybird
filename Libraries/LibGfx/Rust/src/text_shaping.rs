@@ -296,6 +296,9 @@ fn shape_into_buffer(
                 TextType::Common | TextType::ContextDependent | TextType::EndPadding => {}
             }
             harfbuzz::hb_buffer_guess_segment_properties(buffer.0);
+            if language.fallback_script() != 0 && harfbuzz::hb_buffer_get_script(buffer.0) == 0 {
+                harfbuzz::hb_buffer_set_script(buffer.0, language.fallback_script());
+            }
         }
     }
 

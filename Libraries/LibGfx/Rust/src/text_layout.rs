@@ -50,7 +50,47 @@ pub struct JoiningContext {
 /// The language text is shaped in, which selects the OpenType language system that a font applies to it: an
 /// `hb_language_t`, which HarfBuzz interns for the life of the process, or none for its default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ShapingLanguage(usize);
+#[repr(transparent)]
+pub struct LanguageTag(usize);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ShapingScript(u32);
+
+impl ShapingScript {
+    fn of(code_point: u32) -> Self {
+        // SAFETY: The default Unicode functions are immutable and may be called by any thread.
+        let script = unsafe { harfbuzz::hb_unicode_script(harfbuzz::hb_unicode_funcs_get_default(), code_point) };
+        match script {
+            harfbuzz::SCRIPT_COMMON | harfbuzz::SCRIPT_INHERITED | harfbuzz::SCRIPT_UNKNOWN => Self::default(),
+            _ => Self(script),
+        }
+    }
+
+    fn is_boundary(code_point: u32) -> bool {
+        matches!(code_point, 0x0a | 0x0c | 0x0d | 0x85 | 0x2028 | 0x2029 | 0xfffc)
+    }
+
+    pub fn after_text(self, text: &[u16]) -> Self {
+        let mut end = text.len();
+        while end != 0 {
+            let code_point = ak::unicode_utils::previous_code_point_at(text, &mut end);
+            if Self::is_boundary(code_point) {
+                return Self::default();
+            }
+            let script = Self::of(code_point);
+            if script != Self::default() {
+                return script;
+            }
+        }
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ShapingLanguage {
+    language: LanguageTag,
+    fallback_script: ShapingScript,
+}
 
 impl ShapingLanguage {
     /// The language of a BCP 47 tag, such as the value of a lang attribute, or none for an empty tag.
@@ -61,7 +101,12 @@ impl ShapingLanguage {
         }
         let language_of = |bytes: &[u8]| {
             // SAFETY: The text is as long as the length given with it.
-            Self(unsafe { harfbuzz::hb_language_from_string(bytes.as_ptr(), bytes.len() as std::ffi::c_int) } as usize)
+            Self {
+                language: LanguageTag(unsafe {
+                    harfbuzz::hb_language_from_string(bytes.as_ptr(), bytes.len() as std::ffi::c_int)
+                } as usize),
+                ..Self::default()
+            }
         };
         let mut buffer = [0u8; 64];
         match buffer.get_mut(..tag.len()) {
@@ -79,11 +124,47 @@ impl ShapingLanguage {
     #[must_use]
     pub fn from_opentype_tag(tag: [u8; 4]) -> Self {
         // SAFETY: Any tag maps to a language.
-        Self(unsafe { harfbuzz::hb_ot_tag_to_language(u32::from_be_bytes(tag)) } as usize)
+        Self {
+            language: LanguageTag(unsafe { harfbuzz::hb_ot_tag_to_language(u32::from_be_bytes(tag)) } as usize),
+            ..Self::default()
+        }
+    }
+
+    /// Keep a language-specific OpenType substitution available to script-neutral text split off by an inline boundary.
+    pub fn with_script_from_preceding_text(self, text: &[u16], script: ShapingScript) -> Self {
+        if self.language != LanguageTag::default()
+            && script != ShapingScript::default()
+            && char::decode_utf16(text.iter().copied()).all(|character| {
+                character.is_ok_and(|ch| {
+                    !ShapingScript::is_boundary(ch as u32) && ShapingScript::of(ch as u32) == ShapingScript::default()
+                })
+            })
+        {
+            return Self {
+                fallback_script: script,
+                ..self
+            };
+        }
+        self
     }
 
     pub(crate) fn as_raw(self) -> *const std::ffi::c_void {
-        self.0 as *const std::ffi::c_void
+        self.language.0 as *const std::ffi::c_void
+    }
+
+    pub fn tag(self) -> LanguageTag {
+        self.language
+    }
+
+    pub fn from_language_tag(language: LanguageTag) -> Self {
+        Self {
+            language,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn fallback_script(self) -> u32 {
+        self.fallback_script.0
     }
 }
 
@@ -1569,7 +1650,10 @@ mod shaping_cache_tests {
         let text: Vec<u16> = "fi".encode_utf16().collect();
         let turkish = FontShapeCacheKey {
             font_id: 1,
-            language: ShapingLanguage(0x10),
+            language: ShapingLanguage {
+                language: LanguageTag(0x10),
+                ..ShapingLanguage::default()
+            },
         };
         cache.shape_for(key(1), &text, params_with_letter_spacing(0.0), || {
             shape_with_glyph_count(1)

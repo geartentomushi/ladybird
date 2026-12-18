@@ -183,7 +183,7 @@ pub(crate) struct TextChunkCacheKey {
     pub(crate) frozen_font_list_fill_generation: u32,
     pub(crate) splits_at_orientation_changes: bool,
     /// Whether shaping keeps chunks independent of each other depends on the language they're shaped in.
-    pub(crate) shaping_language: libgfx_rust::text_layout::ShapingLanguage,
+    pub(crate) shaping_language: libgfx_rust::text_layout::LanguageTag,
 }
 
 pub(crate) struct CachedTextChunks {
@@ -779,13 +779,13 @@ mod tests {
             frozen_font_list: crate::css::style::pointer_key::PointerLookup::new(&frozen_font_list, ()),
             frozen_font_list_fill_generation: 0,
             splits_at_orientation_changes: false,
-            shaping_language: ShapingLanguage::from_tag(&"tr".encode_utf16().collect::<Vec<_>>()),
+            shaping_language: ShapingLanguage::from_tag(&"tr".encode_utf16().collect::<Vec<_>>()).tag(),
         };
         let mut memos = TextMemos::default();
         memos.cover_text_states(1);
         let turkish = memos.text_chunks(0, content.rendered(), &key, None, ChunkedText::default);
         turkish.note_independent_chunks_for_spacing(0.0, 0.0);
-        key.shaping_language = ShapingLanguage::from_tag(&"en".encode_utf16().collect::<Vec<_>>());
+        key.shaping_language = ShapingLanguage::from_tag(&"en".encode_utf16().collect::<Vec<_>>()).tag();
         let english = memos.text_chunks(0, content.rendered(), &key, None, ChunkedText::default);
         assert!(!std::sync::Arc::ptr_eq(&turkish, &english));
         assert!(!english.has_independent_chunks_for_spacing(0.0, 0.0));

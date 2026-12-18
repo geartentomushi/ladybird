@@ -167,6 +167,8 @@ pub const DIRECTION_BTT: u32 = 7;
 pub const SCRIPT_COMMON: u32 = 0x5A797979;
 /// `HB_SCRIPT_INHERITED`, the tag `Zinh`
 pub const SCRIPT_INHERITED: u32 = 0x5A696E68;
+/// `HB_SCRIPT_UNKNOWN`
+pub const SCRIPT_UNKNOWN: u32 = 0x5A7A7A7A;
 /// `HB_SCRIPT_LATIN`, the tag `Latn`
 pub const SCRIPT_LATIN: u32 = 0x4C61746E;
 /// `HB_SCRIPT_ARABIC`, the tag `Arab`
@@ -266,6 +268,7 @@ mod ffi {
         pub fn hb_language_from_string(text: *const u8, length: c_int) -> *const c_void;
         pub fn hb_ot_tag_to_language(tag: u32) -> *const c_void;
         pub fn hb_buffer_get_direction(buffer: *const HbBuffer) -> u32;
+        pub fn hb_buffer_get_script(buffer: *const HbBuffer) -> u32;
         pub fn hb_buffer_guess_segment_properties(buffer: *mut HbBuffer);
         pub fn hb_buffer_get_glyph_infos(buffer: *mut HbBuffer, length: *mut c_uint) -> *mut HbGlyphInfo;
         pub fn hb_buffer_get_glyph_positions(buffer: *mut HbBuffer, length: *mut c_uint) -> *mut HbGlyphPosition;
