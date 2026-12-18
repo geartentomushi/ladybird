@@ -1342,6 +1342,15 @@ fn fly_first_round(
     {
         return false;
     }
+    // A geometry read in the next update's animation frame callbacks can consume a flown
+    // round before resize observation records its position options.
+    let may_have_position_options = document_host.known_arena_facts().map_or_else(
+        || read_arena(document_host, read, (), |arena, ()| arena.may_have_position_options()),
+        |facts| facts.may_have_position_options,
+    );
+    if may_have_position_options {
+        return false;
+    }
     let round = next_round(main_thread, document_host, read, &host, facts, false);
     crate::render_state::fly(document_host, crate::render_state::FrameJob::Round(round), license);
     true

@@ -4959,14 +4959,8 @@ impl<'pass> AbsposEngine<'pass> {
                 .or_else(|| options.iter().position(|&option| option == 0))
                 .expect("the base styles are a position option")
         };
-        // NB: The current styles are those of the position option the box is laid out with, even one a layout chose
-        //     since its last successful position option was recorded. Where nothing fits, the box takes its last
-        //     successful position option, or its base styles if it has none.
-        let current = index_of_choice(
-            arena
-                .position_option_in_use(node)
-                .or_else(|| arena.last_successful_position_option(node)),
-        );
+        // Use the option recorded at the resize observation step. A forced layout between scroll or style writes
+        // can try an option using intermediate geometry, but must not make that option sticky.
         let last_successful_option = arena.last_successful_position_option(node).filter(valid_choice);
         let last_successful = index_of_choice(last_successful_option);
         let choice_of = |option: u32| abspos_inputs::PositionOptionChoice {
@@ -4988,8 +4982,8 @@ impl<'pass> AbsposEngine<'pass> {
         // INTEROP: Start with the first fitting sorted option if no option has succeeded yet.
         let chosen = if anchor.has_position_try_order && last_successful_option.is_none() {
             (0..options.len()).find(|&index| fits(index)).unwrap_or(last_successful)
-        } else if fits(current) {
-            current
+        } else if fits(last_successful) {
+            last_successful
         } else {
             // 2. For each option in the position options list:
             //    1. If option is currently abspos's last successful position option, continue.
@@ -4997,7 +4991,7 @@ impl<'pass> AbsposEngine<'pass> {
             // 3. Assert: The previous step finished without finding a position option that avoids overflow.
             // 4. Return current styles.
             (0..options.len())
-                .filter(|&index| index != current)
+                .filter(|&index| index != last_successful)
                 .find(|&index| fits(index))
                 .unwrap_or(last_successful)
         };
