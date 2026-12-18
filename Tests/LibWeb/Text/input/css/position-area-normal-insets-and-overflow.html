@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #container { position: relative; width: 100px; height: 120px; }
+    #anchor { position: absolute; anchor-name: --anchor; inset: 0; place-self: center; width: 20px; height: 20px; }
+    #inset, #overflow { position: absolute; position-anchor: --anchor; width: 10px; }
+    #inset { position-area: top; right: 0; height: 10px; }
+    #overflow { position-area: top center; place-self: unsafe normal; height: 80px; }
+</style>
+<div id="container">
+    <div id="anchor"></div>
+    <div id="inset"></div>
+    <div id="overflow"></div>
+</div>
+<script>
+    test(() => {
+        const box = container.getBoundingClientRect();
+        println(`Aligned to right inset: ${inset.getBoundingClientRect().right === box.right}`);
+        println(`Unsafe alignment overflows: ${overflow.getBoundingClientRect().top < box.top}`);
+    });
+</script>

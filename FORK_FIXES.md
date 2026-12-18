@@ -1161,6 +1161,11 @@ Status tags:
 - **Why it existed**: Position-area layout used the local padding box rather than the extent of the scrollable content.
 - **Fix**: Use the scrollable containing block derived from the normal-flow content and padding before laying out anchored descendants.
 
+### [PR #336](https://github.com/geartentomushi/ladybird/pull/336) — Honor position-area inset and overflow alignment *(Active)*
+- **Issue**: An auto inset could make normal alignment act like explicit anchor centering, and `unsafe normal` could incorrectly shift overflowing boxes.
+- **Why it existed**: The upstream alignment code treated implicit and explicit anchor centering alike, and discarded the explicit overflow modifier for normal alignment.
+- **Fix**: Keep the one-auto-inset exception for explicit anchor centering and honor unsafe alignment on a position area.
+
 ### [PR #217](https://github.com/geartentomushi/ladybird/pull/217) — Keep anchors available inside columns *(Active)*
 - **Issue**: An absolutely positioned box inside a column could lose its anchor's position and size.
 - **Why it existed**: Column continuation delayed laying out the positioned box that contained the anchor until after the other box looked it up.
