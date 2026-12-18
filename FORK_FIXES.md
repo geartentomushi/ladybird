@@ -1145,7 +1145,7 @@ Status tags:
 - **Why it existed**: Forced intermediate layouts overrode the option recorded at resize observation. A geometry read in the next animation frame could also consume a previous frame's layout before it recorded its option.
 - **Fix**: Prefer the last recorded option. Keep layout in step with resize observation for documents already using position options, and record options when a flown layout completes at the rendering boundary.
 
-### PR: TBD — Use the scrollable containing block for position areas *(Active)*
+### [PR #335](https://github.com/geartentomushi/ladybird/pull/335) — Use the scrollable containing block for position areas *(Active)*
 - **Issue**: An anchored box inside a positioned scroller could be moved above the viewport of the scroller even when there was space below the anchor.
 - **Why it existed**: Position-area layout used the local padding box rather than the extent of the scrollable content.
 - **Fix**: Use the scrollable containing block derived from the normal-flow content and padding before laying out anchored descendants.
