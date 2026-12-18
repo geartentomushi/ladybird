@@ -2507,7 +2507,9 @@ impl AbsposEngine<'_> {
             let rect = self.pass.frame.rect_from_physical(scrollable_block, padding_size);
             let scrollport_offset = self
                 .position_option_scrollport
-                .map_or_else(FfiCssPixelPoint::default, |scrollport| self.scrollport_offset(positioned_box, scrollport));
+                .map_or_else(FfiCssPixelPoint::default, |scrollport| {
+                    self.scrollport_offset(positioned_box, scrollport)
+                });
             let scrollable_rect = geometry::LogicalRect {
                 offset: geometry::LogicalOffset {
                     inline_offset: rect.x - geometry.padding_left - scrollport_offset.x,
@@ -2518,10 +2520,43 @@ impl AbsposEngine<'_> {
                     block_size: rect.height,
                 },
             };
-            if containing_block_info.rect == original_containing_block_rect {
-                containing_block_info.rect = scrollable_rect;
-            }
-            original_containing_block_rect = scrollable_rect;
+            let resolve_area = |explicit: (bool, bool), start, size, scrollable_start, scrollable_size, scroll| {
+                let area_start = if explicit.0 { start - scroll } else { scrollable_start };
+                let area_end = if explicit.1 {
+                    start + size - scroll
+                } else {
+                    scrollable_start + scrollable_size
+                };
+                (area_start, area_end - area_start)
+            };
+            let area = containing_block_info.rect;
+            let (inline_offset, inline_size) = resolve_area(
+                containing_block_info.grid_explicit_inline_edges,
+                area.offset.inline_offset,
+                area.size.inline_size,
+                scrollable_rect.offset.inline_offset,
+                scrollable_rect.size.inline_size,
+                scrollport_offset.x,
+            );
+            let (block_offset, block_size) = resolve_area(
+                containing_block_info.grid_explicit_block_edges,
+                area.offset.block_offset,
+                area.size.block_size,
+                scrollable_rect.offset.block_offset,
+                scrollable_rect.size.block_size,
+                scrollport_offset.y,
+            );
+            containing_block_info.rect = geometry::LogicalRect {
+                offset: geometry::LogicalOffset {
+                    inline_offset,
+                    block_offset,
+                },
+                size: geometry::LogicalSize {
+                    inline_size,
+                    block_size,
+                },
+            };
+            original_containing_block_rect = containing_block_info.rect;
         }
         let containing_block_end = geometry::LogicalOffset {
             inline_offset: containing_block_info.rect.offset.inline_offset

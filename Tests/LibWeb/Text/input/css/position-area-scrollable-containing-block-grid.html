@@ -1,0 +1,28 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    #grid {
+        display: grid;
+        grid-template: 100px / 100px;
+        position: relative;
+        overflow: hidden;
+        width: 100px;
+        height: 100px;
+    }
+    #anchor { grid-area: 1 / 1; align-self: start; anchor-name: --anchor; height: 20px; }
+    #spacer { grid-area: 1 / 1; height: 200px; }
+    .target { position: absolute; position-anchor: --anchor; position-area: bottom span-all; inset: 0; }
+    #explicit { grid-area: 1 / 1 / 2 / 2; }
+</style>
+<div id="grid">
+    <div id="anchor"></div>
+    <div id="spacer"></div>
+    <div id="explicit" class="target"></div>
+    <div id="automatic" class="target"></div>
+</div>
+<script>
+    test(() => {
+        println(`Explicit grid edges: ${explicit.offsetHeight}`);
+        println(`Automatic grid edges: ${automatic.offsetHeight}`);
+    });
+</script>

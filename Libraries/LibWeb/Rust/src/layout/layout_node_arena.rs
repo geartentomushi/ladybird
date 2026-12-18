@@ -9317,6 +9317,8 @@ mod tests {
                 block_safe_fallback: None,
             },
             containing_block_info: AbsposContainingBlockInfo {
+                grid_explicit_inline_edges: (false, false),
+                grid_explicit_block_edges: (false, false),
                 rect: Default::default(),
                 inline_placement: AxisPlacement {
                     mode: AbsposAxisMode::StaticPosition,
