@@ -6636,9 +6636,26 @@ impl<'pass> GridFormattingContext<'pass> {
                 );
                 let used_size =
                     self.block_size_contribution_with_aspect_ratio_minimum(item, Axis::Row, transferred_size);
+                let (used_size, probe_size) = if preferred.calc_size().is_some() {
+                    let resolved = self.sizing().resolve_calc_size(
+                        sizing_context::SizedBox::new(item.box_, &metrics),
+                        SizingAxis::Block,
+                        preferred,
+                        used_size,
+                        constraints.percentage_basis_block_size,
+                    );
+                    let probe_size = if used_size > transferred_size {
+                        transferred_size.min(resolved)
+                    } else {
+                        resolved
+                    };
+                    (resolved, probe_size)
+                } else {
+                    (used_size, transferred_size)
+                };
                 metrics.set_content_block_size(self.clamp_to_block_size_limits(item, used_size));
                 metrics.has_definite_block_size = true;
-                Some(self.clamp_to_block_size_limits(item, transferred_size))
+                Some(self.clamp_to_block_size_limits(item, probe_size))
             } else {
                 None
             }
