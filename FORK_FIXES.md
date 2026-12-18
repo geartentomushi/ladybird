@@ -243,7 +243,7 @@ Status tags:
 
 ## HTML Forms & Controls
 
-### Respect plaintext direction when measuring text input overflow *(Active)*
+### [#329](https://github.com/geartentomushi/ladybird/pull/329) — Respect plaintext direction when measuring text input overflow *(Active)*
 - **Issue**: A left-to-right text input with `unicode-bidi: plaintext` reported horizontal overflow for right-to-left text that should not be scrollable.
 - **Why it existed**: After the input began measuring its inner scrolling box, that box used the default bidirectional text behavior instead of the setting on the input.
 - **Fix**: Pass `unicode-bidi` through the input's internal text wrappers without changing the scrolling box's CSS direction. Inputs with `dir=auto` still scroll in their resolved direction.
