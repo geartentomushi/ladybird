@@ -16,15 +16,12 @@ use super::index::StyleAtomID;
 use super::installed_records::{InstalledRecord, InstalledRecordID, InstalledRecords};
 use super::tree::StyleNodeID;
 use crate::css::computed_longhand_table::DEPENDS_ON_VIEWPORT_METRICS;
-use crate::css::computed_values::computed_group_output_mask;
-use crate::css::computed_values::style_group_payloads_hold_image_values;
 use crate::css::host_shared::HostShared;
 use crate::css::style_value::RetainedStyleValueData;
 use crate::css::style_value::ShadowPayload;
-use crate::css::style_value::retained_value_depends_on_current_color;
 
 /// The record holds an `<image>` in a property whose images a layout node loads and observes.
-/// Derived from the record's payloads; see `style_group_payloads_hold_image_values`.
+/// Derived from the record's payloads; see `StyleGroups::holds_image_values`.
 pub(crate) const HOLDS_IMAGE_VALUES: u8 = 1 << 4;
 /// The record is display:none, or its inheritance parent's record is in a display:none subtree.
 pub(crate) const IN_DISPLAY_NONE_SUBTREE: u8 = 1 << 2;
@@ -37,9 +34,7 @@ pub(super) fn record_dependency_flags(
     facts: &super::pipeline::RecordFacts,
     payloads: &crate::css::computed_values::StyleGroups,
 ) -> u8 {
-    // SAFETY: The caller holds a reference to each of the payloads.
-    let holds_image_values = unsafe { style_group_payloads_hold_image_values(&payloads.pointers()) };
-    view_dependency_flags(facts, holds_image_values)
+    view_dependency_flags(facts, payloads.holds_image_values())
 }
 
 /// What a view of a record with `facts`, whose groups hold images or not, says its values depend on.
@@ -316,17 +311,6 @@ impl<'a> ViewLonghands<'a> {
         }
     }
 
-    /// What the computation settled beside the values, which the host starts an update of the
-    /// element's style from.
-    pub(crate) fn metadata(self) -> crate::css::computed_longhand_table::FfiComputedStyleMetadata {
-        crate::css::computed_longhand_table::FfiComputedStyleMetadata {
-            display_before_box_type_transformation: self.0.rare().value_facts.display_before_box_type_transformation(),
-            effective_color_scheme: self.0.effective_color_scheme(),
-            dependency_flags: self.0.facts().dependency_flags(),
-            in_display_none_subtree: self.0.facts().in_display_none_subtree(),
-        }
-    }
-
     /// The value of `property` the element's styles read: what `overlay` composes over these
     /// longhands where it wins, else its recorded `currentcolor`-dependent specified value where
     /// the computation did not evaluate it, else its computed value, as
@@ -393,6 +377,12 @@ impl<'a> ViewLonghands<'a> {
                     && crate::css::animated_overlay::overlay_wins(entry, self.is_important(entry.property))
             })
             .map(|entry| (entry.property, entry.clone_value()))
+    }
+
+    /// The groups the base style resolved against the element's color, excluding values
+    /// that hold plain `currentcolor` for their readers to resolve.
+    pub(super) fn current_color_groups(self) -> u32 {
+        self.0.rare().value_facts.current_color_groups()
     }
 
     /// The recorded specified values of the longhands whose computed values depend on what the
@@ -665,6 +655,20 @@ mod animation_overlay_slots {
             let final_style_record = record.final_style_record();
             self.retired.push(record);
             final_style_record
+        }
+
+        pub(super) fn holds_no_records_opening_or_closing_quotes(&self) -> bool {
+            // NB: Bound the work of a geometry read, including slots left empty by earlier animations.
+            //     A box may pin an overlay after its target let the assignment go. Check every sampled
+            //     style, including retired records still available to readers.
+            if self.slots.len() == self.free.len() && self.retired.is_empty() {
+                return true;
+            }
+            const MAX_SLOTS_TO_CHECK: usize = 64;
+            self.slots.len() + self.retired.len() <= MAX_SLOTS_TO_CHECK
+                && !self
+                    .records()
+                    .any(|record| super::super::installed_records::record_opens_or_closes_quotes(record))
         }
 
         pub(super) fn retired_records(&self) -> usize {
@@ -1048,6 +1052,19 @@ impl ComputedGroupSets {
             && self.retired_animation_overlay_records() == 0
     }
 
+    /// Whether no record that an element or a box holds, and no animation overlay, opens or closes quotes in `content`.
+    pub(super) fn holds_no_records_opening_or_closing_quotes(&self) -> bool {
+        self.installed.holds_no_records_opening_or_closing_quotes()
+            && self
+                .animation_overlay_slots
+                .holds_no_records_opening_or_closing_quotes()
+    }
+
+    /// Whether no node holds any pseudo-element record.
+    pub(super) fn has_no_pseudo_rows_anywhere(&self) -> bool {
+        self.pseudo_rows_by_node.is_empty()
+    }
+
     /// Whether the node holds a record for no pseudo-element.
     pub(super) fn has_no_pseudo_rows(&self, node: StyleNodeID) -> bool {
         self.pseudo_rows(node).is_empty()
@@ -1407,8 +1424,7 @@ impl ComputedGroupSets {
         let final_style_record = self.next_animation_overlay_record();
         let installed = self.installed.get(base).expect("installed style record is live");
         let mut dependency_flags = installed.dependency_flags();
-        // SAFETY: Published style-group payloads stay live while their records do.
-        if unsafe { style_group_payloads_hold_image_values(&payloads.pointers()) } {
+        if payloads.holds_image_values() {
             dependency_flags |= HOLDS_IMAGE_VALUES;
         }
         if let Some(in_display_none_subtree) = in_display_none_subtree {
@@ -1722,31 +1738,6 @@ impl ComputedGroupSets {
             .filter_map(|row| (row.published && row.highlight_name.is_none()).then_some(row.kind))
     }
 
-    /// The groups whose values read, from `values`, the recorded specified values of the longhands
-    /// whose computed values depend on what the element inherits, one that `depends_on_input`.
-    pub(super) fn specified_value_dependency_mask_of<'a>(
-        values: impl Iterator<Item = (u16, &'a RetainedStyleValueData)>,
-        depends_on_input: impl Fn(&RetainedStyleValueData) -> bool,
-    ) -> u32 {
-        values
-            .filter(|(_, value)| depends_on_input(value))
-            // Logical aliases retain their specified values but own no output payload. Their
-            // resolved physical longhands are recorded separately and name the actual group.
-            .filter_map(|(property, _)| computed_group_output_mask(property))
-            .fold(0, |mask, groups| mask | groups)
-    }
-
-    /// The groups whose specified values in `longhands` actually read `currentColor` while computing.
-    #[must_use]
-    pub(crate) fn current_color_dependency_mask(longhands: ViewLonghands<'_>) -> u32 {
-        Self::specified_value_dependency_mask_of(
-            longhands.inheritance_dependent_values(),
-            retained_value_depends_on_current_color,
-        ) | crate::css::table_group_builder::groups_reading_current_color_through_inherited_values(|property| {
-            longhands.value(property)
-        })
-    }
-
     /// Whether a raw final record identity still names a live installed record.
     pub fn final_style_record_is_live(&self, raw_style_record: u64) -> bool {
         FinalStyleRecordID(raw_style_record)
@@ -1756,8 +1747,7 @@ impl ComputedGroupSets {
 
     /// The raw custom-property environment identity behind a node's record.
     pub fn custom_property_environment_identity(&self, node: StyleNodeID) -> Option<u64> {
-        let installed = self.installed_column.get(node.element_index()? as usize)?.as_ref()?.id;
-        Some(self.installed.get(installed)?.custom_property_environment())
+        Some(self.held_record(node)?.custom_property_environment())
     }
 
     /// Each element holding an installed record, with the custom-property environment that names.

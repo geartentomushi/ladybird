@@ -8,6 +8,8 @@
 #include <LibIPC/Encoder.h>
 #include <LibWebCommon/HTML/NavigationParamsDescriptor.h>
 #include <LibWebCommon/HTML/NavigationResponseCodecs.h>
+#include <LibWebCommon/ServiceWorker/ServiceWorkerTypes.h>
+#include <LibWebCommon/WebExtensions/ContentScriptsCodecs.h>
 
 namespace IPC {
 
@@ -33,66 +35,6 @@ ErrorOr<Web::HTML::OpenerPolicy> decode(Decoder& decoder)
 }
 
 template<>
-ErrorOr<void> encode(Encoder& encoder, Web::HTML::OpenerPolicyEnforcementResult const& result)
-{
-    TRY(encoder.encode(result.needs_a_browsing_context_group_switch));
-    TRY(encoder.encode(result.would_need_a_browsing_context_group_switch_due_to_report_only));
-    TRY(encoder.encode(result.url));
-    TRY(encoder.encode(result.origin));
-    TRY(encoder.encode(result.opener_policy));
-    TRY(encoder.encode(result.current_context_is_navigation_source));
-    return {};
-}
-
-template<>
-ErrorOr<Web::HTML::OpenerPolicyEnforcementResult> decode(Decoder& decoder)
-{
-    return Web::HTML::OpenerPolicyEnforcementResult {
-        .needs_a_browsing_context_group_switch = TRY(decoder.decode<bool>()),
-        .would_need_a_browsing_context_group_switch_due_to_report_only = TRY(decoder.decode<bool>()),
-        .url = TRY(decoder.decode<URL::URL>()),
-        .origin = TRY(decoder.decode<URL::Origin>()),
-        .opener_policy = TRY(decoder.decode<Web::HTML::OpenerPolicy>()),
-        .current_context_is_navigation_source = TRY(decoder.decode<bool>()),
-    };
-}
-
-template<>
-ErrorOr<void> encode(Encoder& encoder, Web::HTML::NavigationRequestDescriptor const& request)
-{
-    TRY(encoder.encode(request.url_list));
-    TRY(encoder.encode(request.method));
-    TRY(encoder.encode(request.client_is_null));
-    TRY(encoder.encode(request.referrer));
-    TRY(encoder.encode(request.referrer_policy));
-    TRY(encoder.encode(request.policy_container));
-    TRY(encoder.encode(request.redirect_count));
-    TRY(encoder.encode(request.text_directive_user_activation));
-    TRY(encoder.encode(request.browsing_context_group_has_multiple_contexts));
-    TRY(encoder.encode(request.cache_mode));
-    TRY(encoder.encode(request.skips_service_workers));
-    return {};
-}
-
-template<>
-ErrorOr<Web::HTML::NavigationRequestDescriptor> decode(Decoder& decoder)
-{
-    return Web::HTML::NavigationRequestDescriptor {
-        .url_list = TRY(decoder.decode<Vector<URL::URL>>()),
-        .method = TRY(decoder.decode<ByteString>()),
-        .client_is_null = TRY(decoder.decode<bool>()),
-        .referrer = TRY(decoder.decode<Web::Fetch::Infrastructure::RequestReferrerType>()),
-        .referrer_policy = TRY(decoder.decode<Web::ReferrerPolicy::ReferrerPolicy>()),
-        .policy_container = TRY(decoder.decode<Web::HTML::SerializedPolicyContainer>()),
-        .redirect_count = TRY(decoder.decode<u8>()),
-        .text_directive_user_activation = TRY(decoder.decode<bool>()),
-        .browsing_context_group_has_multiple_contexts = TRY(decoder.decode<bool>()),
-        .cache_mode = TRY(decoder.decode<HTTP::CacheMode>()),
-        .skips_service_workers = TRY(decoder.decode<bool>()),
-    };
-}
-
-template<>
 ErrorOr<void> encode(Encoder& encoder, Web::HTML::NavigationResponseBodyHandle const& handle)
 {
     TRY(encoder.encode(handle.request_server_client_id));
@@ -110,6 +52,23 @@ ErrorOr<Web::HTML::NavigationResponseBodyHandle> decode(Decoder& decoder)
         .request_server_request_id = TRY(decoder.decode<u64>()),
         .request_server_top_level_site = TRY(decoder.decode<Optional<Utf16String>>()),
         .devtools_request_id = TRY(decoder.decode<Optional<u64>>()),
+    };
+}
+
+template<>
+ErrorOr<void> encode(Encoder& encoder, Web::HTML::NavigationResponseBodyStream const& stream)
+{
+    TRY(encoder.encode(stream.bytes_read));
+    TRY(encoder.encode(stream.channel));
+    return {};
+}
+
+template<>
+ErrorOr<Web::HTML::NavigationResponseBodyStream> decode(Decoder& decoder)
+{
+    return Web::HTML::NavigationResponseBodyStream {
+        .bytes_read = TRY(decoder.decode<ByteBuffer>()),
+        .channel = TRY(decoder.decode<IPC::TransportHandle>()),
     };
 }
 
@@ -186,13 +145,15 @@ ErrorOr<void> encode(Encoder& encoder, Web::HTML::DocumentInitialization const& 
     TRY(encoder.encode(initialization.permissions_policy));
     TRY(encoder.encode(initialization.window));
     TRY(encoder.encode(initialization.environment_id));
+    TRY(encoder.encode(initialization.active_service_worker));
     TRY(encoder.encode(initialization.agent_cluster_is_origin_keyed));
     TRY(encoder.encode(initialization.new_browsing_context_group_id));
     TRY(encoder.encode(initialization.referrer));
     TRY(encoder.encode(initialization.navigation_cache_mode));
     TRY(encoder.encode(initialization.text_directive_user_activation));
     TRY(encoder.encode(initialization.browsing_context_group_has_multiple_contexts));
-    return encoder.encode(initialization.redirect_count);
+    TRY(encoder.encode(initialization.redirect_count));
+    return encoder.encode(initialization.content_scripts);
 }
 
 template<>
@@ -245,6 +206,7 @@ ErrorOr<Web::HTML::DocumentInitialization> decode(Decoder& decoder)
         .permissions_policy = TRY(decoder.decode<Web::PermissionsPolicy::PermissionsPolicy>()),
         .window = TRY((decoder.decode<Variant<Web::HTML::ReusedWindow, Web::HTML::NewWindow>>())),
         .environment_id = TRY(decoder.decode<Web::HTML::EnvironmentId>()),
+        .active_service_worker = TRY(decoder.decode<Optional<Web::ServiceWorker::ServiceWorkerDescriptor>>()),
         .agent_cluster_is_origin_keyed = TRY(decoder.decode<bool>()),
         .new_browsing_context_group_id = TRY(decoder.decode<Optional<u64>>()),
         .referrer = TRY(decoder.decode<Optional<URL::URL>>()),
@@ -252,6 +214,7 @@ ErrorOr<Web::HTML::DocumentInitialization> decode(Decoder& decoder)
         .text_directive_user_activation = TRY(decoder.decode<bool>()),
         .browsing_context_group_has_multiple_contexts = TRY(decoder.decode<bool>()),
         .redirect_count = TRY(decoder.decode<u16>()),
+        .content_scripts = TRY(decoder.decode<Vector<Web::WebExtensions::ContentScriptsOfExtension>>()),
     };
 }
 

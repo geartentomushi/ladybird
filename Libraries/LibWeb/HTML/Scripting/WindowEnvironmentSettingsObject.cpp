@@ -5,6 +5,7 @@
  */
 
 #include <LibGC/Heap.h>
+#include <LibWeb/Bindings/MainThreadVM.h>
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/DOM/Document.h>
@@ -13,16 +14,14 @@
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/WindowEnvironmentSettingsObject.h>
 #include <LibWeb/HTML/Window.h>
-#include <LibWeb/ServiceWorker/Registration.h>
-#include <LibWeb/StorageAPI/StorageKey.h>
 #include <LibWebCommon/HTML/CrossOrigin/OpenerPolicy.h>
 
 namespace Web::HTML {
 
 GC_DEFINE_ALLOCATOR(WindowEnvironmentSettingsObject);
 
-WindowEnvironmentSettingsObject::WindowEnvironmentSettingsObject(Window& window, NonnullOwnPtr<JS::ExecutionContext> execution_context)
-    : EnvironmentSettingsObject(move(execution_context))
+WindowEnvironmentSettingsObject::WindowEnvironmentSettingsObject(Window& window, GC::Ref<GC::Cell> execution_context)
+    : EnvironmentSettingsObject(execution_context)
     , m_window(window)
 {
     m_window->set_environment_settings_object({}, *this);
@@ -37,19 +36,16 @@ void WindowEnvironmentSettingsObject::visit_edges(GC::Cell::Visitor& visitor)
 }
 
 // https://html.spec.whatwg.org/multipage/window-object.html#set-up-a-window-environment-settings-object
-void WindowEnvironmentSettingsObject::setup(Page& page, URL::URL const& creation_url, NonnullOwnPtr<JS::ExecutionContext> execution_context, GC::Ptr<BrowsingContext> target_browsing_context, URL::URL top_level_creation_url, URL::Origin top_level_origin, Optional<u64> agent_cluster_id, CrossOriginIsolationMode agent_cluster_cross_origin_isolation_mode, Optional<EnvironmentId> environment_id, bool may_be_controlled)
+void WindowEnvironmentSettingsObject::setup(Page& page, URL::URL const& creation_url, GC::Ref<GC::Cell> execution_context, GC::Ptr<BrowsingContext> target_browsing_context, URL::URL top_level_creation_url, URL::Origin top_level_origin, Optional<u64> agent_cluster_id, CrossOriginIsolationMode agent_cluster_cross_origin_isolation_mode, Optional<EnvironmentId> environment_id)
 {
     // 1. Let realm be the value of execution context's Realm component.
-    auto realm = execution_context->realm();
-    VERIFY(realm);
-
     // 2. Let window be realm's global object.
-    auto* window = window_from_global_object(realm->global_object());
+    auto* window = as_if<Window>(Bindings::global_of_realm_execution_context(execution_context));
     VERIFY(window);
 
     // 3. Let settings object be a new environment settings object whose algorithms are defined as follows:
     // NOTE: See the functions defined for this class.
-    auto settings_object = realm->create<WindowEnvironmentSettingsObject>(*window, move(execution_context));
+    auto settings_object = GC::Heap::the().allocate<WindowEnvironmentSettingsObject>(*window, execution_context);
     settings_object->m_agent_cluster_id = agent_cluster_id;
     settings_object->m_agent_cluster_cross_origin_isolation_mode = agent_cluster_cross_origin_isolation_mode;
 
@@ -57,8 +53,8 @@ void WindowEnvironmentSettingsObject::setup(Page& page, URL::URL const& creation
     //    1. Set settings object's id to reservedEnvironment's id, target browsing context to reservedEnvironment's
     //       target browsing context, and active service worker to reservedEnvironment's active service worker.
     //    2. Set reservedEnvironment's id to the empty string.
-    // NB: The Hub sends the reserved environment's ID and the agent already holds its target browsing context.
-    // FIXME: Use the reserved environment's active service worker, if any.
+    // NB: The Hub sends the reserved environment's ID and the agent already holds its target browsing context. The
+    //     document's initialization sets the active service worker.
     // 5. Otherwise, set settings object's id to a new unique opaque string, settings object's target browsing context
     //    to null, and settings object's active service worker to null.
     // NB: The Hub can also assign an ID without reserving the environment.
@@ -72,28 +68,13 @@ void WindowEnvironmentSettingsObject::setup(Page& page, URL::URL const& creation
     settings_object->top_level_creation_url = move(top_level_creation_url);
     settings_object->top_level_origin = move(top_level_origin);
 
-    // AD-HOC: Handle fetch gives the navigation's reserved client its active service worker, but that client stays in
-    //         the process that fetched the navigation, and only its id reaches the new environment. So a new environment
-    //         whose creation URL matches a registration with an active worker is controlled by that worker, as the
-    //         reserved client would have been. One whose navigation was fetched without service workers is not.
-    if (may_be_controlled && !settings_object->m_active_service_worker) {
-        if (auto storage_key = StorageAPI::obtain_a_storage_key(creation_url.origin()); storage_key.has_value()) {
-            if (auto registration = ServiceWorker::Registration::match(*storage_key, creation_url); registration.has_value()) {
-                auto* active_worker = registration->active_worker();
-                if (active_worker && (active_worker->state == ServiceWorker::ServiceWorkerState::Activating || active_worker->state == ServiceWorker::ServiceWorkerState::Activated))
-                    settings_object->m_active_service_worker = active_worker;
-            }
-        }
-    }
-
     // 7. Set realm's [[HostDefined]] field to settings object.
     // Non-Standard: We store the ESO in a custom HostDefined object
-    realm->set_host_defined(Bindings::create_principal_host_defined(settings_object, page));
-    Bindings::cache_global_object_wrapper(*realm);
+    Bindings::set_host_defined_of_new_realm(execution_context, *Bindings::create_principal_host_defined(settings_object, page));
 
     // Non-Standard: We cannot fully initialize window object until *after* the we set up
     //    the realm's [[HostDefined]] internal slot as the internal slot contains the web platform intrinsics
-    MUST(Bindings::initialize_window_web_interfaces(*window));
+    MUST(Bindings::initialize_window_web_interfaces(*window, execution_context));
 }
 
 // https://html.spec.whatwg.org/multipage/window-object.html#script-settings-for-window-objects:responsible-document

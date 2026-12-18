@@ -23,7 +23,7 @@ use libcompositing_rust::ipc_types::{
 use libgfx_rust::font::FontHandle;
 use libgfx_rust::image_frame::ImageFrameHandle;
 use libipc_rust::cpp_connection::{FfiThreadSafeMessagePoster, ThreadSafeMessagePoster};
-use libipc_rust::wire::{EndpointMessage, File};
+use libipc_rust::wire::EndpointMessage;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -169,13 +169,13 @@ impl CompositorPoster {
         let descriptor = unsafe { <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(buffer.descriptor) };
         #[cfg(windows)]
         // SAFETY: C++ hands over a descriptor of its own.
-        let descriptor = libipc_rust::transport_windows::OwnedDescriptor::from(unsafe {
+        let descriptor = unsafe {
             <std::os::windows::io::OwnedHandle as std::os::windows::io::FromRawHandle>::from_raw_handle(
                 buffer.descriptor,
             )
-        });
+        };
         Some(Core_AnonymousBuffer {
-            shared_memory: Some((size as u64, File(descriptor))),
+            shared_memory: Some((size as u64, descriptor)),
         })
     }
 
@@ -384,8 +384,8 @@ pub extern "C" fn paint_stage_forget_destroyed_compositor_context(context_id: u6
     });
 }
 
-/// A screenshot of what the compositor composes for a context (a `Web::Compositor::ScreenshotRequestForPaintThread`), on
-/// its way to the Paint thread, which asks the compositor for it after the frames handed to it before.
+/// The frame of a screenshot the Browser asked for (a `Web::Compositor::ScreenshotRequestForPaintThread`), on its way to
+/// the Paint thread, which names it to the compositor after the frames handed to it before.
 struct ScreenshotRequest(NonNull<c_void>);
 
 // SAFETY: A request owns everything it carries, and nothing else reaches it on the way.
@@ -398,8 +398,8 @@ impl Drop for ScreenshotRequest {
     }
 }
 
-/// Asks the compositor for the screenshot `request` names after the frames handed to the Paint thread before it. Only
-/// the connection calls this, which declares it.
+/// Names the frame of the screenshot `request` describes to the compositor after the frames handed to the Paint thread
+/// before it. Only the connection calls this, which declares it.
 ///
 /// # Safety
 ///

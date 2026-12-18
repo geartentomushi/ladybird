@@ -284,13 +284,11 @@
     "spec": "https://drafts.csswg.org/css-fonts-4/#font-palette-values",
     "descriptors": {
       "font-family": {
-        "allow-arbitrary-substitution-functions": true,
         "syntax": [
           "<family-name>#"
         ]
       },
       "base-palette": {
-        "allow-arbitrary-substitution-functions": true,
         "syntax": [
           "light",
           "dark",
@@ -298,9 +296,8 @@
         ]
       },
       "override-colors": {
-        "allow-arbitrary-substitution-functions": true,
         "syntax": [
-          "<palette-color-overrides>"
+          "[ <integer [0,∞]> <color> ]#"
         ]
       }
     }

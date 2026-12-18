@@ -39,17 +39,19 @@
                 <g style="content-visibility: auto" id="resize-group">
                     <rect id="resized" y="80%" width="20" height="30"/>
                 </g>
-            </svg>`;
+            </svg>
+            <script>
+                document.getElementById("resize-group").addEventListener("contentvisibilityautostatechange",
+                    event => window.resizeSkipped = event.skipped);
+            <\/script>`;
         const frameLoaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
         document.body.appendChild(frame);
         await frameLoaded;
 
         const frameDocument = frame.contentDocument;
-        const resizeGroup = frameDocument.getElementById("resize-group");
-        const resized = frameDocument.getElementById("resized");
-        const resizeSkipped = recordSkippedState(resizeGroup);
+        const resizeSkipped = () => frame.contentWindow.resizeSkipped;
         await settleRendering();
-        println(`Resize initially skipped: ${frame.contentWindow.internals.dumpLayoutTree(resized).trim() === "(no layout node)"}`);
+        println(`Resize initially skipped: ${resizeSkipped()}`);
 
         frame.width = 20;
         await settleRendering();

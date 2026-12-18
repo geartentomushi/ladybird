@@ -19,8 +19,6 @@
 #include <LibGfx/ColorSpace.h>
 #include <LibGfx/Font/Font.h>
 #include <LibGfx/YUVData.h>
-#include <LibMediaCodecs/VideoFrame.h>
-#include <LibMediaCodecs/VideoSurface.h>
 
 #include <core/SkFont.h>
 #include <core/SkImage.h>
@@ -82,7 +80,7 @@ struct DisplayListRasterCache::VideoSinkImage {
     u64 frame_id { 0 };
     // Drawing is recorded here but read by the GPU afterwards, so the frame stays held, and its surface's pixels
     // with it, until a different frame is drawn in its place.
-    RefPtr<Media::VideoFrame const> drawn_frame;
+    Optional<RetainedVideoFrame> drawn_frame;
     RefPtr<Gfx::SkiaBackendContext> skia_backend_context;
     sk_sp<SkImage> image;
     Gfx::IntSize visible_size;
@@ -195,6 +193,14 @@ void DisplayListRasterCache::forget_image_frames(ReadonlySpan<u64> image_frame_i
         m_image_frame_images.remove(id);
 }
 
+void DisplayListRasterCache::forget_images_of_image_frames()
+{
+    // Filters retain the images of the image frames that they were made with.
+    if (!m_image_frame_images.is_empty())
+        m_layer_image_filter_cache = nullptr;
+    m_image_frame_images.clear();
+}
+
 DisplayListRasterCache::LayerImageFilterCache& DisplayListRasterCache::ensure_layer_image_filter_cache()
 {
     if (!m_layer_image_filter_cache)
@@ -303,7 +309,7 @@ void DisplayListRasterCache::forget_vector_images_other_than(ReadonlySpan<u64> d
     });
 }
 
-sk_sp<SkImage> DisplayListRasterCache::image_for_video_sink(Media::VideoSinkHandle handle, Media::VideoFrame const& frame, RefPtr<Gfx::SkiaBackendContext> const& skia_backend_context, Gfx::IntSize& visible_size)
+sk_sp<SkImage> DisplayListRasterCache::image_for_video_sink(Media::VideoSinkHandle handle, RetainedVideoFrame const& frame, RefPtr<Gfx::SkiaBackendContext> const& skia_backend_context, Gfx::IntSize& visible_size)
 {
     auto& cached_image = *m_video_sink_images.ensure(handle.value(), [] { return make<VideoSinkImage>(); });
     auto cached_image_matches = [&] {
@@ -311,7 +317,7 @@ sk_sp<SkImage> DisplayListRasterCache::image_for_video_sink(Media::VideoSinkHand
             return false;
         if (cached_image.skia_backend_context != skia_backend_context)
             return false;
-        return cached_image.frame_id == frame.id();
+        return cached_image.frame_id == frame.view().id;
     }();
     if (cached_image_matches) {
         cached_image.drawn_frame = frame;
@@ -319,15 +325,15 @@ sk_sp<SkImage> DisplayListRasterCache::image_for_video_sink(Media::VideoSinkHand
         return cached_image.image;
     }
 
-    auto image = sk_image_from_video_frame(frame, skia_backend_context);
+    auto image = sk_image_from_video_frame(frame.view(), skia_backend_context);
     if (!image)
         return nullptr;
 
-    cached_image.frame_id = frame.id();
+    cached_image.frame_id = frame.view().id;
     cached_image.drawn_frame = frame;
     cached_image.skia_backend_context = skia_backend_context;
     cached_image.image = image;
-    cached_image.visible_size = frame.size().to_type<int>();
+    cached_image.visible_size = size_of(frame.view());
     visible_size = cached_image.visible_size;
     return image;
 }

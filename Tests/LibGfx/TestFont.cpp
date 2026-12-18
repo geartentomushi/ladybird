@@ -18,6 +18,7 @@
 #include <LibGfx/Font/FontDatabase.h>
 #include <LibGfx/Font/PathFontProvider.h>
 #include <LibGfx/Font/SystemFallbackFonts.h>
+#include <LibGfx/Font/SystemFontMatcher.h>
 #include <LibGfx/Font/Typeface.h>
 #ifdef AK_OS_MACOS
 #    include <LibGfx/Font/TypefaceCoreText.h>
@@ -108,7 +109,7 @@ TEST_CASE(typeface_keeps_font_metric_overrides_per_font)
 {
     auto typeface = MUST(Gfx::Typeface::try_load_from_mapped_file(MUST(Core::MappedFile::map(TEST_INPUT("fonts/text.ttf"sv))), 0));
     auto normal = typeface->font(12);
-    Gfx::FontMetricOverrides overrides { .ascent = 24.0f, .descent = 0.0f };
+    Gfx::FontMetricsOverrides overrides { .ascent = 1.5f, .descent = 0.0f, .line_gap = {} };
     auto overridden = typeface->font(12, {}, {}, {}, overrides);
     EXPECT_NE(overridden->id(), normal->id());
     EXPECT_EQ(typeface->font(12, {}, {}, {}, overrides)->id(), overridden->id());
@@ -124,7 +125,7 @@ TEST_CASE(typeface_keeps_font_metric_overrides_per_font)
 TEST_CASE(scaled_font_scales_metric_overrides)
 {
     auto typeface = MUST(Gfx::Typeface::try_load_from_mapped_file(MUST(Core::MappedFile::map(TEST_INPUT("fonts/text.ttf"sv))), 0));
-    Gfx::FontMetricOverrides overrides { .ascent = 24.0f, .descent = 6.0f, .line_gap = 4.0f };
+    Gfx::FontMetricsOverrides overrides { .ascent = 1.5f, .descent = 0.375f, .line_gap = 0.25f };
     auto font = typeface->font(12, {}, {}, {}, overrides);
     for (auto variant : { font, font->invisible_variant() }) {
         auto scaled = variant->scaled(0.5f);
@@ -138,8 +139,8 @@ TEST_CASE(scaled_font_scales_metric_overrides)
 TEST_CASE(typeface_keeps_palette_overrides_per_font)
 {
     auto typeface = MUST(Gfx::Typeface::try_load_from_mapped_file(MUST(Core::MappedFile::map(TEST_INPUT("fonts/text.ttf"sv))), 0));
-    Gfx::FontPalette first { 1, { { 0, 0xff123456 } } };
-    Gfx::FontPalette second { 1, { { 0, 0xffabcdef } } };
+    Gfx::FontPalette first { 1, { { 0, Gfx::Color::from_bgra(0xff123456) } } };
+    Gfx::FontPalette second { 1, { { 0, Gfx::Color::from_bgra(0xffabcdef) } } };
     auto font = typeface->font(12, {}, {}, {}, {}, first);
     EXPECT_EQ(typeface->font(12, {}, {}, {}, {}, first)->id(), font->id());
     EXPECT_NE(typeface->font(12, {}, {}, {}, {}, second)->id(), font->id());
@@ -329,6 +330,37 @@ TEST_CASE(decoded_typeface_keeps_its_font_data_when_the_sender_overwrites_the_na
 #endif
 
 #ifdef AK_OS_MACOS
+TEST_CASE(code_point_fallback_searches_the_fallback_fonts_of_the_base_family)
+{
+    // Menlo has no U+2024 ONE DOT LEADER, and its fallback fonts give one as wide as its own glyphs.
+    auto base = Gfx::SystemFontMatcher::match_family_style("Menlo"sv, 400, Gfx::FontWidth::Normal, 0);
+    EXPECT(base.has_value());
+    auto fallback = Gfx::SystemFontMatcher::match_code_point(0x2024, "Menlo"sv, 400, Gfx::FontWidth::Normal, 0, false);
+    EXPECT(fallback.has_value());
+    if (!base.has_value() || !fallback.has_value())
+        return;
+    auto base_font = MUST(Gfx::SystemFontMatcher::load(*base))->font(10.5f);
+    auto fallback_font = MUST(Gfx::SystemFontMatcher::load(*fallback))->font(10.5f);
+    EXPECT_APPROXIMATE_WITH_ERROR(fallback_font->width(u"\u2024"sv), base_font->width(u"A"sv), 0.1f);
+}
+
+TEST_CASE(code_point_fallback_in_text_presentation_avoids_the_color_emoji_font)
+{
+    // U+267F WHEELCHAIR SYMBOL defaults to emoji presentation, and a monochrome font has it too.
+    auto family_of = [](u32 code_point, bool prefer_color_emoji) -> Optional<Utf16FlyString> {
+        auto match = Gfx::SystemFontMatcher::match_code_point(code_point, {}, 400, Gfx::FontWidth::Normal, 0, prefer_color_emoji);
+        if (!match.has_value())
+            return {};
+        return MUST(Gfx::SystemFontMatcher::load(*match))->family();
+    };
+    auto color_family = family_of(0x267F, true);
+    auto text_family = family_of(0x267F, false);
+    EXPECT(color_family.has_value());
+    EXPECT(text_family.has_value());
+    EXPECT_EQ(color_family.value_or({}), "Apple Color Emoji"sv);
+    EXPECT_NE(text_family.value_or({}), "Apple Color Emoji"sv);
+}
+
 TEST_CASE(system_ui_italic_keeps_its_slope_with_variations)
 {
     // A system UI font is one variable face for every style, so its typeface and its fonts answer with the style
@@ -456,6 +488,7 @@ TEST_CASE(system_fallback_fonts_can_be_matched_on_several_threads)
     Gfx::clear_system_fallback_font_cache();
     IGNORE_USE_IN_ESCAPING_LAMBDA Gfx::SystemFallbackFontKey key {
         .code_point = 0x4e2d,
+        .base_family = {},
         .weight = 400,
         .width = Gfx::FontWidth::Normal,
         .slope = 0,
@@ -500,6 +533,7 @@ TEST_CASE(system_fallback_fonts_apply_the_requested_features)
     Gfx::clear_system_fallback_font_cache();
     Gfx::SystemFallbackFontKey key {
         .code_point = 'A',
+        .base_family = {},
         .weight = 400,
         .width = Gfx::FontWidth::Normal,
         .slope = 0,

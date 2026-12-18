@@ -11,13 +11,13 @@
 #include <LibWeb/CSS/FontFaceSet.h>
 #include <LibWeb/ContentSecurityPolicy/Directives/HTMLIntegration.h>
 #include <LibWeb/HTML/DedicatedWorkerGlobalScope.h>
-#include <LibWeb/HTML/EventHandler.h>
 #include <LibWeb/HTML/EventNames.h>
 #include <LibWeb/HTML/MessageEvent.h>
 #include <LibWeb/HTML/MessagePort.h>
 #include <LibWeb/HTML/PolicyContainerFromFetchResponse.h>
 #include <LibWeb/HTML/Scripting/ClassicScript.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
+#include <LibWeb/HTML/Scripting/ScriptAbortHandle.h>
 #include <LibWeb/HTML/StructuredSerialize.h>
 #include <LibWeb/HTML/WorkerGlobalScope.h>
 #include <LibWeb/HTML/WorkerLocation.h>
@@ -118,7 +118,7 @@ void WorkerGlobalScope::terminate_a_worker()
     close_a_worker();
 
     // 3. Abort the script currently running in the worker.
-    relevant_realm(*this).vm().request_interrupt();
+    request_script_interrupt();
 
     // 4. If the worker's WorkerGlobalScope object is actually a DedicatedWorkerGlobalScope object (i.e. the worker is
     //    a dedicated worker), then empty the port message queue of the port that the worker's implicit port is
@@ -137,15 +137,11 @@ WebIDL::ExceptionOr<void> WorkerGlobalScope::import_scripts(Vector<Utf16String> 
     if (m_type == WorkerType::Module)
         return WebIDL::SimpleException { WebIDL::SimpleExceptionType::TypeError, "importScripts() is not allowed in module workers"_utf16 };
 
-    if (!perform_fetch && is<ServiceWorker::ServiceWorkerGlobalScope>(*this)) {
-        perform_fetch = GC::create_function(heap(), GC::captures(static_cast<ServiceWorker::ServiceWorkerGlobalScope&>(*this)), [](auto& scope, NonnullRefPtr<Fetch::Infrastructure::Request> request, TopLevelModule, ProcessCustomFetchResponse on_response) -> WebIDL::ExceptionOr<void> {
-            scope.fetch_script(move(request), on_response, true);
-            return {};
-        });
-    }
-
     // 2. Let settings object be the current settings object.
     auto& settings_object = HTML::current_settings_object();
+
+    if (!perform_fetch)
+        perform_fetch = import_scripts_perform_the_fetch_hook();
 
     // 3. If urls is empty, return.
     if (urls.is_empty())
@@ -257,6 +253,11 @@ void WorkerGlobalScope::initialize_policy_container(GC::Ref<Fetch::Infrastructur
     m_policy_container->inherit_insecure_requests_policy(owner_serialized_policy_container.insecure_requests_policy, owner_serialized_policy_container.upgrade_insecure_navigations_set);
 }
 
+void WorkerGlobalScope::set_policy_container(NonnullRefPtr<PolicyContainer> policy_container)
+{
+    m_policy_container = move(policy_container);
+}
+
 // https://html.spec.whatwg.org/multipage/browsers.html#check-a-global-object's-embedder-policy
 // NB: response is only used for violation reports, which are not queued. owner is given as its embedder policy.
 bool WorkerGlobalScope::check_embedder_policy(EmbedderPolicy const& owner_policy) const
@@ -314,26 +315,6 @@ ContentSecurityPolicy::Directives::Directive::Result WorkerGlobalScope::run_csp_
 }
 
 namespace Web::Bindings {
-
-HTML::WorkerGlobalScope* worker_global_scope_from_global_object(JS::Object& object)
-{
-    return Bindings::impl_from<HTML::WorkerGlobalScope>(&object);
-}
-
-HTML::WorkerGlobalScope const* worker_global_scope_from_global_object(JS::Object const& object)
-{
-    return Bindings::impl_from<HTML::WorkerGlobalScope>(&object);
-}
-
-ServiceWorker::ServiceWorkerGlobalScope* service_worker_global_scope_from_global_object(JS::Object& object)
-{
-    return Bindings::impl_from<ServiceWorker::ServiceWorkerGlobalScope>(&object);
-}
-
-JS::Realm& main_world_realm(HTML::WorkerGlobalScope const& worker_global_scope)
-{
-    return *web_bindings_main_world_wrapper_realm(&worker_global_scope);
-}
 
 void initialize_worker_web_interfaces(HTML::WorkerGlobalScope& worker_global_scope)
 {

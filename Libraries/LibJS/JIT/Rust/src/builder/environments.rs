@@ -106,14 +106,8 @@ impl GraphBuilder<'_, '_> {
     /// that do not.
     pub(super) fn try_build_binding(&mut self, instruction: &Instruction) -> Result<Option<Flow>, CompileFailure> {
         match *instruction {
-            Instruction::GetBinding { dst, cache, .. } => self.build_get_binding(&[dst], cache, false),
-            Instruction::GetInitializedBinding { dst, cache, .. } => self.build_get_binding(&[dst], cache, true),
-            Instruction::GetCalleeAndThisFromEnvironment {
-                callee,
-                this_value,
-                cache,
-                ..
-            } => self.build_get_binding(&[callee, this_value], cache, false),
+            Instruction::GetBinding { dst, cache, .. } => self.build_get_binding(dst, cache, false),
+            Instruction::GetInitializedBinding { dst, cache, .. } => self.build_get_binding(dst, cache, true),
             Instruction::SetLexicalBinding { src, cache, .. } => {
                 self.build_set_binding(FrameField::LexicalEnvironment, src, cache)
             }
@@ -130,7 +124,6 @@ impl GraphBuilder<'_, '_> {
                 identifier,
                 mode,
                 is_immutable,
-                is_global: false,
                 is_strict,
             } if !self.function.is_virtual() => {
                 let field = if mode == ENVIRONMENT_MODE_LEXICAL {
@@ -161,14 +154,12 @@ impl GraphBuilder<'_, '_> {
         Ok(Some(environment))
     }
 
-    /// GetBinding, GetInitializedBinding and GetCalleeAndThisFromEnvironment:
-    /// the binding at `coordinate` from the lexical environment in the first
-    /// of `outputs`, and `undefined` in the second one (the `this` value of
-    /// GetCalleeAndThisFromEnvironment). Where the binding is uninitialized
+    /// GetBinding and GetInitializedBinding: the binding at `coordinate` from
+    /// the lexical environment in `dst`. Where the binding is uninitialized
     /// (unless `initialized` says it never is), the slow path throws.
     fn build_get_binding(
         &mut self,
-        outputs: &[Operand],
+        dst: Operand,
         coordinate: EnvironmentCoordinate,
         initialized: bool,
     ) -> Result<Option<Flow>, CompileFailure> {
@@ -198,11 +189,7 @@ impl GraphBuilder<'_, '_> {
             Some(value) => self.speculate_binding_value(binding, value),
             None => binding,
         };
-        self.write(outputs[0], binding)?;
-        if let Some(this_value) = outputs.get(1) {
-            let undefined = self.constant(value::UNDEFINED);
-            self.write(*this_value, undefined)?;
-        }
+        self.write(dst, binding)?;
         Ok(Some(Flow::Continue))
     }
 

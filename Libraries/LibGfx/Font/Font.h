@@ -75,7 +75,7 @@ enum class SmallCapsSynthesis : u8 {
 
 class Font : public AtomicRefCounted<Font> {
 public:
-    Font(NonnullRefPtr<Typeface const>, float point_width, float point_height, FontVariationSettings const variations, ShapeFeatures const& features, FontSynthesis synthesis = {}, FontMetricOverrides = {}, FontPalette const& = {});
+    Font(NonnullRefPtr<Typeface const>, float point_width, float point_height, FontVariationSettings const variations, ShapeFeatures const& features, FontSynthesis synthesis = {}, FontMetricsOverrides metrics_overrides = {}, FontPalette palette = {});
     ~Font();
 
     u64 id() const { return m_id; }
@@ -112,14 +112,12 @@ public:
     ShapeFeatures const& features() const { return m_shape_features; }
     // How this font is drawn bolder or slanted than its face; weight() and slope() describe the face itself.
     FontSynthesis synthesis() const { return m_synthesis; }
-    FontMetricOverrides const& metric_overrides() const { return m_metric_overrides; }
+    FontMetricsOverrides const& metrics_overrides() const { return m_metrics_overrides; }
     FontPalette const& palette() const { return m_palette; }
+    NonnullRefPtr<Font> with_palette(FontPalette) const;
 
-    enum class PaletteBackground {
-        Light,
-        Dark,
-    };
-    NonnullRefPtr<Font const> with_palette(u32 index, Optional<PaletteBackground>, ReadonlySpan<FontPalette::Override>) const;
+    using PaletteBackground = Typeface::PaletteBackground;
+    NonnullRefPtr<Font const> with_palette(u32 index, Optional<PaletteBackground>, ReadonlySpan<FontPaletteOverride>) const;
     Vector<u32> palette_colors() const;
 
     bool is_emoji_font() const;
@@ -161,7 +159,7 @@ private:
     FontVariationSettings const m_font_variation_settings;
     ShapeFeatures m_shape_features;
     FontSynthesis m_synthesis;
-    FontMetricOverrides m_metric_overrides;
+    FontMetricsOverrides m_metrics_overrides;
     FontPalette m_palette;
     FontPixelMetrics m_pixel_metrics;
     FaceStyle m_style;

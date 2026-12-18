@@ -1312,8 +1312,10 @@ impl Live {
                 }
             }
         }
+        // An element's own declarations change the cascade. Selectors that read the attribute
+        // itself get their own invalidation hints, which may still ask us to rematch.
         for &node in &transaction.declarations {
-            self.hints.add(node, RESTYLE_SELF);
+            self.hints.mark(node, RESTYLE_SELF | RECOMPUTE_SELF);
         }
         for &(node, input) in &transaction.style_inputs {
             // No selector reads a font: an element whose font environment moved, and nothing else
@@ -4024,7 +4026,17 @@ impl<'a> Follower<'a> {
                     }
                 }
             }
-            ReachCombinator::HostOfBackingElement => reached.extend(tree.shadow_host_of(node)),
+            ReachCombinator::HostOfBackingElement => {
+                reached.extend(
+                    tree.shadow_root_of(node)
+                        .into_iter()
+                        .flat_map(|root| tree.preorder(root).skip(1))
+                        .filter(|&element| {
+                            tree.facts(element)
+                                .is_some_and(|facts| tree.backing_pseudo_kind(facts).is_some())
+                        }),
+                );
+            }
             ReachCombinator::BackingElementOfHost => {
                 use super::super::selector_evaluation::SelectorTree;
                 let (_, selector) = self.map.resolve(link, self.index);
@@ -4422,20 +4434,9 @@ impl<'a> Follower<'a> {
                 }
                 any(self, &mut hosts.into_iter())
             }
-            ReachCombinator::HostOfBackingElement => {
-                let backing: SmallVec<[StyleNodeID; 4]> = projection
-                    .shadow_root_of(element)
-                    .into_iter()
-                    .flat_map(|root| projection.preorder(root).skip(1))
-                    .filter(|&node| {
-                        projection
-                            .facts(node)
-                            .is_some_and(|facts| projection.backing_pseudo_kind(facts).is_some())
-                    })
-                    .collect();
-                any(self, &mut backing.into_iter())
+            ReachCombinator::HostOfBackingElement | ReachCombinator::BackingElementOfHost => {
+                any(self, &mut projection.shadow_host_of(element).into_iter())
             }
-            ReachCombinator::BackingElementOfHost => any(self, &mut projection.shadow_host_of(element).into_iter()),
             ReachCombinator::Subtree | ReachCombinator::ParentSubtree => {
                 unreachable!("the end of a chain has nothing left of it")
             }

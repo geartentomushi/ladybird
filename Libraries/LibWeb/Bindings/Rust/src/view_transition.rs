@@ -11,10 +11,10 @@ pub(crate) mod view_transition_type_set {
     use ak::Utf16FlyString;
     use libjs_rust::api::{Gc, PrimitiveString, Set, Trace, Value};
 
-    use crate::bindings::CallContext;
     use crate::bindings::cpp_cell::vm_of_cell;
     use crate::bindings::interface::{Wrappable, allocate, cell_into_abi};
     use crate::bindings::setlike::{Setlike, WorldEntries, WritableSetlike};
+    use crate::bindings::world::BrandedCallContext;
 
     #[derive(Trace)]
     pub(crate) struct ViewTransitionTypeSet {
@@ -30,7 +30,7 @@ pub(crate) mod view_transition_type_set {
     }
 
     impl Setlike for ViewTransitionTypeSet {
-        fn set_entries(&self, cx: &CallContext) -> Gc<Set> {
+        fn set_entries(&self, cx: &BrandedCallContext<'_>) -> Gc<Set> {
             self.entries.get_or_create(cx, || {
                 let set = Set::create(cx.vm(), cx.realm());
                 for name in self.types.borrow().iter() {
@@ -51,7 +51,7 @@ pub(crate) mod view_transition_type_set {
     }
 
     impl WritableSetlike for ViewTransitionTypeSet {
-        fn set_add(&self, cx: &CallContext, value: Value) {
+        fn set_add(&self, cx: &BrandedCallContext<'_>, value: Value) {
             let name = type_of_value(value);
             if !self.types.borrow().contains(&name) {
                 self.types.borrow_mut().push(name);
@@ -59,7 +59,7 @@ pub(crate) mod view_transition_type_set {
             }
         }
 
-        fn set_remove(&self, cx: &CallContext, value: Value) -> bool {
+        fn set_remove(&self, cx: &BrandedCallContext<'_>, value: Value) -> bool {
             let name = type_of_value(value);
             let position = self.types.borrow().iter().position(|existing| *existing == name);
             if let Some(position) = position {
@@ -71,7 +71,7 @@ pub(crate) mod view_transition_type_set {
             position.is_some()
         }
 
-        fn set_clear(&self, cx: &CallContext) {
+        fn set_clear(&self, cx: &BrandedCallContext<'_>) {
             self.types.borrow_mut().clear();
             self.entries.for_each_live(cx.vm(), |set| set.set_clear(cx.vm()));
         }

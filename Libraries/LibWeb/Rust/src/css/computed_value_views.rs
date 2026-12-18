@@ -11,11 +11,12 @@
 
 use crate::css::calc;
 use crate::css::computed_value_types::{
-    AlignmentValues, AnchorValues, BackgroundValues, BorderLayoutFacts, BorderValues, BoxValues, ComputedAspectRatio,
-    ComputedGap, ComputedLengthPercentageOrAuto, ComputedSize, ComputedSizeKind, ComputedStyleValueHandle,
-    ContentValues, EffectsValues, FontValues, GridValues, InheritedListTableValues, InheritedSVGValues,
-    InheritedTextLayoutFacts, InheritedTextValues, InheritedUIValues, MaskValues, MiscInteractionValues,
-    MiscLayoutValues, SVGResetValues, SizingValues, SurroundValues, TextResetValues, TransformValues,
+    AlignmentValues, AnchorValues, AnimationValues, BackgroundValues, BorderLayoutFacts, BorderValues, BoxValues,
+    ComputedAspectRatio, ComputedGap, ComputedLengthPercentageOrAuto, ComputedSize, ComputedSizeKind,
+    ComputedStyleValueHandle, ContentValues, EffectsValues, FontValues, GridValues, InheritedListTableValues,
+    InheritedSVGValues, InheritedTextLayoutFacts, InheritedTextValues, InheritedUIValues, MaskValues,
+    MiscInteractionValues, MiscLayoutValues, SVGResetValues, SizingValues, SurroundValues, TextResetValues,
+    TransformValues,
 };
 use crate::css::computed_values::StyleBitField;
 use crate::css::css_enums::{direction, writing_mode};
@@ -142,6 +143,23 @@ impl LengthPercentageRef<'_> {
 
     pub(crate) fn contains_anchor_function(self) -> bool {
         matches!(self.value, StyleValueData::Calculated(calculated) if calculated.rust_calculation.node().contains_anchor_function())
+    }
+
+    /// The value in CSS pixels, without rounding it to the precision of CssPixels, for geometry that is scaled after
+    /// it resolves, as SVG content in objectBoundingBox units is.
+    pub(crate) fn to_px_without_rounding(self, reference: CssPixels) -> f64 {
+        match self.value {
+            StyleValueData::Length { value, unit } => {
+                let ratio = crate::css::style_compute::LENGTH_UNIT_CANONICAL_PX_RATIOS[*unit as usize];
+                assert!(ratio.is_finite(), "computed length is not absolute");
+                *value * ratio
+            }
+            StyleValueData::Percentage { .. } => reference.to_double() * self.as_fraction(),
+            StyleValueData::Calculated { .. } => {
+                resolve_calc_to_px_without_rounding(self.calculated_pointer(), reference)
+            }
+            _ => self.to_px(reference).to_double(),
+        }
     }
 
     pub(crate) fn to_px(self, reference: CssPixels) -> CssPixels {
@@ -490,7 +508,7 @@ fn counter_definitions(handle: &ComputedStyleValueHandle) -> &[crate::css::style
 }
 
 // https://drafts.csswg.org/css-contain-2/#containment-types
-fn containment_applies_to_principal_box(display: FfiDisplay) -> bool {
+pub(crate) fn containment_applies_to_principal_box(display: FfiDisplay) -> bool {
     if display.is_internal_table() && !display.is_table_cell() {
         return false;
     }
@@ -1299,6 +1317,11 @@ impl<'a> ComputedValuesView<'a> {
     #[inline]
     pub(crate) fn misc_interaction(self) -> &'a MiscInteractionValues {
         self.native_group(group_index::MISC_INTERACTION)
+    }
+
+    #[inline]
+    pub(crate) fn animation(self) -> &'a AnimationValues {
+        self.native_group(group_index::ANIMATION)
     }
 
     #[inline]

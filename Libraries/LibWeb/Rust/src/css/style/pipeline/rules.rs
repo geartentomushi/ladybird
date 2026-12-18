@@ -25,6 +25,7 @@ use super::super::weak_pool::WeakPool;
 use super::super::*;
 use super::bloom::AncestorHashes;
 use super::extent_map::{Extent, ExtentMap, FrozenExtentMap, KeyHash, PagedExtentMap};
+use super::invalidation::MAX_SEGMENT_PARTS;
 use super::rule_changes::{Regrouped, RuleIndexChanges, StayedEntry};
 use super::rule_store::UserAgentVariant;
 use super::shared_pages::{PagePool, SharedPages};
@@ -514,14 +515,15 @@ impl BucketEntry {
         if sibling_key.is_some() {
             flags |= Self::HAS_SIBLING_KEY;
         }
+        // A transparent pseudo-element's originating element carries the keys we dispatch on.
+        // Use the same compound for its own required keys and those of its ancestors.
+        let subject = super::super::selector_analysis::subject_compound(selector);
         Self {
-            ancestor_hashes: AncestorHashes::required_left_of(super::super::selector_analysis::subject_compound(
-                selector,
-            )),
+            ancestor_hashes: AncestorHashes::required_left_of(subject),
             entry: entry | flags,
             selector: selector_ref,
             sibling_key: sibling_key.unwrap_or(0),
-            subject_bloom: selector.required_dispatch_bloom(),
+            subject_bloom: subject.required_dispatch_bloom(),
         }
     }
 }
@@ -2605,14 +2607,16 @@ impl RuleIndex {
             .insert(sheet, program.rule_order_relabels(sheet));
         let rules = program.rules_in_sheet(sheet);
         // NB: Whether the sheet's entries are kept in a segment is decided before they are numbered,
-        //     so that the segment's numbers start a page of the document's entries.
+        //     so that the segment's numbers start a page of the document's entries. Once the index
+        //     binds as many segments as the invalidation map numbers parts for, they stay its own.
         let process_indexes = process_indexes.filter(|_| {
-            rules
-                .iter()
-                .filter_map(|&rule| indexed_selectors(program, rule))
-                .map(|selectors| selectors.len())
-                .sum::<usize>()
-                >= SEGMENT_MIN_ENTRIES
+            self.entries.segments.len() < MAX_SEGMENT_PARTS
+                && rules
+                    .iter()
+                    .filter_map(|&rule| indexed_selectors(program, rule))
+                    .map(|selectors| selectors.len())
+                    .sum::<usize>()
+                    >= SEGMENT_MIN_ENTRIES
         });
         if process_indexes.is_some() {
             self.entries.pad_to_page();

@@ -10,10 +10,13 @@
                 let resultingId;
                 let resolveNavigation;
                 let initialId;
+                let reservedLookup;
+                let reservedClient;
                 self.addEventListener("fetch", event => {
                     if (event.request.mode !== "navigate")
                         return;
                     resultingId = event.resultingClientId;
+                    reservedLookup = clients.get(resultingId).then(client => reservedClient = client);
                     event.respondWith(new Promise(resolve => resolveNavigation = resolve));
                 });
                 self.addEventListener("message", event => event.waitUntil((async () => {
@@ -21,11 +24,13 @@
                         initialId = event.source.id;
                     if (event.data === "release")
                         resolveNavigation(new Response("<!doctype html>", { headers: { "Content-Type": "text/html" } }));
+                    if (event.data === "cancelled")
+                        await reservedLookup;
                     const initial = initialId && await clients.get(initialId);
                     event.source.postMessage({
                         initial: initial instanceof WindowClient && initial.url === "about:blank",
                         reserved: Boolean(resultingId) && resultingId !== initialId,
-                        reservedMissing: Boolean(resultingId) && (await clients.get(resultingId)) === undefined,
+                        reservedMissing: Boolean(resultingId) && reservedClient === undefined,
                     });
                 })()));
             `,
@@ -52,10 +57,11 @@
         } while (!pending.reserved);
         println(`reserved client did not resolve during navigation: ${pending.reservedMissing}`);
         child.stop();
-        await query("release");
-        const cancelled = await query("lookup");
+        // Wait for the reserved client's lookup to finish before letting the worker respond.
+        const cancelled = await query("cancelled");
         println(`initial client remained addressable: ${cancelled.initial}`);
         println(`reserved client did not resolve after cancellation: ${cancelled.reservedMissing}`);
+        await query("release");
         frame.remove();
         await registration.unregister();
     });

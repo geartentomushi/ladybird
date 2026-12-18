@@ -38,7 +38,7 @@ use crate::painting::display_list::commands::{
     ContextRef, DeclarePatternTile, DisplayListDataSpan, SpatialNodeIndex, VISUAL_VIEWPORT_NODE_INDEX,
 };
 use crate::painting::display_list::device_pixels::DevicePixelConverter;
-use crate::painting::display_list::recorder::DisplayListRecorder;
+use crate::painting::display_list::recorder::{DisplayListRecorder, ImageBlend};
 use crate::painting::paintable_data::{InlineBoxPieceRecord, PaintableData};
 use crate::painting::record::frame_inputs::FrameInputs;
 use crate::painting::record::svg_resources::SvgResourceWalk;
@@ -328,29 +328,18 @@ impl<O: Observer> PaintRecorder<'_, O> {
         content_identity: u64,
         has_active_view_box: bool,
         dest_rect: libgfx_rust::FloatRect,
-        accumulated_scale: libgfx_rust::FloatSize,
-        compositing_and_blending_operator: libgfx_rust::CompositingAndBlendingOperator,
+        blend: ImageBlend,
     ) {
-        self.paint_vector_image_with_mode(
-            source,
-            content_identity,
-            has_active_view_box,
-            dest_rect,
-            accumulated_scale,
-            compositing_and_blending_operator,
-            None,
-        );
+        self.paint_vector_image_with_mode(source, content_identity, has_active_view_box, dest_rect, blend, None);
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn paint_vector_image_with_mode(
         &mut self,
         source: vector_images::VectorImageSource,
         content_identity: u64,
         has_active_view_box: bool,
         dest_rect: libgfx_rust::FloatRect,
-        accumulated_scale: libgfx_rust::FloatSize,
-        compositing_and_blending_operator: libgfx_rust::CompositingAndBlendingOperator,
+        blend: ImageBlend,
         svg_mask: Option<(
             crate::painting::host::FfiSvgMaskImageMode,
             crate::painting::host::FfiSvgMaskImageGeometry,
@@ -359,6 +348,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
         use libgfx_rust::CompositingAndBlendingOperator;
         // NB: The destination is in device pixels, and the accumulated scale doesn't include the device pixel ratio.
         let device_scale = self.inputs.device_pixels_per_css_pixel as f32;
+        let accumulated_scale = self.accumulated_2d_scale_at(self.recorder.accumulated_visual_context().spatial);
         let geometry = vector_images::vector_image_render_geometry(
             libgfx_rust::FloatRect::new(
                 0.0,
@@ -388,7 +378,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
             request
         };
         let display_list_id = self.vector_image_placeholder(request);
-        if compositing_and_blending_operator != CompositingAndBlendingOperator::Normal {
+        if blend.operator != CompositingAndBlendingOperator::Normal {
             let dest_device_rect = libgfx_rust::enclosing_int_rect(dest_rect);
             if dest_device_rect.is_empty() {
                 return;
@@ -412,7 +402,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
                     height: dest_device_rect.height as f32,
                 },
                 libgfx_rust::ScalingMode::Bilinear,
-                compositing_and_blending_operator,
+                blend,
                 crate::painting::display_list::commands::Repeat { x: false, y: false },
             );
             return;

@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include <LibJS/Heap/Cell.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 
 namespace Web::HTML {
@@ -16,7 +15,7 @@ class WindowEnvironmentSettingsObject final : public EnvironmentSettingsObject {
     GC_DECLARE_ALLOCATOR(WindowEnvironmentSettingsObject);
 
 public:
-    static WEB_API void setup(Page&, URL::URL const& creation_url, NonnullOwnPtr<JS::ExecutionContext>, GC::Ptr<BrowsingContext> target_browsing_context, URL::URL top_level_creation_url, URL::Origin top_level_origin, Optional<u64> agent_cluster_id, CrossOriginIsolationMode agent_cluster_cross_origin_isolation_mode, Optional<EnvironmentId> environment_id = {}, bool may_be_controlled = true);
+    static WEB_API void setup(Page&, URL::URL const& creation_url, GC::Ref<GC::Cell>, GC::Ptr<BrowsingContext> target_browsing_context, URL::URL top_level_creation_url, URL::Origin top_level_origin, Optional<u64> agent_cluster_id, CrossOriginIsolationMode agent_cluster_cross_origin_isolation_mode, Optional<EnvironmentId> environment_id = {});
 
     virtual ~WindowEnvironmentSettingsObject() override;
 
@@ -35,7 +34,7 @@ public:
     void set_agent_cluster_is_origin_keyed(bool value) { m_agent_cluster_is_origin_keyed = value; }
 
 private:
-    WindowEnvironmentSettingsObject(Window&, NonnullOwnPtr<JS::ExecutionContext>);
+    WindowEnvironmentSettingsObject(Window&, GC::Ref<GC::Cell>);
 
     virtual void visit_edges(GC::Cell::Visitor&) override;
 

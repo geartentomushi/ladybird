@@ -19,7 +19,6 @@
 #include <LibWeb/Export.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/HTML/ImageBitmap.h>
-#include <LibWeb/HTML/Scripting/ImportMap.h>
 #include <LibWeb/HTML/Timer.h>
 #include <LibWeb/PerformanceTimeline/PerformanceEntry.h>
 
@@ -44,16 +43,15 @@ public:
     WebIDL::ExceptionOr<Utf16String> btoa(Utf16View data) const;
     WebIDL::ExceptionOr<Utf16String> atob(Utf16View data) const;
 
-    WebIDL::ExceptionOr<i32> set_timeout(TimerHandler, i32 timeout, GC::Ptr<GC::Cell> arguments);
-    WebIDL::ExceptionOr<i32> set_interval(TimerHandler, i32 timeout, GC::Ptr<GC::Cell> arguments);
+    // NB: world_realm is the realm of the script of a wrapper world other than the main one that set a timer whose
+    //     handler is a string, which runs in that realm, or null.
+    WebIDL::ExceptionOr<i32> set_timeout(TimerHandler, i32 timeout, GC::Ptr<GC::Cell> arguments, GC::Ptr<GC::Cell> world_realm = {});
+    WebIDL::ExceptionOr<i32> set_interval(TimerHandler, i32 timeout, GC::Ptr<GC::Cell> arguments, GC::Ptr<GC::Cell> world_realm = {});
     void clear_timeout(i32);
     void clear_interval(i32);
     void clear_map_of_active_timers();
     size_t active_timer_count(Badge<Internals::Internals>) const { return m_timers.size(); }
     Vector<i32> active_timer_ids(Badge<Internals::Internals>) const { return m_timers.keys(); }
-
-    void create_image_bitmap(ImageBitmapSource image, ImageBitmapOptions options, GC::Ref<WebIDL::Promise>) const;
-    void create_image_bitmap(ImageBitmapSource image, WebIDL::Long sx, WebIDL::Long sy, WebIDL::Long sw, WebIDL::Long sh, ImageBitmapOptions options, GC::Ref<WebIDL::Promise>) const;
 
     enum class CheckIfPerformanceBufferIsFull {
         No,
@@ -103,10 +101,6 @@ public:
     bool is_in_error_reporting_mode() const { return m_in_error_reporting_mode; }
     void set_in_error_reporting_mode(bool value) { m_in_error_reporting_mode = value; }
 
-    ImportMap& import_map() { return m_import_map; }
-    ImportMap const& import_map() const { return m_import_map; }
-    void set_import_map(ImportMap const& import_map) { m_import_map = import_map; }
-
     static void set_experimental_interfaces_exposed(bool);
     static bool expose_experimental_interfaces();
     static bool expose_experimental_interface(EnvironmentSettingsObject const&, StringView name);
@@ -114,7 +108,6 @@ public:
     [[nodiscard]] GC::Ref<Crypto::Crypto> crypto();
     [[nodiscard]] GC::Ref<Scheduling::Scheduler> scheduler();
     [[nodiscard]] GC::Ref<ServiceWorker::CacheStorage> caches();
-    void clear_cache_storage();
     GC::Ref<IndexedDB::IDBFactory> indexed_db();
     [[nodiscard]] GC::Ref<HighResolutionTime::Performance> performance();
     [[nodiscard]] GC::Ref<TrustedTypes::TrustedTypePolicyFactory> trusted_types();
@@ -130,7 +123,7 @@ private:
         Yes,
         No,
     };
-    WebIDL::ExceptionOr<i32> run_timer_initialization_steps(TimerHandler handler, i32 timeout, GC::Ptr<GC::Cell> arguments, Repeat repeat, Optional<i32> previous_id = {});
+    WebIDL::ExceptionOr<i32> run_timer_initialization_steps(TimerHandler handler, i32 timeout, GC::Ptr<GC::Cell> arguments, GC::Ptr<GC::Cell> world_realm, Repeat repeat, Optional<i32> previous_id = {});
     bool has_expired_timer_yet_to_fire(double now);
     void run_steps_after_a_timeout_impl(i32 timeout, TimerThrottlingClass, GC::Ref<GC::Function<void()>> completion_step, Optional<i32> timer_key, Repeat repeat = Repeat::No);
     void run_internal_timer(i32 timer_key, u64 timeout, GC::Ref<GC::Function<void()>> completion_step);
@@ -139,8 +132,6 @@ private:
     bool timers_are_throttled() const;
     Optional<i32> throttled_timer_delay(TimerThrottlingClass, double deadline) const;
     void realign_timers();
-
-    void create_image_bitmap_impl(GC::Ref<WebIDL::Promise>, ImageBitmapSource& image, Optional<WebIDL::Long> sx, Optional<WebIDL::Long> sy, Optional<WebIDL::Long> sw, Optional<WebIDL::Long> sh, ImageBitmapOptions options) const;
 
     i32 m_next_timer_id { 1 };
     HashMap<int, GC::Ref<Timer>> m_timers;
@@ -181,10 +172,6 @@ private:
     // Objects with pending activity, such as a WebSocket with a listener for events still to come, which this global
     // keeps alive. They're held here rather than rooted, so they can't keep their global alive.
     HashTable<GC::Ref<DOM::EventTarget>> m_objects_with_pending_activity;
-
-    // https://html.spec.whatwg.org/multipage/webappapis.html#concept-global-import-map
-    // A global object has an import map, initially an empty import map.
-    ImportMap m_import_map;
 };
 
 }

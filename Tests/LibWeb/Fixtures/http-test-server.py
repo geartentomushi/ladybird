@@ -9,6 +9,7 @@ import itertools
 import json
 import logging
 import os
+import secrets
 import select
 import socket
 import socketserver
@@ -34,13 +35,20 @@ Description:
 
 Endpoints:
     - POST /echo <json body>, Creates an echo response for later use. See "Echo" class below for body properties.
+      With "replace": true, the echo replaces one that exists for its method and path.
+      With "not_modified_headers": {...}, the echo adds those headers to a 304 that it answers a revalidation with.
     - Echo responses accept chunks=<byte-counts> and chunk_unblock_tokens=<tokens> query parameters.
     - Echo responses accept request_body_read_size=<bytes> and request_body_read_delay_ms=<ms> query parameters,
       which read the request's body that many bytes at a time, waiting that long before each read.
       Each named token holds the response after the corresponding chunk until GET /unblock/<token>.
+    - GET /lock/<name> answers once no other request holds the named lock, which it then holds until
+      GET /unlock/<name>?token=<token>, with the token that the answer gave. Tests that change state of the whole
+      browser take one, so that their copies run one at a time. A lock that is not given back within a minute, as by a
+      test that crashed, is free again.
     - An echo response's body may contain $BODY, which the server replaces with the request's body.
-    - An echo answers a Range request with the requested part of its body, unless it was created with
-      "ignore_range": true. Then it sends the entire body, as a server that doesn't support ranges does.
+    - An echo with status 200 answers a Range request with 206 and the requested part of its body, or with 416 if the
+      range starts past its end. Its Content-Length header, if any, gives the length of the resource, even where the
+      body is shorter. With "ignore_range": true, it sends the entire body, as a server that doesn't support ranges does.
     - GET <any path> with an "Upgrade: websocket" header: Performs a WebSocket handshake and then echoes
       every text/binary frame back to the client verbatim. With a "send-binary=<size>" query parameter, the
       server first sends a binary frame of that many bytes: a 1, zeros, and then a 2. It selects the first subprotocol
@@ -77,6 +85,7 @@ class Echo:
     close_connection: bool
     ignore_range: bool
     wait_for_unblock: Optional[str]
+    not_modified_headers: Dict[str, str]
 
     def __eq__(self, other):
         if not isinstance(other, Echo):
@@ -95,6 +104,7 @@ class Echo:
             and self.close_connection == other.close_connection
             and self.ignore_range == other.ignore_range
             and self.wait_for_unblock == other.wait_for_unblock
+            and self.not_modified_headers == other.not_modified_headers
         )
 
 
@@ -116,8 +126,16 @@ recorded_request_counts_lock = threading.Lock()
 # Named events used by tests that need deterministic delayed responses.
 unblock_events: Dict[str, threading.Event] = {}
 disconnected_echoes: set[str] = set()
+# The named locks that tests hold, with the time that each was taken and the token of its holder, see GET /lock/<name>.
+held_locks: Dict[str, tuple[float, str]] = {}
+held_locks_condition = threading.Condition()
+# NB: Longer than the longest per-test timeout that CI uses, so a lock stays held for as long as its test may run.
+LOCK_LEASE_SECONDS = 150
 stalled_tls_port = 0
 stalled_tls_connection_count = 0
+# How many connections to the stalled TLS port asked for each server name in their TLS ClientHello.
+stalled_tls_server_name_counts: dict[str, int] = {}
+stalled_tls_lock = threading.Lock()
 
 # Per RFC 6455: appended to Sec-WebSocket-Key before hashing to compute the Sec-WebSocket-Accept value.
 WEBSOCKET_ACCEPT_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -155,12 +173,17 @@ def name_of_download_in_progress(filename: str) -> Optional[str]:
 
 
 def test_web_host_for(hostname):
-    # A test's subdomains and its -alt host belong to the test-web-*.localhost or test-web-*.test host of the test.
+    # A test's subdomains and its -alt host belong to the test-web-*.localhost or test-web-*.test host of the test, or
+    # to its test-web-*.shared.localhost or test-web-*.shared.test host if it is loaded under the shared domain.
     rest, _, top_level_domain = hostname.rpartition(".")
+    domain = top_level_domain
+    if rest.endswith(".shared"):
+        rest = rest.removesuffix(".shared")
+        domain = f"shared.{top_level_domain}"
     host = rest.rpartition(".")[2].removesuffix("-alt")
     if top_level_domain not in ("localhost", "test") or not host.startswith("test-web-"):
         return None
-    return f"{host}.{top_level_domain}"
+    return f"{host}.{domain}"
 
 
 class WPTContext:
@@ -252,7 +275,8 @@ class WPTContext:
             return config
 
     def apply_config_for_request(self, request):
-        # test-web uses unique test-web-*.localhost hosts, or test-web-*.test for insecure-origin tests.
+        # test-web uses unique test-web-*.localhost hosts, or test-web-*.test for insecure-origin tests, under the
+        # shared domain for some tests.
         # Substitutions like {{host}} and {{domains[www1]}} must name that test host and its subdomains.
         hostname = request.url_parts.hostname or ""
         test_host = test_web_host_for(hostname)
@@ -268,7 +292,8 @@ class WPTContext:
                 if len(self.configs_by_host) >= 64:
                     self.configs_by_host.pop(next(iter(self.configs_by_host)))
                 if is_https:
-                    config = self._build_config(test_host, test_host.removesuffix(".localhost") + "-alt.localhost")
+                    label, _, domain = test_host.partition(".")
+                    config = self._build_config(test_host, f"{label}-alt.{domain}")
                 else:
                     config = self._build_config(test_host)
                 self.configs_by_host[key] = config
@@ -427,7 +452,15 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
     def _serve_stalled_tls_config(self):
         # Lets the test page discover a port that accepts connections and never answers a TLS handshake, and how many
         # connections it has accepted so far.
-        body = json.dumps({"port": stalled_tls_port, "connections": stalled_tls_connection_count}).encode("utf-8")
+        with stalled_tls_lock:
+            server_name_counts = dict(stalled_tls_server_name_counts)
+        body = json.dumps(
+            {
+                "port": stalled_tls_port,
+                "connections": stalled_tls_connection_count,
+                "server_names": server_name_counts,
+            }
+        ).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -458,6 +491,10 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
             self._serve_unblock()
         elif request_path.startswith("/disconnected/"):
             self._serve_disconnected()
+        elif request_path.startswith("/lock/"):
+            self._serve_lock(urllib.parse.unquote(request_path[len("/lock/") :]))
+        elif request_path.startswith("/unlock/"):
+            self._serve_unlock(urllib.parse.unquote(request_path[len("/unlock/") :]))
         elif request_path.startswith("/echo"):
             self.handle_echo()
         elif request_path.startswith("/recorded-request-headers/"):
@@ -550,6 +587,7 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         echo.close_connection = data.get("close_connection", False)
         echo.ignore_range = data.get("ignore_range", False)
         echo.wait_for_unblock = data.get("wait_for_unblock", None)
+        echo.not_modified_headers = data.get("not_modified_headers", {})
 
         is_invalid_echo_path = echo.path is None or not echo.path.startswith("/echo/")
 
@@ -569,7 +607,7 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         # Return 409: Conflict if the method+path combination already exists
         key = f"{echo.method} {urllib.parse.urlparse(echo.path).path}"
-        if key in echo_store and echo_store[key] != echo:
+        if key in echo_store and echo_store[key] != echo and not data.get("replace", False):
             self.send_response(409)
             self.send_header("Content-Type", "text/plain")
             self.end_headers()
@@ -600,6 +638,40 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(json.dumps(fetch_config).encode("utf-8"))
+
+    def _client_is_gone(self):
+        # A client that waits for this answer sends nothing more, so anything to read is the end of its connection.
+        readable, _, _ = select.select([self.connection], [], [], 0)
+        return bool(readable)
+
+    def _serve_lock(self, name):
+        token = secrets.token_hex(16)
+        with held_locks_condition:
+            while name in held_locks and time.monotonic() - held_locks[name][0] < LOCK_LEASE_SECONDS:
+                if self._client_is_gone():
+                    return
+                held_locks_condition.wait(timeout=1)
+            if self._client_is_gone():
+                return
+            held_locks[name] = (time.monotonic(), token)
+        body = token.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _serve_unlock(self, name):
+        token = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("token", [""])[0]
+        with held_locks_condition:
+            # NB: Only the holder frees the lock, so that a test that outlived its lease frees no other test's lock.
+            if name in held_locks and held_locks[name][1] == token:
+                del held_locks[name]
+                held_locks_condition.notify_all()
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
 
     def _serve_unblock(self):
         token = urllib.parse.unquote(self.path.partition("?")[0][len("/unblock/") :])
@@ -757,13 +829,63 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
 
         response_headers = echo.headers.copy()
 
+        if echo.reflect_headers_in_body:
+            headers = {}
+            for key in self.headers.keys():
+                headers[key] = self.headers.get_all(key)
+            headers = json.dumps(headers)
+            response_body = echo.body.replace("$HEADERS", headers) if echo.body else headers
+        else:
+            response_body = echo.body or ""
+        response_body = response_body.replace("$BODY", request_body.decode("utf-8", "replace"))
+
+        if echo.body_encoding == "base64":
+            response_body_bytes = base64.b64decode(response_body)
+        else:
+            response_body_bytes = response_body.encode("utf-8")
+
+        response_status = echo.status
+        response_reason_phrase = echo.reason_phrase
+        if (
+            "Range" in self.headers
+            and echo.status == 200
+            and not echo.ignore_range
+            and not send_not_modified
+            and not send_incomplete_response
+        ):
+            # FIXME: This only supports "Range: bytes=start-end" and "Range: bytes=start-". There are other formats to
+            #        support if needed: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Range#syntax
+            range_value = self.headers["Range"].strip()
+            assert range_value.startswith("bytes=")
+            assert range_value.count("-") == 1
+            start, end = range_value[len("bytes=") :].split("-")
+
+            content_length_header = next(
+                (header for header in response_headers if header.lower() == "content-length"), "Content-Length"
+            )
+            resource_length = int(response_headers.get(content_length_header, len(response_body_bytes)))
+            first_byte = int(start)
+            last_byte = min(int(end), resource_length - 1) if end else resource_length - 1
+            response_reason_phrase = None
+            if first_byte >= resource_length:
+                response_status = 416
+                response_headers["Content-Range"] = f"bytes */{resource_length}"
+                response_headers[content_length_header] = "0"
+                response_body_bytes = b""
+            else:
+                response_status = 206
+                response_headers["Content-Range"] = f"bytes {first_byte}-{last_byte}/{resource_length}"
+                response_headers[content_length_header] = str(last_byte - first_byte + 1)
+                response_body_bytes = response_body_bytes[first_byte : last_byte + 1]
+
         if echo.delay_ms is not None:
             time.sleep(echo.delay_ms / 1000)
 
         if send_not_modified:
             self.send_response(304)
+            response_headers.update(echo.not_modified_headers)
         else:
-            self.send_response_only(echo.status, echo.reason_phrase)
+            self.send_response_only(response_status, response_reason_phrase)
 
             if is_revalidation_request:
                 # Override the Last-Modified header to prevent cURL from thinking the response is still fresh.
@@ -791,36 +913,6 @@ class TestHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
             self.connection.shutdown(socket.SHUT_WR)
             self.connection.close()
             return
-
-        if echo.reflect_headers_in_body:
-            headers = {}
-            for key in self.headers.keys():
-                headers[key] = self.headers.get_all(key)
-            headers = json.dumps(headers)
-            response_body = echo.body.replace("$HEADERS", headers) if echo.body else headers
-        else:
-            response_body = echo.body or ""
-        response_body = response_body.replace("$BODY", request_body.decode("utf-8", "replace"))
-
-        # FIXME: This only supports "Range: bytes=start-end" and "Range: bytes=start-". There are other formats to
-        #        support if needed: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Range#syntax
-        if "Range" in self.headers and not echo.ignore_range:
-            range_value = self.headers["Range"].strip()
-            assert range_value.startswith("bytes=")
-            assert range_value.count("-") == 1
-
-            range_value = range_value[len("bytes=") :]
-            start, end = range_value.split("-")
-
-            if end:
-                response_body = response_body[int(start) : min(int(end), len(response_body))]
-            else:
-                response_body = response_body[int(start) :]
-
-        if echo.body_encoding == "base64":
-            response_body_bytes = base64.b64decode(response_body)
-        else:
-            response_body_bytes = response_body.encode("utf-8")
 
         chunks = query.get("chunks", [])
         chunk_delay_ms = int(query.get("chunk_delay_ms", [0])[0] or 0)
@@ -1357,6 +1449,32 @@ def start_server(port, static_directory, ca_cert_output=None, exit_when_stdin_cl
         httpd.server_close()
 
 
+def server_name_of_client_hello(data: bytes) -> Optional[str]:
+    # A TLS record of a ClientHello handshake: the record header, the handshake header, the client version and random,
+    # then the session ID, cipher suites and compression methods, each prefixed by its length, then the extensions.
+    try:
+        if len(data) < 6 or data[0] != 0x16 or data[5] != 0x01:
+            return None
+        offset = 5 + 4 + 2 + 32
+        offset += 1 + data[offset]
+        offset += 2 + int.from_bytes(data[offset : offset + 2], "big")
+        offset += 1 + data[offset]
+        extensions_end = offset + 2 + int.from_bytes(data[offset : offset + 2], "big")
+        offset += 2
+        while offset + 4 <= extensions_end:
+            extension_type = int.from_bytes(data[offset : offset + 2], "big")
+            extension_length = int.from_bytes(data[offset + 2 : offset + 4], "big")
+            offset += 4
+            # The server_name extension holds a list of names, of which the first one of type host_name counts.
+            if extension_type == 0 and data[offset + 2] == 0:
+                name_length = int.from_bytes(data[offset + 3 : offset + 5], "big")
+                return data[offset + 5 : offset + 5 + name_length].decode("ascii")
+            offset += extension_length
+    except (IndexError, UnicodeDecodeError):
+        return None
+    return None
+
+
 def start_stalled_tls_listener():
     global stalled_tls_port
 
@@ -1366,8 +1484,20 @@ def start_stalled_tls_listener():
     def hold_until_closed(connection):
         with connection:
             try:
-                while connection.recv(4096):
-                    pass
+                client_hello = b""
+                while data := connection.recv(4096):
+                    if client_hello is None:
+                        continue
+                    client_hello += data
+                    # The ClientHello is read once its whole record has arrived.
+                    if len(client_hello) >= 5 and len(client_hello) >= 5 + int.from_bytes(client_hello[3:5], "big"):
+                        server_name = server_name_of_client_hello(client_hello)
+                        if server_name is not None:
+                            with stalled_tls_lock:
+                                stalled_tls_server_name_counts[server_name] = (
+                                    stalled_tls_server_name_counts.get(server_name, 0) + 1
+                                )
+                        client_hello = None
             except OSError:
                 pass
 

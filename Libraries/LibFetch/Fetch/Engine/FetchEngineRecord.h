@@ -86,6 +86,10 @@ public:
     };
     [[nodiscard]] NetworkInterceptionAnswerResult resolve_network_interception(ContinuationId, NetworkDecision);
 
+    // A stop, abort or termination of the fetch resumes with a network error.
+    void wait_for_handle_fetch(Infrastructure::FetchParams const&, NonnullRefPtr<Infrastructure::Request>, Function<void(RefPtr<Infrastructure::Response>)> resume);
+    void resolve_handle_fetch(ContinuationId, RefPtr<Infrastructure::Response>);
+
     [[nodiscard]] CorsPreflightId start_cors_preflight();
 
     void report_violation(ContentSecurityPolicy::RequestViolation violation)
@@ -99,7 +103,7 @@ public:
 
     // The transport of the response body the fetch receives, which stopping, aborting or terminating the fetch stops.
     void set_body_transport(FetchBodyDeliveryGate::Transport&);
-    void stop_body_transport();
+    void stop_body_transport(BodyStopReason = BodyStopReason::Stopped);
 
     // The transport of the response body a CORS preflight for the fetch receives, which stopping, aborting or
     // terminating the fetch leaves alone.
@@ -168,13 +172,6 @@ public:
     // wait. Returns false for a second resolution.
     [[nodiscard]] bool resolve_preload_wait(RefPtr<Infrastructure::Response>);
 
-    // HTTP fetch waits for the response of the service worker that handles the fetch, until the agent resolves the
-    // wait, or a stop, abort or termination of the fetch resumes it with a network error.
-    void wait_for_service_worker(Function<void(RefPtr<Infrastructure::Response>)> resume);
-    // Resumes HTTP fetch with the service worker's response, or null to fetch from the network. Returns false if HTTP
-    // fetch does not wait for a service worker.
-    [[nodiscard]] bool resolve_service_worker_wait(RefPtr<Infrastructure::Response>);
-
     // Whether the fetch has ended: main fetch has ended, no load is live and no redirect continuation is open.
     [[nodiscard]] bool has_ended() const { return m_ended; }
 
@@ -188,7 +185,7 @@ private:
 
     // Closes the open redirect continuation, releasing the lease of its network transport and stopping the body
     // transport.
-    void close_redirect_continuation();
+    void close_redirect_continuation(BodyStopReason = BodyStopReason::Stopped);
     void abandon_redirect();
     void did_end_load();
     // Main fetch's end drops a preload's response that came before main fetch waited for it.
@@ -221,8 +218,13 @@ private:
         Function<void(NetworkDecision)> resume;
     };
     Optional<NetworkInterception> m_network_interception;
-    Function<void(RefPtr<Infrastructure::Response>)> m_service_worker_wait;
     RefPtr<FetchByteChannel> m_undelivered_service_worker_body;
+
+    struct HandleFetchWait {
+        ContinuationId id;
+        Function<void(RefPtr<Infrastructure::Response>)> resume;
+    };
+    Optional<HandleFetchWait> m_handle_fetch_wait;
 
     bool m_stopped { false };
 
@@ -320,11 +322,15 @@ public:
     // take.
     void resolve_network_interception(Command::ResolveNetworkInterception);
 
+    // Resolves the wait for handle fetch that the answer names. Drops an answer for a fetch whose record is gone, or
+    // for a wait that is not open. Reports to the agent a fetch id above every start, or a continuation id above every
+    // offer.
+    void resolve_handle_fetch(Command::ResolveHandleFetch);
+
     // Resolves the preload wait of a started fetch's main fetch. Reports to the agent a fetch id above every start, then,
     // unless the record is gone, a response that is neither a network error nor one whose body is all its bytes, then,
     // unless main fetch has ended, a fetch with no preload candidate or a second resolution.
     void resolve_preload_wait(FetchId, RefPtr<Infrastructure::Response>);
-    void resolve_service_worker_wait(FetchId, RefPtr<Infrastructure::Response>);
 
     void add_network_transport(NetworkTransportHandle&, FetchBodyDeliveryGate&);
     // Does nothing once the transport is gone. Reports to the agent a zero id, or an id above every one registered.

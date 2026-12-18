@@ -282,8 +282,12 @@ pub trait PortableMacroAssembler: Sized {
     /// Compares `lhs` with `compressed`, the compressed pointer of a cell, which the code holds where `finish()` lists
     /// it.
     fn branch32_cell(&mut self, condition: Condition, lhs: Gpr, compressed: CompressedCell, target: Label);
+    /// Branches if the byte at `address` is zero or nonzero.
+    fn branch_test8_memory(&mut self, condition: Condition, address: &Address, target: Label);
     /// Compares the 16-bit value at `address`, zero-extended, with `imm`.
     fn branch16_memory_imm(&mut self, condition: Condition, address: &Address, imm: u16, target: Label);
+    /// Compares the 32-bit value at `address` with `rhs`.
+    fn branch32_memory(&mut self, condition: Condition, address: &Address, rhs: Gpr, target: Label);
     /// Compares the 64-bit value at `address` with `rhs`.
     fn branch64_memory(&mut self, condition: Condition, address: &Address, rhs: Gpr, target: Label);
     /// Compares the 64-bit value at `address` with `imm`.
@@ -311,6 +315,19 @@ pub trait PortableMacroAssembler: Sized {
     fn call_register(&mut self, target: Gpr);
     /// Calls an absolute address (through a scratch register).
     fn call_absolute(&mut self, address: u64);
+    /// Calls the function at the address in `target` by the C calling convention of the host, with a pointer to two
+    /// words of stack, which the function fills in, and then `argument`, and leaves the two words in `RETURN_GPRS`.
+    /// `target` and `argument` are callee-saved registers.
+    fn call_with_result_pointer(&mut self, target: Gpr, argument: Gpr) {
+        let [pointer, second] = [Self::ARGUMENT_GPRS[0], Self::ARGUMENT_GPRS[1]];
+        self.allocate_stack(16);
+        self.load_effective_address(pointer, &Address::new(Self::STACK_POINTER, 0));
+        self.move64(second, argument);
+        self.call_register(target);
+        self.load64(Self::RETURN_GPRS[1], &Address::new(Self::STACK_POINTER, 8));
+        self.load64(Self::RETURN_GPRS[0], &Address::new(Self::STACK_POINTER, 0));
+        self.add64_imm(Self::STACK_POINTER, Self::STACK_POINTER, 16);
+    }
     fn ret(&mut self);
 
     // Doubles.

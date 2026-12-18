@@ -43,18 +43,6 @@ def wrapper_name(interface: Interface) -> str:
     return title_case_to_snake_case(f"{interface.implemented_name}Wrapper")
 
 
-def wrapper_host_class_name(interface: Interface) -> str:
-    return f"{wrapper_name(interface)}_host_class"
-
-
-def wrapper_legacy_platform_object_info_name(interface: Interface) -> str:
-    return f"{wrapper_name(interface)}_legacy_platform_object_info"
-
-
-def create_wrapper_function_name(interface: Interface) -> str:
-    return f"create_{wrapper_name(interface)}"
-
-
 def parent_interface(context: GenerationContext, interface: Interface) -> Optional[Interface]:
     if not interface.parent_name:
         return None
@@ -175,7 +163,7 @@ def wrapper_keeps_shape(context: GenerationContext, interface: Interface) -> boo
 
 
 def has_unforgeable_members(interface: Interface) -> bool:
-    """Whether the define_unforgeable_attributes() of the prototype class of the interface defines anything."""
+    """Whether the interface has unforgeable members, which the bindings define on each new wrapper."""
     if any("LegacyUnforgeable" in attribute.extended_attributes for attribute in interface.regular_attributes):
         return True
     if any("LegacyUnforgeable" in operation.extended_attributes for operation in interface.regular_operations):
@@ -186,11 +174,9 @@ def has_unforgeable_members(interface: Interface) -> bool:
 def interfaces_defining_unforgeable_members_on_wrapper(
     context: GenerationContext, interface: Interface
 ) -> list[Interface]:
-    """The interfaces, from the first ancestor down to the interface, whose prototype classes define unforgeable members
-    on each new wrapper of the interface."""
-    # NB: The unforgeable attributes of a [Global] interface live on the global object, which its global mixin defines.
-    # OPTIMIZATION: Most interfaces have no unforgeable members, so a new wrapper does not call the empty functions of
-    #               their prototype classes.
+    """The interfaces, from the first ancestor down to the interface, whose unforgeable members the bindings define on
+    each new wrapper of the interface."""
+    # NB: The unforgeable attributes of a [Global] interface live on the global object, whose setup defines them.
     return [
         interface_in_chain
         for interface_in_chain in reversed(interface_and_inherited_interfaces(context, interface))
@@ -210,7 +196,8 @@ def wrapper_is_only_created_with_kept_shape(context: GenerationContext, interfac
 
 
 # Location's internal methods are hooks that the Rust bindings define, in
-# Libraries/LibWeb/Bindings/Rust/src/html/location_internal_methods.rs.
+# Libraries/LibWeb/Bindings/Rust/src/html/location_internal_methods.rs. The hooks of the other wrappers are in
+# Libraries/LibWeb/Bindings/Rust/src/bindings/platform_object.rs.
 LOCATION_WRAPPER_HOOKS = "web_html_location_wrapper_hooks"
 
 

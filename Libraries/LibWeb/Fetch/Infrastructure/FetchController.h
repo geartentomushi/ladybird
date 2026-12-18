@@ -23,16 +23,9 @@
 #include <LibWeb/Forward.h>
 #include <LibWeb/HTML/EventLoop/Task.h>
 #include <LibWeb/HTML/StructuredSerializeTypes.h>
-#include <LibWeb/ServiceWorker/ServiceWorkerRecord.h>
 #include <LibWebCommon/Fetch/Engine/Ids.h>
 #include <LibWebCommon/Fetch/Engine/NetworkActivity.h>
 #include <LibWebCommon/Fetch/Engine/NetworkInterception.h>
-
-namespace Web::ServiceWorker {
-
-class FetchEventAbortSignal;
-
-}
 
 namespace Web::Fetch::Infrastructure {
 
@@ -71,7 +64,6 @@ public:
     // NB: Aborts the controller without an error. The Rust bindings run the steps, given the realm to create the
     //     fallback error in.
     void abort(HTML::EnvironmentSettingsObject&);
-    void abort_with_reason(JS::Realm&, JS::Value);
     // Step 1 of aborting the controller, for the Rust bindings.
     void set_state_to_aborted();
     Optional<HTML::IPCSerializationRecord> const& serialized_abort_reason() const { return m_serialized_abort_reason; }
@@ -87,48 +79,20 @@ public:
     // The request the controller's fetch params were created with.
     [[nodiscard]] NonnullRefPtr<Request> request() const;
 
-    // The realm that started the fetch, which the response's body streams are created in. It may be that of another
-    // world than the main one, which a settings object does not tell apart.
-    void set_realm(JS::Realm& realm) { m_realm = realm; }
-    [[nodiscard]] JS::Realm& realm() const
-    {
-        VERIFY(m_realm);
-        return *m_realm;
-    }
     // The settings object of the principal realm of the realm that started the fetch.
+    void set_settings_object(HTML::EnvironmentSettingsObject& settings_object) { m_settings_object = settings_object; }
     [[nodiscard]] HTML::EnvironmentSettingsObject& settings_object() const;
+
+    // Creates a new ReadableStream for a body of the fetch's response, in the realm that script sees the response in.
+    // That may be the realm of another world than the main one, which a settings object does not tell apart, so the
+    // caller of fetch gives the steps; without them, it is the principal realm of the settings object.
+    using CreateBodyStreamSteps = GC::Function<GC::Ref<Streams::ReadableStream>()>;
+    void set_create_body_stream_steps(GC::Ptr<CreateBodyStreamSteps> steps) { m_create_body_stream_steps = steps; }
+    [[nodiscard]] GC::Ref<Streams::ReadableStream> create_body_stream() const;
 
     // AD-HOC: Whether the preload whose response the fetch consumes reports its own timing to Resource Timing.
     [[nodiscard]] bool preload_reports_timing() const { return m_preload_reports_timing; }
     void set_preload_reports_timing(bool preload_reports_timing) { m_preload_reports_timing = preload_reports_timing; }
-
-    // The active service worker of the request's client, which runs handle fetch for the fetch's request.
-    [[nodiscard]] RefPtr<ServiceWorker::ServiceWorkerRecord> const& service_worker_to_handle_fetch() const { return m_service_worker_to_handle_fetch; }
-    [[nodiscard]] String const& service_worker_client_id() const { return m_service_worker_client_id; }
-    [[nodiscard]] String const& service_worker_resulting_client_id() const { return m_service_worker_resulting_client_id; }
-    [[nodiscard]] bool service_worker_responded() const { return m_service_worker_responded; }
-    void set_service_worker_to_handle_fetch(RefPtr<ServiceWorker::ServiceWorkerRecord> worker, String client_id, String resulting_client_id = {})
-    {
-        m_service_worker_to_handle_fetch = move(worker);
-        m_service_worker_client_id = move(client_id);
-        m_service_worker_resulting_client_id = move(resulting_client_id);
-        m_service_worker_responded = false;
-    }
-    // Whether the service worker that handles the fetch is one the agent of a dedicated worker's owner picks and asks.
-    [[nodiscard]] bool hands_fetch_to_owners_service_worker() const { return m_hands_fetch_to_owners_service_worker; }
-    [[nodiscard]] bool is_dedicated_worker_script_fetch() const { return m_is_dedicated_worker_script_fetch; }
-    void hand_fetch_to_owners_service_worker(String client_id, bool is_dedicated_worker_script_fetch)
-    {
-        m_service_worker_client_id = move(client_id);
-        m_hands_fetch_to_owners_service_worker = true;
-        m_is_dedicated_worker_script_fetch = is_dedicated_worker_script_fetch;
-    }
-    // Resumes HTTP fetch with the response of the service worker that handled the fetch, or null to fetch from the
-    // network.
-    void resolve_service_worker_fetch(RefPtr<Fetch::Infrastructure::Response>);
-    void add_service_worker_fetch_abort_signal(NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>);
-    [[nodiscard]] bool is_service_worker_body(Engine::FetchByteChannel const& channel) const { return m_service_worker_body_channel.ptr() == &channel; }
-    void did_end_service_worker_body(Engine::FetchByteChannel const&);
 
     // The network observation of the request the controller's fetch params were created with.
     [[nodiscard]] RefPtr<NetworkObservation> const& network_observation() const { return m_network_observation; }
@@ -146,7 +110,6 @@ public:
 
     // The page of the realm that started the fetch.
     [[nodiscard]] GC::Ref<Page> page() const;
-    void set_page(Page& page) { m_page = page; }
 
     // Moves the fetch, before its response has arrived, to another task destination and body intent.
     void retarget(TaskDestination, Engine::BodyIntent);
@@ -168,6 +131,8 @@ public:
     void stop_request();
     void set_stop_steps(GC::Ref<GC::Function<void()>> stop_steps) { m_stop_steps = stop_steps; }
 
+    void set_handle_fetch_cancel_steps(GC::Ptr<GC::Function<void(Optional<HTML::IPCSerializationRecord> const&)>> steps) { m_handle_fetch_cancel_steps = steps; }
+
     void queue_fetch_task(GC::Ref<GC::Function<void()>>);
 
 private:
@@ -180,7 +145,7 @@ private:
     FetchControllerToken m_token;
     NonnullRefPtr<FetchControlBlock> m_control_block;
     RefPtr<Request> m_request;
-    GC::Ptr<JS::Realm> m_realm;
+    GC::Ptr<HTML::EnvironmentSettingsObject> m_settings_object;
     RefPtr<NetworkObservation> m_network_observation;
     Optional<Engine::Event::ObservedRequest> m_observed_request;
     bool m_has_reported_network_activity { false };
@@ -224,19 +189,10 @@ private:
     // task destination (default null)
     //     Null, a global object, or a parallel queue.
     TaskDestination m_task_destination;
-    GC::Ptr<Page> m_page;
+    GC::Ptr<CreateBodyStreamSteps> m_create_body_stream_steps;
 
     bool m_is_keepalive { false };
     bool m_preload_reports_timing { false };
-    RefPtr<ServiceWorker::ServiceWorkerRecord> m_service_worker_to_handle_fetch;
-    RefPtr<Engine::FetchByteChannel> m_service_worker_body_channel;
-    bool m_service_worker_body_ended { false };
-    Vector<NonnullRefPtr<ServiceWorker::FetchEventAbortSignal>> m_service_worker_fetch_abort_signals;
-    String m_service_worker_client_id;
-    bool m_hands_fetch_to_owners_service_worker { false };
-    bool m_is_dedicated_worker_script_fetch { false };
-    String m_service_worker_resulting_client_id;
-    bool m_service_worker_responded { false };
 
     struct StartedFetch {
         Engine::FetchId fetch_id;
@@ -249,9 +205,8 @@ private:
 
     // AD-HOC: Run when the fetch is stopped, for whatever was waiting on its response.
     GC::Ptr<GC::Function<void()>> m_stop_steps;
+    GC::Ptr<GC::Function<void(Optional<HTML::IPCSerializationRecord> const&)>> m_handle_fetch_cancel_steps;
 };
-
-JS::Value deserialize_serialized_abort_reason(JS::Object&, Optional<HTML::IPCSerializationRecord> const&);
 
 class FetchControllerHolder : public GC::Cell {
     GC_CELL(FetchControllerHolder, GC::Cell);

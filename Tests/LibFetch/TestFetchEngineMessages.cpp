@@ -8,6 +8,8 @@
 #include <LibFetch/Fetch/Engine/EngineCommand.h>
 #include <LibFetch/Fetch/Engine/EngineEvent.h>
 #include <LibFetch/Fetch/Fetching/NetworkObserverHooks.h>
+#include <LibFetch/Fetch/Infrastructure/FetchControlBlock.h>
+#include <LibFetch/Fetch/Infrastructure/FetchParams.h>
 #include <LibFetch/Fetch/Infrastructure/FetchTimingInfo.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Requests.h>
 #include <LibFetch/WebDriver/BiDiNetwork.h>
@@ -36,7 +38,6 @@ TEST_CASE(commands_round_trip_their_payloads)
     commands.append(Command::ResolveRedirect { .fetch_id = FetchId(5), .continuation_id = ContinuationId(6), .resolution = Command::ResolveRedirect::AcceptAsFinal {} });
     auto preloaded_response = Web::Fetch::Infrastructure::Response::create();
     commands.append(Command::PreloadResponseResolved { .fetch_id = FetchId(7), .response = preloaded_response });
-    commands.append(Command::ServiceWorkerFetchResolved { .fetch_id = FetchId(12), .response = preloaded_response });
     ModifyRequest modified_request;
     modified_request.url = URL::Parser::basic_parse("https://example.com/modified"sv);
     modified_request.method = "PUT";
@@ -45,6 +46,8 @@ TEST_CASE(commands_round_trip_their_payloads)
     modified_request.body = MUST(ByteBuffer::copy("modified"sv.bytes()));
     commands.append(Command::ResolveNetworkInterception { .fetch_id = FetchId(10), .continuation_id = ContinuationId(11), .decision = move(modified_request) });
     commands.append(Command::TransportControl { .transport_id = TransportId(8), .operation = Command::TransportControl::ReleaseNavigationHold {} });
+    auto service_worker_response = Web::Fetch::Infrastructure::Response::create();
+    commands.append(Command::ResolveHandleFetch { .fetch_id = FetchId(12), .continuation_id = ContinuationId(13), .response = service_worker_response });
 
     Vector<u64> seen_ids;
     for (auto& command : commands) {
@@ -62,10 +65,6 @@ TEST_CASE(commands_round_trip_their_payloads)
                 EXPECT_EQ(preload.response.ptr(), preloaded_response.ptr());
                 seen_ids.append(preload.fetch_id.value());
             },
-            [&](Command::ServiceWorkerFetchResolved const& resolved) {
-                EXPECT_EQ(resolved.response.ptr(), preloaded_response.ptr());
-                seen_ids.append(resolved.fetch_id.value());
-            },
             [&](Command::ResolveNetworkInterception const& resolve) {
                 EXPECT_EQ(resolve.continuation_id, ContinuationId(11));
                 auto const& modified = resolve.decision.get<ModifyRequest>();
@@ -77,6 +76,11 @@ TEST_CASE(commands_round_trip_their_payloads)
                 EXPECT_EQ(modified.body->bytes(), "modified"sv.bytes());
                 seen_ids.append(resolve.fetch_id.value());
             },
+            [&](Command::ResolveHandleFetch const& resolve) {
+                EXPECT_EQ(resolve.continuation_id, ContinuationId(13));
+                EXPECT_EQ(resolve.response.ptr(), service_worker_response.ptr());
+                seen_ids.append(resolve.fetch_id.value());
+            },
             [&](Command::TransportControl const& control) {
                 EXPECT(control.operation.has<Command::TransportControl::ReleaseNavigationHold>());
                 seen_ids.append(control.transport_id.value());
@@ -84,7 +88,7 @@ TEST_CASE(commands_round_trip_their_payloads)
             [&](Command::NavigationBodyAdopted const&) { FAIL("no navigation body was adopted"); },
             [&](Command::AdoptNetworkTransport const&) { FAIL("no transport was posted"); });
     }
-    EXPECT_EQ(seen_ids, (Vector<u64> { 2, 3, 4, 5, 7, 12, 10, 8 }));
+    EXPECT_EQ(seen_ids, (Vector<u64> { 2, 3, 4, 5, 7, 10, 8, 12 }));
 }
 
 static bool peer_has_hung_up(IPC::Transport& transport)
@@ -262,8 +266,12 @@ TEST_CASE(events_round_trip_their_payloads)
             },
         },
     });
+    auto request_for_service_worker = Web::Fetch::Infrastructure::Request::create();
+    auto fetch_params_of_handle_fetch = Web::Fetch::Infrastructure::FetchParams::create({}, Web::Fetch::Infrastructure::FetchControlBlock::create(), Web::Fetch::Infrastructure::Request::create(), Web::Fetch::Infrastructure::FetchTimingInfo::create(), make_ref_counted<Web::LoaderConfigSnapshot>(Web::LoaderConfig { .user_agent = {}, .site_compatibility = make_ref_counted<Web::SharedSiteCompatibilityData>(Web::SiteCompatibilityData {}), .preferred_languages = {} }));
+    events.append(Event::HandleFetch { .continuation_id = ContinuationId(22), .request = request_for_service_worker, .fetch_params = fetch_params_of_handle_fetch });
     events.append(Event::FetchEnded {});
 
+    Vector<u64> seen_handle_fetch_offers;
     Vector<u64> seen_ids;
     bool seen_network_phases = false;
     bool seen_violation_report = false;
@@ -419,9 +427,14 @@ TEST_CASE(events_round_trip_their_payloads)
                 EXPECT_EQ(client.policy_index, 2u);
                 seen_violation_report = true;
             },
-            [&](Event::HandleFetch const&) { FAIL("no fetch was handed to a service worker"); },
+            [&](Event::HandleFetch const& offer) {
+                EXPECT_EQ(offer.request.ptr(), request_for_service_worker.ptr());
+                EXPECT_EQ(offer.fetch_params.ptr(), fetch_params_of_handle_fetch.ptr());
+                seen_handle_fetch_offers.append(offer.continuation_id.value());
+            },
             [&](Event::FetchEnded const&) { seen_fetch_end = true; });
     }
+    EXPECT_EQ(seen_handle_fetch_offers, (Vector<u64> { 22 }));
     EXPECT_EQ(seen_ids, (Vector<u64> { 2, 3, 4, 5, 6 }));
     EXPECT(seen_network_phases);
     EXPECT(seen_violation_report);

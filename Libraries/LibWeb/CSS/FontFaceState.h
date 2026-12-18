@@ -57,6 +57,9 @@ public:
     static constexpr size_t attribute_count = 12;
 
     bool is_css_connected() const { return m_css_font_face_rule_identity.has_value(); }
+    // Whether the face comes from a style sheet that was injected into the document. The document's fonts use it, but
+    // no script of the document can see it.
+    bool is_from_injected_style_sheet() const { return m_is_from_injected_style_sheet; }
     Optional<u64> css_rule_identity() const
     {
         return m_css_font_face_rule_identity;
@@ -84,18 +87,15 @@ public:
     }
 
     [[nodiscard]] double size_adjust() const { return m_size_adjust; }
-    struct ResolvedMetricOverrides {
-        Optional<double> ascent;
-        Optional<double> descent;
-        Optional<double> line_gap;
-    };
     [[nodiscard]] bool has_viewport_dependent_metric_overrides() const;
-    [[nodiscard]] ResolvedMetricOverrides metric_overrides(DOM::Document const*) const;
+    [[nodiscard]] Gfx::FontMetricsOverrides metrics_overrides(DOM::Document const*) const;
+    [[nodiscard]] Gfx::ShapeFeatures const& feature_settings() const { return m_feature_settings; }
+    [[nodiscard]] Gfx::FontVariationSettings const& variation_settings() const { return m_variation_settings; }
 
     // Whether the font-weight descriptor is auto, which takes the weight range of the font file in place of the
     // range the matching key carries.
     [[nodiscard]] bool weight_descriptor_is_auto() const { return m_weight_descriptor_is_auto; }
-    [[nodiscard]] bool width_descriptor_is_auto() const { return m_width_descriptor_is_auto; }
+    [[nodiscard]] Optional<FontWidthRange> width_descriptor() const { return m_width_descriptor; }
 
     bool should_be_registered_with_font_computer() const;
 
@@ -158,18 +158,20 @@ private:
 
     FontWeightRange m_cached_weight_range { 400, 400 };
     bool m_weight_descriptor_is_auto { true };
+    Optional<FontWidthRange> m_width_descriptor;
     double m_size_adjust { 1 };
     struct MetricOverride {
-        Optional<double> fraction;
+        Optional<float> fraction;
         RefPtr<StyleValue const> calculation;
     };
     MetricOverride m_ascent_override;
     MetricOverride m_descent_override;
     MetricOverride m_line_gap_override;
+    Gfx::ShapeFeatures m_feature_settings;
+    Gfx::FontVariationSettings m_variation_settings;
     int m_cached_slope { 0 };
     FontObliqueAngleRange m_cached_oblique_angles;
     FontWidthRange m_cached_width_range;
-    bool m_width_descriptor_is_auto { true };
     GC::Ptr<FontLoader> m_font_loader;
     GC::Ref<HTML::EnvironmentSettingsObject> m_environment;
 
@@ -199,6 +201,7 @@ private:
     RefPtr<Core::Promise<NonnullRefPtr<Gfx::Typeface const>>> m_font_load_promise;
 
     Optional<u64> m_css_font_face_rule_identity;
+    bool m_is_from_injected_style_sheet { false };
     RefPtr<StyleSheetState> m_source_style_sheet;
     HashTable<GC::Ref<FontFaceSet>> m_containing_sets;
     mutable GC::Weak<FontFace> m_cssom_font_face;

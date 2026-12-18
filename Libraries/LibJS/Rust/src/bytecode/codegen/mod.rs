@@ -25,7 +25,7 @@ mod names;
 mod nodes;
 mod operators;
 pub mod scope;
-pub mod stream;
+mod stream;
 mod sweep;
 
 use std::sync::Arc;
@@ -38,11 +38,11 @@ use crate::bytecode::instruction::typed as op;
 use crate::parser::EnclosingCode;
 use crate::parser::TopLevelRows;
 use ak::Zone;
+pub(super) use constants::ConstantTable;
 use context::Generator;
 pub use environment::EnclosingEnvironmentScope;
 use libjs_parser::base::OutOfStack;
 use nodes::NodeId;
-pub use stream::DisposableResourceKind;
 
 /// How many arguments a call keeps as separate operands before the rest go into an array.
 pub(crate) fn inline_argument_limit(builtin_abstract_operations_enabled: bool) -> usize {
@@ -70,7 +70,7 @@ pub fn compile_function(
         stack_limit,
         inline_argument_limit(builtin_abstract_operations_enabled),
     )?;
-    let mut generator = Generator::new(&tree, enclosing_code.clone(), stack_limit);
+    let mut generator = Generator::new(&tree, Some(enclosing_code.clone()), stack_limit);
     generator.enclosing_environment_scope = enclosing_environment_scope;
     generator.builtin_abstract_operations_enabled = builtin_abstract_operations_enabled;
     generator.begin_function_scope(row);
@@ -99,9 +99,6 @@ pub struct ProgramInput<'a> {
     pub tree: &'a SyntaxTree<'a>,
     /// The rows of the top level of the tree for a sweep, which its parse made.
     pub top_level_rows: TopLevelRows<'a>,
-    pub strict: bool,
-    /// Whether the program is a module with top-level await, which runs like an async function.
-    pub is_async_module: bool,
     pub enclosing_environment_scope: Option<Arc<EnclosingEnvironmentScope>>,
     pub stack_limit: usize,
 }
@@ -121,29 +118,28 @@ pub fn compile_program(input: &ProgramInput<'_>) -> Result<ExecutableData, OutOf
     } else {
         scope::ProgramKind::Script
     };
-    let mut generator = Generator::new(&tree, EnclosingCode::of_program(parsed), input.stack_limit);
-    generator.strict = input.strict;
+    let mut generator = Generator::new(&tree, None, input.stack_limit);
+    generator.strict = parsed.is_strict_mode();
     generator.eager_compile_direct_iifes = true;
     generator.enclosing_environment_scope = input.enclosing_environment_scope.clone();
-    if input.is_async_module {
+    // A module with top-level await runs like an async function.
+    let is_async_module = parsed.has_top_level_await();
+    if is_async_module {
         generator.enclosing_function_kind = FunctionKind::Async;
     }
-    generator.context.annexb_function_names.extend_from_slice(
-        parsed
-            .program_scope()
-            .annexb_function_names
-            .of(parsed.scopes.annexb_function_names),
-    );
-    generator.begin_program_scope(kind, input.is_async_module);
+    generator
+        .context
+        .annexb_function_names
+        .extend_from_slice(parsed.annexb_function_names);
+    generator.begin_program_scope(kind, is_async_module);
     sweep::sweep_program(&mut generator, NodeId(node))?;
-    let compiled = generator.finish_function();
-    Ok(Arc::into_inner(compiled.executable).expect("nothing else holds on to new code"))
+    Ok(generator.finish_executable())
 }
 
 /// The code of a program that nests too deeply to generate code for it with the stack there is. Running it throws, like
 /// a function does that is too deep to compile.
 pub fn compile_program_too_deep_to_generate(tree: &SyntaxTree<'_>) -> ExecutableData {
-    let mut generator = Generator::new(tree, EnclosingCode::of_program(tree), 0);
+    let mut generator = Generator::new(tree, None, 0);
     generator.begin_program_scope(scope::ProgramKind::Script, true);
     let exception = generator.temporary();
     let error_string = generator.intern_string_text(crate::utf16::Utf16View::Utf16(utf16!(
@@ -154,6 +150,5 @@ pub fn compile_program_too_deep_to_generate(tree: &SyntaxTree<'_>) -> Executable
         error_string,
     });
     generator.put(op::Throw { src: exception });
-    let compiled = generator.finish_function();
-    Arc::into_inner(compiled.executable).expect("nothing else holds on to new code")
+    generator.finish_executable()
 }

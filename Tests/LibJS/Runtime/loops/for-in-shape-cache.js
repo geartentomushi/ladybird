@@ -78,3 +78,35 @@ test("dictionary objects enumerated repeatedly", () => {
     expect(keysOfAgain(object)).toEqual(keysOf(object));
     expect(keysOf(object)).not.toContain("key5");
 });
+
+test("proxy enumeration checks descriptors without calling the has trap", () => {
+    const target = Object.create({ inherited: 1, hidden: 2 });
+    Object.defineProperty(target, "hidden", { enumerable: false });
+    target.first = 1;
+    target.removed = 2;
+    const proxy = new Proxy(target, {
+        has() {
+            throw new Error("unexpected has trap");
+        },
+    });
+    const keys = [];
+    for (const key in proxy) {
+        keys.push(key);
+        delete target.removed;
+    }
+    expect(keys).toEqual(["first", "inherited"]);
+});
+
+test("cached enumeration observes indexed properties added further up the prototype chain", () => {
+    const ancestor = { inherited: 1 };
+    const parent = Object.create(ancestor);
+    const child = Object.create(parent);
+    child.own = 2;
+    expect(keysOf(child)).toEqual(["own", "inherited"]);
+    ancestor[3] = 3;
+    expect(keysOfAgain(child)).toEqual(["own", "3", "inherited"]);
+    delete ancestor[3];
+    expect(keysOf(child)).toEqual(["own", "inherited"]);
+    Object.setPrototypeOf(parent, new Proxy({ replacement: 4 }, {}));
+    expect(keysOfAgain(child)).toEqual(["own", "replacement"]);
+});

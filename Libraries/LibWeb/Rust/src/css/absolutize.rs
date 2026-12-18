@@ -945,6 +945,24 @@ fn absolutize_color_function(value: &StyleValueData, context: &AbsolutizationCon
         });
     }
 
+    // https://drafts.csswg.org/css-values-4/#calc-serialize
+    // NB: A calculation clamps an infinite result to the range of a float. A channel whose calculation did so stays an
+    //     infinite calculation, so that it still serializes as infinite.
+    let keep_infinite_calculation =
+        |original: &RetainedStyleValueData, absolutized: RetainedStyleValueData| match absolutized.data() {
+            StyleValueData::Number { value } | StyleValueData::Angle { value, .. }
+                if value.abs() >= f64::from(f32::MAX) =>
+            {
+                match crate::css::calc::infinite_calculation_like(original.data(), *value > 0.0) {
+                    Some(infinite) => retain_new(infinite),
+                    None => absolutized,
+                }
+            }
+            _ => absolutized,
+        };
+    let absolutized_c1 = keep_infinite_calculation(channel_0, absolutized_c1);
+    let absolutized_c2 = keep_infinite_calculation(channel_1, absolutized_c2);
+    let absolutized_c3 = keep_infinite_calculation(channel_2, absolutized_c3);
     let descriptor = descriptor_for_color_type(color_base.color_type);
     let rebuilt = StyleValueData::ColorFunction(StyleValueBox::new(ColorFunctionPayload {
         color_base: *color_base,
@@ -1513,13 +1531,19 @@ fn absolutize_basic_shape(
                 let y = resolve_coordinate(y, &mut changed)?;
                 absolutized_points.push(crate::css::style_value::RetainedShapePoint::from_retained_values(x, y));
             }
+            // A polygon's rounding radius.
+            let radius = if v0.optional_data().is_some() {
+                resolve(v0, &mut changed)?
+            } else {
+                v0.clone_retained()
+            };
             if !changed {
                 return Some(Absolutized::Unchanged);
             }
             Some(Absolutized::Changed(retain_new(StyleValueData::BasicShape {
                 shape: OwnedBasicShapeData::new(BasicShapeData {
                     kind: *kind,
-                    v0: v0.clone_retained(),
+                    v0: radius,
                     v1: v1.clone_retained(),
                     v2: v2.clone_retained(),
                     v3: v3.clone_retained(),
@@ -2589,40 +2613,29 @@ pub(crate) fn absolutize(value: &StyleValueData, context: &AbsolutizationContext
         // inner color absolutizes in place.
         StyleValueData::ContrastColor { color, .. } => {
             let mut changed = false;
-            let absolutized_color = absolutize_child(color, context, &mut changed)?;
-            // NB: Without a currentcolor to resolve against, contrast-color() reading it stays
-            //     unresolved so the property resolves it against the element's own color.
-            if !(context.current_color.is_none()
-                && absolutized_color
-                    .optional_data()
-                    .is_some_and(value_depends_on_current_color))
+            let color = absolutize_child(color, context, &mut changed)?;
+            let rebuilt = StyleValueData::ContrastColor {
+                color_base: ColorBase {
+                    has_color_type: false,
+                    color_type: 0,
+                    color_syntax: COLOR_SYNTAX_MODERN,
+                },
+                color,
+            };
+            // NB: Other properties than color keep currentcolor unresolved until the element's own color is
+            //     available, so that an element that inherits the value picks the contrast to its own currentcolor.
+            if !(context.current_color.is_none() && value_depends_on_current_color(&rebuilt))
+                && let Some(resolved) = to_color(&rebuilt, &color_resolution_input(context))
             {
-                let input = color_resolution_input(context);
-                if let Some(resolved) = absolutized_color
-                    .optional_data()
-                    .and_then(|data| to_color(data, &input))
-                    .map(|rgba| rgba.suggested_foreground_color())
-                {
-                    return Some(Absolutized::Changed(retain_new(rgb_color_function(
-                        f64::from(resolved.r),
-                        f64::from(resolved.g),
-                        f64::from(resolved.b),
-                        f64::from(resolved.a) / 255.0,
-                        COLOR_SYNTAX_MODERN,
-                    ))));
-                }
+                return Some(Absolutized::Changed(retain_new(rgb_color_function(
+                    f64::from(resolved.r),
+                    f64::from(resolved.g),
+                    f64::from(resolved.b),
+                    f64::from(resolved.a) / 255.0,
+                    COLOR_SYNTAX_MODERN,
+                ))));
             }
-            rebuild!(
-                changed,
-                StyleValueData::ContrastColor {
-                    color_base: ColorBase {
-                        has_color_type: false,
-                        color_type: 0,
-                        color_syntax: COLOR_SYNTAX_MODERN,
-                    },
-                    color: absolutized_color,
-                }
-            )
+            rebuild!(changed, rebuilt)
         }
 
         // https://drafts.csswg.org/css-color-5/#funcdef-light-dark

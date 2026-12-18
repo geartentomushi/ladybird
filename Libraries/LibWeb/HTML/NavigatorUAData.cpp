@@ -4,10 +4,10 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/JsonObject.h>
 #include <LibFetch/Loader/LoaderConfig.h>
 #include <LibGC/Function.h>
 #include <LibGC/Heap.h>
-#include <LibJS/Runtime/Realm.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
 #include <LibWeb/HTML/DedicatedWorkerGlobalScope.h>
@@ -16,12 +16,14 @@
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/HTML/Window.h>
+#include <LibWeb/WebDriver/JSON.h>
 #include <LibWeb/WebIDL/Promise.h>
 #include <LibWebCommon/Loader/UserAgent.h>
 
 namespace Web::HTML {
 
-extern "C" NavigatorUAData* web_html_navigator_user_agent_data(EnvironmentSettingsObject&, NavigatorUAData*);
+extern "C" void web_html_navigator_ua_data_resolve_promise(WebIDL::Promise const&, void const*, void (*)(void const*, void*, WebDriver::JSONNodeSteps));
+extern "C" void web_html_navigator_ua_data_brands(NavigatorUAData const&, void*, WebDriver::JSONNodeSteps);
 
 GC_DEFINE_ALLOCATOR(NavigatorUAData);
 
@@ -33,18 +35,13 @@ NavigatorUAData* web_html_navigator_user_agent_data(EnvironmentSettingsObject& s
     if (previous && previous->user_agent() == user_agent && previous->uses_user_agent_preset() == uses_user_agent_preset)
         return previous;
 
-    auto data = NavigatorUAData::create(settings.realm(), Fetch::Infrastructure::user_agent_client_hints(user_agent.bytes_as_string_view()), uses_user_agent_preset);
+    auto data = GC::Heap::the().allocate<NavigatorUAData>(settings, Fetch::Infrastructure::user_agent_client_hints(user_agent.bytes_as_string_view()), uses_user_agent_preset);
     data->set_user_agent(move(user_agent));
     return data.ptr();
 }
 
-GC::Ref<NavigatorUAData> NavigatorUAData::create(JS::Realm& realm, Fetch::Infrastructure::UserAgentClientHints hints, bool uses_user_agent_preset)
-{
-    return realm.heap().allocate<NavigatorUAData>(realm, move(hints), uses_user_agent_preset);
-}
-
-NavigatorUAData::NavigatorUAData(JS::Realm& realm, Fetch::Infrastructure::UserAgentClientHints hints, bool uses_user_agent_preset)
-    : m_realm(realm)
+NavigatorUAData::NavigatorUAData(EnvironmentSettingsObject& settings, Fetch::Infrastructure::UserAgentClientHints hints, bool uses_user_agent_preset)
+    : m_settings(settings)
     , m_hints(move(hints))
     , m_uses_user_agent_preset(uses_user_agent_preset)
 {
@@ -52,13 +49,13 @@ NavigatorUAData::NavigatorUAData(JS::Realm& realm, Fetch::Infrastructure::UserAg
 
 GC::Ptr<Bindings::Wrappable> NavigatorUAData::relevant_global_impl() const
 {
-    return Bindings::wrappable_impl_from(&m_realm->global_object());
+    return &m_settings->global_object_impl();
 }
 
 void NavigatorUAData::visit_edges(GC::Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
-    visitor.visit(m_realm);
+    visitor.visit(m_settings);
 }
 
 bool NavigatorUAData::should_suppress_user_agent_hints() const
@@ -66,7 +63,35 @@ bool NavigatorUAData::should_suppress_user_agent_hints() const
     return m_uses_user_agent_preset || current_loader_config()->config.user_agent != Web::default_user_agent;
 }
 
-Vector<Bindings::NavigatorUABrandVersion> NavigatorUAData::brands() const
+template<typename T>
+static void set_member(JsonObject& result, StringView name, Optional<T> const& value)
+{
+    if (!value.has_value())
+        return;
+    if constexpr (IsSame<T, Utf16String>)
+        result.set(name, value->to_utf8());
+    else
+        result.set(name, *value);
+}
+
+static JsonArray brand_array(ReadonlySpan<Bindings::NavigatorUABrandVersion> brands)
+{
+    JsonArray result;
+    for (auto const& brand : brands) {
+        JsonObject entry;
+        set_member(entry, "brand"sv, brand.brand);
+        set_member(entry, "version"sv, brand.version);
+        result.must_append(move(entry));
+    }
+    return result;
+}
+
+void web_html_navigator_ua_data_brands(NavigatorUAData const& data, void* context, WebDriver::JSONNodeSteps steps)
+{
+    WebDriver::lend_json_nodes(brand_array(data.to_json().brands->span()), context, steps);
+}
+
+Vector<Bindings::NavigatorUABrandVersion> NavigatorUAData::brand_versions() const
 {
     Vector<Bindings::NavigatorUABrandVersion> brands;
     if (should_suppress_user_agent_hints())
@@ -98,23 +123,55 @@ static Utf16String architecture()
 }
 
 // https://wicg.github.io/ua-client-hints/#getHighEntropyValues
-void NavigatorUAData::get_high_entropy_values(JS::Realm& realm, Vector<Utf16String> const& hints, GC::Ref<WebIDL::Promise> promise) const
+static JsonObject high_entropy_values_object(Bindings::UADataValues const& values)
+{
+    JsonObject result;
+    set_member(result, "architecture"sv, values.architecture);
+    set_member(result, "bitness"sv, values.bitness);
+    if (values.brands.has_value())
+        result.set("brands"sv, brand_array(values.brands->span()));
+    if (values.form_factors.has_value()) {
+        JsonArray factors;
+        for (auto const& value : *values.form_factors)
+            factors.must_append(value.to_utf8());
+        result.set("formFactors"sv, move(factors));
+    }
+    if (values.full_version_list.has_value())
+        result.set("fullVersionList"sv, brand_array(values.full_version_list->span()));
+    set_member(result, "mobile"sv, values.mobile);
+    set_member(result, "model"sv, values.model);
+    set_member(result, "platform"sv, values.platform);
+    set_member(result, "platformVersion"sv, values.platform_version);
+    set_member(result, "uaFullVersion"sv, values.ua_full_version);
+    set_member(result, "wow64"sv, values.wow64);
+    return result;
+}
+
+static void resolve_high_entropy_values(WebIDL::Promise const& promise, JsonObject const& result)
+{
+    web_html_navigator_ua_data_resolve_promise(promise, &result, [](void const* result, void* context, WebDriver::JSONNodeSteps steps) {
+        WebDriver::lend_json_nodes(*static_cast<JsonObject const*>(result), context, steps);
+    });
+}
+
+void NavigatorUAData::get_high_entropy_values(Vector<Utf16String> const& hints, GC::Ref<WebIDL::Promise> promise) const
 {
     Bindings::UADataValues values;
-    values.brands = brands();
+    values.brands = brand_versions();
     values.mobile = mobile();
     values.platform = platform();
 
-    auto const& global = m_realm->global_object();
+    auto const& global = m_settings->global_object_impl();
     auto allows_high_entropy_user_agent_values = [&] {
-        if (auto const* window = Bindings::window_from_global_object(global))
+        if (auto const* window = as_if<Window>(global))
             return window->associated_document().is_allowed_to_use_feature(DOM::PolicyControlledFeature::ClientHintsUAHighEntropyValues);
-        if (auto const* worker = as_if<DedicatedWorkerGlobalScope>(Bindings::worker_global_scope_from_global_object(global)))
+        if (auto const* worker = as_if<DedicatedWorkerGlobalScope>(global))
             return worker->allows_high_entropy_user_agent_values();
         return false;
     };
     if (should_suppress_user_agent_hints() || !allows_high_entropy_user_agent_values()) {
-        WebIDL::resolve_promise(promise, Bindings::ua_data_values_to_value(realm, values));
+        auto result = high_entropy_values_object(values);
+        resolve_high_entropy_values(promise, result);
         return;
     }
 
@@ -150,11 +207,11 @@ void NavigatorUAData::get_high_entropy_values(JS::Realm& realm, Vector<Utf16Stri
     if (hints.contains_slow("wow64"_utf16))
         values.wow64 = false;
 
-    auto result = Bindings::ua_data_values_to_value(realm, values);
+    auto result = high_entropy_values_object(values);
     queue_a_task(Task::Source::Permissions, nullptr, nullptr,
-        GC::create_function(realm.heap(), GC::captures(realm, promise, result), [](auto& realm, auto& promise, auto& result) {
-            TemporaryExecutionContext execution_context { realm, TemporaryExecutionContext::CallbacksEnabled::Yes };
-            WebIDL::resolve_promise(promise, result);
+        GC::create_function(GC::Heap::the(), GC::captures(promise, result), [](auto& promise, auto& result) {
+            TemporaryExecutionContext execution_context { WebIDL::promise_relevant_settings_object(promise), TemporaryExecutionContext::CallbacksEnabled::Yes };
+            resolve_high_entropy_values(promise, result);
         }));
 }
 
@@ -162,7 +219,7 @@ void NavigatorUAData::get_high_entropy_values(JS::Realm& realm, Vector<Utf16Stri
 Bindings::UALowEntropyJSON NavigatorUAData::to_json() const
 {
     return {
-        .brands = brands(),
+        .brands = brand_versions(),
         .mobile = mobile(),
         .platform = platform(),
     };

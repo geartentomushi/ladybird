@@ -17,9 +17,9 @@ DisplayListFontDescription DisplayListFontDescription::of(Gfx::Font const& font)
         .point_size = font.point_size(),
         .variation_settings = font.variation_settings(),
         .synthesis = font.synthesis(),
-        .metric_overrides = font.metric_overrides(),
-        .is_invisible = font.is_invisible(),
+        .metrics_overrides = font.metrics_overrides(),
         .palette = font.palette(),
+        .is_invisible = font.is_invisible(),
     };
 }
 

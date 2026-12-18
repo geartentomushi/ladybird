@@ -7,9 +7,9 @@
 
 #pragma once
 
-#include <LibJS/Forward.h>
-#include <LibJS/Runtime/PromiseCapability.h>
-#include <LibJS/Runtime/Value.h>
+#include <LibGC/Cell.h>
+#include <LibGC/Function.h>
+#include <LibGC/Ptr.h>
 #include <LibWeb/Export.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
@@ -23,13 +23,24 @@ class RustInterfaceCell;
 
 namespace Web::WebIDL {
 
-using ReactionSteps = GC::Function<WebIDL::ExceptionOr<JS::Value>(JS::Value)>;
+// https://webidl.spec.whatwg.org/#idl-promise
+// NB: A promise is a PromiseCapability record of the JavaScript engine, which the Rust bindings create, settle and react
+//     to, see Libraries/LibWeb/Bindings/Rust/src/bindings/promise.rs. C++ names it through this type, and hands it to
+//     the functions below.
+class Promise final : public GC::ForeignCell {
+};
 
-// https://webidl.spec.whatwg.org/#es-promise
-using Promise = JS::PromiseCapability;
+// NB: The reaction steps of C++ take neither the value nor the reason. They return a promise, whose [[Promise]] the
+//     promise that react_to_promise() returns is resolved with, or throw, which rejects that promise.
+using ReactionSteps = GC::Function<WebIDL::ExceptionOr<GC::Ref<Promise>>()>;
 
-// NB: The generated bindings create the promises of operations in the realm that they run the operation in.
-WEB_API GC::Ref<Promise> create_promise(JS::Realm&);
+// NB: The [[PromiseState]] of the [[Promise]] of a promise.
+enum class PromiseState : u8 {
+    Pending,
+    Fulfilled,
+    Rejected,
+};
+
 WEB_API GC::Ref<Promise> create_promise_for(HTML::EnvironmentSettingsObject&);
 WEB_API GC::Ref<Promise> create_promise_for(DOM::Node const&);
 WEB_API GC::Ref<Promise> create_promise_for(HTML::Window const&);
@@ -40,7 +51,6 @@ WEB_API GC::Ref<Promise> create_rejected_promise_for(HTML::EnvironmentSettingsOb
 WEB_API GC::Ref<Promise> create_rejected_promise_for(HTML::EnvironmentSettingsObject&, SimpleException);
 WEB_API HTML::EnvironmentSettingsObject& promise_relevant_settings_object(Promise const&);
 WEB_API void resolve_promise(Promise const&);
-WEB_API void resolve_promise(Promise const&, JS::Value);
 // NB: Resolves the promise with a boolean, or with null.
 WEB_API void resolve_promise_with_boolean(Promise const&, bool);
 WEB_API void resolve_promise_with_null(Promise const&);
@@ -49,16 +59,14 @@ WEB_API void resolve_promise(Promise const&, Utf16String);
 WEB_API void reject_promise(Promise const&, Utf16String);
 // NB: Resolves the promise with the [[Promise]] of another promise.
 WEB_API void resolve_promise(Promise const&, Promise const&);
-// NB: Resolves the promise with the wrapper of the wrappable in the realm of the promise, or in the given realm.
+// NB: Resolves the promise with the wrapper of the wrappable in the realm of the promise.
 WEB_API void resolve_promise(Promise const&, GC::Ref<Bindings::Wrappable>);
-WEB_API void resolve_promise(JS::Realm& wrapper_realm, Promise const&, GC::Ref<Bindings::Wrappable>);
 // NB: Resolves the promise with the wrapper, in the realm of the promise, of an object of an interface implemented in
 //     Rust.
 WEB_API void resolve_promise(Promise const&, Bindings::InterfaceName, Bindings::RustInterfaceCell&);
 // NB: Resolves the promise with a new array, created in the realm of the promise, of the wrappers in that realm of
 //     objects of an interface implemented in Rust, whose cells start at the given pointers.
 WEB_API void resolve_promise(Promise const&, Bindings::InterfaceName, ReadonlySpan<void*> cells);
-WEB_API void reject_promise(Promise const&, JS::Value);
 // NB: Rejects the promise with the wrapper of the DOMException, or with a new error of the simple exception's type,
 //     in the realm of the promise, or in the realm of the given settings object.
 WEB_API void reject_promise(Promise const&, GC::Ref<DOMException>);
@@ -74,12 +82,11 @@ WEB_API GC::Ref<Promise> react_to_promise(Promise const&, GC::Ptr<ReactionSteps>
 // NB: The steps take neither the value nor the reason, and return nothing, so the promise this returns is fulfilled
 //     with undefined.
 WEB_API GC::Ref<Promise> react_to_promise(Promise const&, GC::Ref<GC::Function<void()>> on_fulfilled_steps, GC::Ref<GC::Function<void()>> on_rejected_steps);
-WEB_API GC::Ref<Promise> upon_fulfillment(Promise const&, GC::Ref<ReactionSteps>);
 // NB: The steps take neither the value nor return one, so the promise this returns is fulfilled with undefined. Null
 //     steps do nothing.
 WEB_API GC::Ref<Promise> upon_fulfillment(Promise const&, GC::Ptr<GC::Function<void()>>);
-WEB_API GC::Ref<Promise> upon_rejection(Promise const&, GC::Ref<ReactionSteps>);
 WEB_API void mark_promise_as_handled(Promise const&);
+WEB_API PromiseState promise_state(Promise const&);
 // NB: The success steps and the failure steps of C++ take neither the results nor the reason.
 WEB_API void wait_for_all(HTML::EnvironmentSettingsObject&, ReadonlySpan<GC::Ref<Promise>> promises, GC::Ref<GC::Function<void()>> success_steps, GC::Ref<GC::Function<void()>> failure_steps);
 // NB: The promise is created in the realm of promise_of_realm.

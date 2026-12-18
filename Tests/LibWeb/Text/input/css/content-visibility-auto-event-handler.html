@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<div id="target" oncontentvisibilityautostatechange="println('Content attribute handler ran')"></div>
+<script>
+    test(() => {
+        const target = document.getElementById("target");
+        target.dispatchEvent(new ContentVisibilityAutoStateChangeEvent("contentvisibilityautostatechange"));
+        println(trustedTypes.getAttributeType("div", "oncontentvisibilityautostatechange"));
+    });
+</script>

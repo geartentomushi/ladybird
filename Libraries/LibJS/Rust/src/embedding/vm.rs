@@ -11,9 +11,6 @@ use core::ffi::c_void;
 use libgc_api::capi::GCHeap;
 
 use crate::embedding::abi_types::{JSRealm, cell_from_abi, completion_into_abi, optional_cell_from_abi, vm_from_abi};
-use crate::embedding::debugger::{
-    JSDebuggerSourceRange, JSDebuggerStackFrame, source_range_into_abi, stack_frame_into_abi,
-};
 use crate::embedding::hooks::{
     Embedder, EmbedderAgent, JSAgent, JSPromiseJob, JSVmHostHooks, install_embedder, promise_job_from_abi,
 };
@@ -113,69 +110,6 @@ pub unsafe extern "C" fn js_vm_heap(vm: *mut JSVM) -> *mut GCHeap {
 pub unsafe extern "C" fn js_vm_did_reach_stack_space_limit(vm: *mut JSVM) -> bool {
     // SAFETY: The caller passes a live VM.
     unsafe { vm_from_abi(vm) }.did_reach_stack_space_limit()
-}
-
-/// VM::set_keeps_long_stack_traces(): whether errors keep at least 200 frames, even when Error.stackTraceLimit is not a
-/// number, for an embedder whose debugger lists the frames of an error. What script can observe stays the same: stack
-/// strings show as many frames as Error.stackTraceLimit says, and js_error_data_script_visible_traceback_length() counts
-/// the frames the error would keep without this. Only the VM's thread may call this.
-///
-/// # Safety
-///
-/// `vm` must be a live VM.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_vm_set_keeps_long_stack_traces(vm: *mut JSVM, keeps_long_stack_traces: bool) {
-    // SAFETY: The caller passes a live VM.
-    unsafe { vm_from_abi(vm) }.set_keeps_long_stack_traces(keeps_long_stack_traces);
-}
-
-/// VM::innermost_source_range(): the source range of the innermost frame on the stack that has one, or none. Only the
-/// VM's thread may call this.
-///
-/// # Safety
-///
-/// `vm` must be a live VM.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_vm_innermost_source_range(vm: *mut JSVM) -> JSDebuggerSourceRange {
-    // SAFETY: The caller passes a live VM.
-    let vm = unsafe { vm_from_abi(vm) };
-    source_range_into_abi(vm.innermost_source_range().as_ref())
-}
-
-/// Receives each StackTraceElement of a stack trace, which lives for the call.
-#[repr(C)]
-pub struct JSStackTraceSink {
-    pub context: *mut c_void,
-    pub append: Option<unsafe extern "C" fn(context: *mut c_void, element: *const JSDebuggerStackFrame)>,
-}
-
-/// VM::stack_trace(): appends a StackTraceElement for every execution context on the stack, from the running one
-/// outwards, with where in its source code each one is, which is none for a context that runs no bytecode, such as
-/// that of a native function. The trace is taken before the first element is appended, and the sink may run
-/// JavaScript as long as it leaves the contexts of the trace on the stack. Only the VM's thread may call this.
-///
-/// # Safety
-///
-/// `vm` must be a live VM and `sink` a valid sink with an append function.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_vm_stack_trace(vm: *mut JSVM, sink: *const JSStackTraceSink) {
-    // SAFETY: The caller passes a live VM and a valid sink.
-    let (vm, sink) = unsafe { (vm_from_abi(vm), &*sink) };
-    let append = sink.append.expect("a stack trace sink has an append function");
-    let stack_trace = vm.stack_trace();
-    for element in stack_trace.values().iter() {
-        let element = stack_frame_into_abi(element);
-        // SAFETY: The embedder's sink takes elements with the context it came with, and only reads them during the
-        //         call, while the trace's contexts and their executables are alive.
-        unsafe { append(sink.context, &raw const element) };
-    }
-}
-
-/// Forgets the system time zone that Date and Temporal cached, so that they pick up a change of the host's time zone.
-/// It is the cache of the process rather than of a VM, and any thread may call this.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_vm_clear_system_time_zone_cache() {
-    crate::runtime::date::clear_system_time_zone_cache();
 }
 
 /// Has the VM call the embedder's `hooks`, each with `data`, in place of its own host-defined behavior from now on,

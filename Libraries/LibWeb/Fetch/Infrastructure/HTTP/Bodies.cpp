@@ -6,15 +6,14 @@
  */
 
 #include <LibGC/Heap.h>
-#include <LibWeb/Fetch/BodyInit.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/Bodies.h>
 #include <LibWeb/Fetch/Infrastructure/IncrementalReadLoopReadRequest.h>
 #include <LibWeb/Fetch/Infrastructure/Task.h>
+#include <LibWeb/FileAPI/Blob.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/Streams/ReadableStream.h>
-#include <LibWeb/WebIDL/ExceptionOrUtils.h>
 
 namespace Web::Fetch::Infrastructure {
 
@@ -23,6 +22,10 @@ extern "C" {
 // Called by Bindings/Rust/src/fetch/infrastructure/http/bodies.rs.
 bool web_fetch_body_length(Body*, u64* out_length);
 Streams::ReadableStream* web_fetch_body_stream(Body*);
+Body* web_fetch_body_create(Streams::ReadableStream*, FileAPI::Blob* blob_source, ReadonlyBytes const* byte_sequence_source, bool has_length, u64 length);
+
+// Defined in Bindings/Rust/src/fetch/body_init.rs.
+Body* web_fetch_byte_sequence_as_body(Streams::ReadableStream*, ReadonlyBytes);
 }
 
 GC_DEFINE_ALLOCATOR(Body);
@@ -32,9 +35,13 @@ GC::Ref<Body> Body::create(GC::Ref<Streams::ReadableStream> stream, FetchBody fe
     return GC::Heap::the().allocate<Body>(stream, move(fetch_body), NeverSniffed {});
 }
 
-GC::Ref<Body> Body::create_over_bytes(JS::Realm& realm, Core::ImmutableBytes bytes)
+GC::Ref<Body> Body::create_over_bytes(GC::Ref<Streams::ReadableStream> stream, Core::ImmutableBytes bytes)
 {
-    auto [extracted_body, _] = safely_extract_body(realm, bytes);
+    {
+        HTML::TemporaryExecutionContext execution_context { stream->settings_object(), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+        stream->set_up_with_byte_reading_support();
+    }
+    auto extracted_body = byte_sequence_as_body(stream, bytes.bytes());
     auto resource_header = bytes.slice(0, min(bytes.size(), MAX_SNIFF_BYTES));
     return GC::Heap::the().allocate<Body>(extracted_body->stream(), FetchBody {}, ReadResourceHeader { move(resource_header) });
 }
@@ -191,11 +198,10 @@ void Body::incrementally_read_loop(Streams::ReadableStreamDefaultReader& reader,
 }
 
 // https://fetch.spec.whatwg.org/#byte-sequence-as-a-body
-GC::Ref<Body> byte_sequence_as_body(JS::Realm& realm, ReadonlyBytes bytes)
+GC::Ref<Body> byte_sequence_as_body(GC::Ref<Streams::ReadableStream> stream, ReadonlyBytes bytes)
 {
     // To get a byte sequence bytes as a body, return the body of the result of safely extracting bytes.
-    auto [body, _] = safely_extract_body(realm, bytes);
-    return body;
+    return *web_fetch_byte_sequence_as_body(stream.ptr(), bytes);
 }
 
 void cancel_incremental_read(Streams::ReadableStreamDefaultReader& reader)
@@ -217,6 +223,16 @@ bool web_fetch_body_length(Body* body, u64* out_length)
 Streams::ReadableStream* web_fetch_body_stream(Body* body)
 {
     return body->stream().ptr();
+}
+
+Body* web_fetch_body_create(Streams::ReadableStream* stream, FileAPI::Blob* blob_source, ReadonlyBytes const* byte_sequence_source, bool has_length, u64 length)
+{
+    Optional<Core::ImmutableBytes> source;
+    if (blob_source)
+        source = MUST(blob_source->immutable_bytes());
+    else if (byte_sequence_source)
+        source = MUST(Core::ImmutableBytes::copy(*byte_sequence_source));
+    return Body::create(*stream, { move(source), has_length ? Optional<u64> { length } : Optional<u64> {} }).ptr();
 }
 
 }

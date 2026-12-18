@@ -266,6 +266,13 @@ pub async fn run(transport: Transport, network_access: NetworkAccess) -> Result<
                     }
                 }
             }
+            // Answer the synchronous request without waiting for pending connection creation.
+            Deferred::Message(Message::SetConfiguration(req)) => {
+                if let Err(error) = check_new_configuration(&state, req.configuration) {
+                    log::warn!("handler error: {error:?}");
+                }
+                continue;
+            }
             next => next,
         };
 
@@ -564,6 +571,15 @@ async fn begin_peer_connection(
     Ok(parsed.ok())
 }
 
+/// Validate without applying: webrtc-rs cannot change an existing gatherer's ICE servers or transport policy.
+fn check_new_configuration(state: &State, configuration: libipc_rust::wire::Utf8String) -> Result<()> {
+    let error = match parse_configuration(&to_string(configuration), state.network_access) {
+        Ok(_) => String::new(),
+        Err(error) => error.to_string(),
+    };
+    send(&state.writer, &Server::SetConfigurationResponse { error: error.into() })
+}
+
 fn needs_host_lookups(configuration: &PeerConfiguration) -> bool {
     configuration.configuration.ice_servers.iter().any(|server| {
         server
@@ -629,6 +645,7 @@ async fn dispatch(state: &Arc<State>, message: Message) -> Result<()> {
                 create_peer_connection(state, req.pc_id, configuration).await?;
             }
         }
+        Message::SetConfiguration(req) => check_new_configuration(state, req.configuration)?,
         Message::ClosePeerConnection(req) => {
             let pc = {
                 let mut registry = state.registry.lock().await;
@@ -2106,7 +2123,12 @@ async fn forward_video_track(
                 return;
             }
         };
+        // Padding shares the media payload type and consumes sequence numbers, so notify the assembler.
+        // Before the first media packet, there is no sequence gap to account for.
         if packet.payload.is_empty() {
+            if let Some((_, assembler)) = assembler.as_mut() {
+                assembler.push(packet);
+            }
             continue;
         }
 

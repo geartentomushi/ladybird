@@ -20,9 +20,9 @@
 #include <LibWeb/HTML/AttributeNames.h>
 #include <LibWeb/Layout/LayoutRustBridge.h>
 #include <LibWeb/Layout/Node.h>
+#include <LibWeb/Namespace.h>
 #include <LibWeb/Painting/BoxViews.h>
-#include <LibWeb/SVG/AttributeParsing.h>
-#include <LibWeb/SVG/SVGAnimatedLength.h>
+#include <LibWeb/SVG/ParserRustFFI.h>
 #include <LibWeb/SVG/SVGClipPathElement.h>
 #include <LibWeb/SVG/SVGDescElement.h>
 #include <LibWeb/SVG/SVGElement.h>
@@ -30,9 +30,11 @@
 #include <LibWeb/SVG/SVGForeignObjectElement.h>
 #include <LibWeb/SVG/SVGGradientElement.h>
 #include <LibWeb/SVG/SVGGraphicsElement.h>
+#include <LibWeb/SVG/SVGMaskElement.h>
 #include <LibWeb/SVG/SVGPatternElement.h>
 #include <LibWeb/SVG/SVGSVGElement.h>
 #include <LibWeb/SVG/SVGSymbolElement.h>
+#include <LibWeb/SVG/SVGTextPathElement.h>
 #include <LibWeb/SVG/SVGTitleElement.h>
 #include <LibWeb/SVG/SVGUseElement.h>
 #include <LibWeb/SVG/TagNames.h>
@@ -78,51 +80,6 @@ void SVGElement::set_corresponding_element(Badge<SVGUseElement>, SVGElement& cor
 SVGElement::SVGElement(DOM::RustMadePrefix prefix)
     : Element(prefix)
 {
-}
-
-// https://svgwg.org/svg2-draft/render.html#TermNeverRenderedElement
-static bool is_never_rendered_element(SVGElement const& element)
-{
-    // Any element type that is never directly rendered, regardless of context or display style value. It includes the
-    // following elements: ‘clipPath’, ‘defs’, ‘desc’, ‘linearGradient’, ‘marker’, ‘mask’, ‘metadata’, ‘pattern’,
-    // ‘radialGradient’, ‘script’, ‘style’ and ‘title’; it also includes a ‘symbol’ element that is not the instance root
-    // of a use-element shadow tree.
-    if (is<SVGSymbolElement>(element))
-        return !as<SVGSymbolElement>(element).is_direct_child_of_use_shadow_tree();
-
-    // https://drafts.csswg.org/filter-effects-1/#FilterElement
-    // filter elements are never rendered directly; their only usage is as something that can be referenced using the
-    // filter property.
-    return element.local_name().is_one_of(
-        TagNames::clipPath, TagNames::defs, TagNames::desc, TagNames::filter, TagNames::linearGradient,
-        TagNames::marker, TagNames::mask, TagNames::metadata, TagNames::pattern, TagNames::radialGradient,
-        TagNames::script, TagNames::style, TagNames::title);
-}
-
-// https://svgwg.org/svg2-draft/interact.html#Focus
-bool SVGElement::is_focusable() const
-{
-    // The following SVG elements are focusable in an interactive document. [...] For the purpose of the HTML focus
-    // model, interactive user agents must treat them as focusable areas whose tabindex focus flag should be set:
-    // - the document root element
-    if (document().document_element() == this)
-        return meets_focusable_area_rendering_requirements();
-
-    // - any directly rendered element with a valid integer ‘tabindex’ attribute
-    // NB: A never-rendered element and its descendants are never directly rendered.
-    if (is_in_never_rendered_subtree())
-        return false;
-    return Base::is_focusable();
-}
-
-bool SVGElement::is_in_never_rendered_subtree() const
-{
-    // NB: A use-element shadow tree is rendered where its host is, so the walk continues at the host.
-    for (auto element = this; element; element = as_if<SVGElement>(element->parent_or_shadow_host_element())) {
-        if (is_never_rendered_element(*element))
-            return true;
-    }
-    return false;
 }
 
 struct NamedPropertyID {
@@ -341,12 +298,20 @@ struct PresentationAttributeValueKeyTraits : DefaultTraits<PresentationAttribute
 
 static RefPtr<CSS::StyleValue const> parse_presentation_attribute_uncached(DOM::Document const& document, CSS::PropertyID property_id, Utf16View value)
 {
-    CSS::Parser::ParsingParams parsing_context { document, CSS::Parser::ParsingMode::SVGPresentationAttribute };
-    // NB: <path>'s `d` presentational attribute is a special case - the attribute and the CSS properties
-    //     syntaxes differ with the attribute being a raw path string but the CSS property only accepting a
-    //     path() function. To account for this we wrap the attribute value in a path function before parsing.
+    auto svg_input = [&] {
+        return RustFFI::FfiUtf16View {
+            .latin1 = value.has_latin1_storage() ? value.latin1_span().data() : nullptr,
+            .utf16 = value.has_latin1_storage() ? nullptr : reinterpret_cast<u16 const*>(value.utf16_span().data()),
+            .length = value.length_in_code_units(),
+        };
+    };
+
+    // The d attribute is raw SVG path data. Avoid serializing and tokenizing it as a CSS path() function.
     if (property_id == CSS::PropertyID::D) {
-        return parse_css_value(parsing_context, Utf16String::formatted("path({})", CSS::serialize_a_string(value)), property_id);
+        auto const* parsed = RustFFI::rust_parse_svg_path_presentation_attribute(svg_input());
+        if (!parsed)
+            return {};
+        return CSS::StyleValue::adopt_rust_style_value_data(static_cast<CSS::StyleValueFFI::StyleValueData const*>(parsed));
     }
 
     // NB: The transform, gradientTransform, and patternTransform attributes use the SVG
@@ -355,23 +320,25 @@ static RefPtr<CSS::StyleValue const> parse_presentation_attribute_uncached(DOM::
     //     grammar and re-express the resulting matrix as a single-function transform
     //     list, the shape the CSS parser produces for the transform property.
     if (property_id == CSS::PropertyID::Transform) {
-        auto transform_list = parse_transform(Utf16String::from_utf16(value));
-        if (!transform_list.has_value())
+        RustFFI::FfiSvgTransformMatrix matrix;
+        if (!RustFFI::rust_parse_svg_transform_matrix(svg_input(), &matrix))
             return {};
-        auto matrix = transform_from_transform_list(*transform_list);
         CSS::StyleValueVector matrix_parameters {
-            CSS::NumberStyleValue::create(matrix.a()),
-            CSS::NumberStyleValue::create(matrix.b()),
-            CSS::NumberStyleValue::create(matrix.c()),
-            CSS::NumberStyleValue::create(matrix.d()),
-            CSS::NumberStyleValue::create(matrix.e()),
-            CSS::NumberStyleValue::create(matrix.f()),
+            CSS::NumberStyleValue::create(matrix.a),
+            CSS::NumberStyleValue::create(matrix.b),
+            CSS::NumberStyleValue::create(matrix.c),
+            CSS::NumberStyleValue::create(matrix.d),
+            CSS::NumberStyleValue::create(matrix.e),
+            CSS::NumberStyleValue::create(matrix.f),
         };
-        return CSS::StyleValueList::create(
-            CSS::StyleValueVector { CSS::TransformationStyleValue::create(CSS::PropertyID::Transform, CSS::TransformFunction::Matrix, move(matrix_parameters)) },
-            CSS::StyleValueList::Separator::Space);
+        Vector<CSS::StyleValueFFI::StyleValueData const*> pointers;
+        for (auto const& value : matrix_parameters)
+            pointers.append(CSS::StyleValueFFI::rust_style_value_retain(value->rust_style_value_data()));
+        auto matrix_function = CSS::StyleValue::adopt_rust_style_value_data(CSS::StyleValueFFI::rust_style_value_create_transformation(to_underlying(CSS::PropertyID::Transform), static_cast<u8>(to_underlying(CSS::TransformFunction::Matrix)), pointers.data(), pointers.size()));
+        return CSS::StyleValueList::create(CSS::StyleValueVector { matrix_function }, CSS::StyleValueList::Separator::Space);
     }
 
+    CSS::Parser::ParsingParams parsing_context { document, CSS::Parser::ParsingMode::SVGPresentationAttribute };
     return parse_css_value(parsing_context, value, property_id);
 }
 
@@ -490,9 +457,6 @@ Optional<ARIA::Role> SVGElement::default_role() const
 void SVGElement::visit_edges(Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
-    visitor.visit(m_class_name_animated_string);
-    visitor.visit(m_reflected_attribute_cache);
-    visitor.visit(m_reflected_enumeration_cache);
 }
 
 void SVGElement::attribute_changed(Utf16FlyString const& local_name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_)
@@ -502,17 +466,24 @@ void SVGElement::attribute_changed(Utf16FlyString const& local_name, Optional<Ut
 
     // https://html.spec.whatwg.org/multipage/webappapis.html#event-handler-attributes:concept-element-attributes-change-ext
     // 1. If namespace is not null, or localName is not the name of an event handler content attribute on element, then return.
-    if (!namespace_.has_value() && local_name.view().starts_with(u"on"sv)) {
-#undef __ENUMERATE
-#define __ENUMERATE(attribute_name, event_name)                     \
-    if (local_name == HTML::AttributeNames::attribute_name) {       \
-        element_event_handler_attribute_changed(local_name, value); \
-    }
-        ENUMERATE_GLOBAL_EVENT_HANDLERS(__ENUMERATE)
-#undef __ENUMERATE
-    }
+    if (!namespace_.has_value() && local_name.view().starts_with(u"on"sv))
+        element_event_handler_attribute_changed(local_name, value);
+
+    // NB: The elements that fit their content into a viewport lay it out by their viewBox and preserveAspectRatio.
+    if (local_name.is_one_of(AttributeNames::viewBox, AttributeNames::preserveAspectRatio) && !namespace_.has_value())
+        set_needs_layout_update(DOM::SetNeedsLayoutReason::SVGViewBoxChange);
+
+    // NB: The boxes that reference a <mask> or <clipPath> are laid out by its area and coordinate systems.
+    if ((is<SVGMaskElement>(*this) && local_name.is_one_of(AttributeNames::maskUnits, AttributeNames::maskContentUnits, AttributeNames::x, AttributeNames::y, AttributeNames::width, AttributeNames::height))
+        || (is<SVGClipPathElement>(*this) && local_name == AttributeNames::clipPathUnits))
+        mark_resource_box_referencing_elements_for_layout_update();
 
     if (old_value != value) {
+        if (is<SVGTextPathElement>(*this)
+            && ((!namespace_.has_value() && local_name.is_one_of(AttributeNames::path, AttributeNames::startOffset, AttributeNames::href))
+                || (namespace_ == Namespace::XLink && local_name == AttributeNames::href)))
+            set_needs_layout_update(DOM::SetNeedsLayoutReason::SVGResourceElementAttributeChange);
+
         update_presentation_attribute_style(local_name, value, namespace_);
         invalidate_element_instances(ElementInstancesToInvalidate::All);
         update_use_elements_that_reference_this();
@@ -757,16 +728,6 @@ void SVGElement::remove_from_use_element_that_reference_this()
     }
 }
 
-// https://svgwg.org/svg2-draft/types.html#__svg__SVGElement__classNames
-GC::Ref<SVGAnimatedString> SVGElement::class_name()
-{
-    // The className IDL attribute reflects the ‘class’ attribute.
-    if (!m_class_name_animated_string)
-        m_class_name_animated_string = SVGAnimatedString::create(*this, AttributeNames::class_);
-
-    return *m_class_name_animated_string;
-}
-
 void SVGElement::publish_svg_attribute_facts()
 {
     // An element that has not been named by the style tree yet publishes when it is: its style node is what the
@@ -776,6 +737,18 @@ void SVGElement::publish_svg_attribute_facts()
     if (id().has_value())
         document().note_offset_path_shape_may_have_changed(*this);
 }
+
+}
+
+void Web::Layout::RustFFI::web_svg_text_path_republish(DOM::Node const* node)
+{
+    auto& element = const_cast<SVG::SVGElement&>(as<SVG::SVGElement>(*node));
+    element.publish_svg_attribute_facts();
+    element.invalidate_skipped_svg_group_bounds();
+    element.set_needs_layout_update(DOM::SetNeedsLayoutReason::SVGResourceElementAttributeChange);
+}
+
+namespace Web::SVG {
 
 // https://svgwg.org/svg2-draft/types.html#__svg__SVGElement__ownerSVGElement
 GC::Ptr<SVGSVGElement> SVGElement::owner_svg_element()
@@ -859,23 +832,6 @@ Gfx::Size<double> SVGElement::viewport_size_for_percentage_resolution(Layout::Be
     if (auto view_box = viewport_element->active_view_box(); view_box.has_value() && view_box->width > 0 && view_box->height > 0)
         return { view_box->width, view_box->height };
     return {};
-}
-
-GC::Ref<SVGAnimatedLength> SVGElement::svg_animated_length_for_attribute(Utf16FlyString const& attribute_name, SVGLength::Directionality directionality, SVGLengthValue default_value)
-{
-    if (auto cached = m_reflected_attribute_cache.get(attribute_name); cached.has_value())
-        return as<SVGAnimatedLength>(*cached.value());
-
-    auto animated_length = SVGAnimatedLength::create(*this, attribute_name, directionality, default_value);
-    m_reflected_attribute_cache.set(attribute_name, animated_length);
-    return animated_length;
-}
-
-GC::Ref<SVGAnimatedEnumeration> SVGElement::svg_animated_enumeration_for_attribute(Utf16FlyString const& attribute_name, ReadonlySpan<SVGAnimatedEnumeration::Keyword> keywords, u16 initial_value)
-{
-    return m_reflected_enumeration_cache.ensure(attribute_name, [&] {
-        return SVGAnimatedEnumeration::create(*this, attribute_name, keywords, initial_value);
-    });
 }
 
 }

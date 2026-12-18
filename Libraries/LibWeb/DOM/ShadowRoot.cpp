@@ -5,8 +5,9 @@
  */
 
 #include <LibGC/Heap.h>
-#include <LibWeb/Bindings/Sanitizer.h>
+#include <LibWeb/CSS/Invalidation/AdoptedStyleSheetInvalidator.h>
 #include <LibWeb/CSS/StyleComputer.h>
+#include <LibWeb/CSS/StyleEngineInput.h>
 #include <LibWeb/CSS/StyleSheetList.h>
 #include <LibWeb/CSS/StyleSheetState.h>
 #include <LibWeb/DOM/AdoptedStyleSheets.h>
@@ -18,15 +19,11 @@
 #include <LibWeb/DOM/Utils.h>
 #include <LibWeb/HTML/AttributeNames.h>
 #include <LibWeb/HTML/CustomElements/CustomElementRegistry.h>
-#include <LibWeb/HTML/HTMLInsertion.h>
 #include <LibWeb/HTML/HTMLSlotElement.h>
 #include <LibWeb/HTML/HTMLTemplateElement.h>
-#include <LibWeb/HTML/Parser/HTMLParser.h>
-#include <LibWeb/HTML/XMLSerializer.h>
 #include <LibWeb/Layout/LayoutRustFFI.h>
 #include <LibWeb/Layout/NodeArena.h>
 #include <LibWeb/TrustedTypes/RequireTrustedTypesForDirective.h>
-#include <LibWeb/TrustedTypes/TrustedTypePolicy.h>
 
 namespace Web::DOM {
 
@@ -80,18 +77,9 @@ void ShadowRoot::adopted_from(Document& old_document)
     // again in the new one. Its sheets are re-adopted through the CSSOM, which is what attaches
     // them to the new identities. Attaching a sheet names even a disconnected root, so the old
     // document's node table may still hold it.
-    old_document.style_computer().unregister_style_node(style_node_id());
-    set_style_node_id(0);
+    CSS::StyleEngineFFI::style_engine_unregister_style_node(old_document.style_computer().style_engine().host(), style_node_id().value());
+    m_core.style_node_id = 0;
     set_style_engine_tree_scope(0);
-}
-
-void ShadowRoot::set_style_node_id(CSS::StyleNodeID style_node_id)
-{
-    m_core.style_node_id = style_node_id;
-    // The layout arena keys layout tree update marks by identity alone, so one handed to this root holds none, whatever
-    // the node that held it before left behind.
-    if (auto* arena = document().layout_node_arena_if_created(); arena && style_node_id != 0)
-        Layout::RustFFI::render_state_clear_layout_tree_update_marks(arena->host(), style_node_id.value());
 }
 
 // https://fullscreen.spec.whatwg.org/#dom-document-fullscreenelement
@@ -137,79 +125,9 @@ GC::Ptr<Element> ShadowRoot::retargeted_picture_in_picture_element() const
     return nullptr;
 }
 
-// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-shadowroot-innerhtml
-WebIDL::ExceptionOr<Utf16String> ShadowRoot::inner_html() const
-{
-    return TRY(serialize_fragment(HTML::RequireWellFormed::Yes));
-}
-
-// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-shadowroot-innerhtml
-WebIDL::ExceptionOr<void> ShadowRoot::set_inner_html(Utf16View html, GC::Ptr<TrustedTypes::TrustedHTMLParserOptions> trusted_options)
-{
-    // 2. Let context be this's host.
-    auto context = this->host();
-    VERIFY(context);
-
-    // 3. Let fragment be the result of invoking the fragment parsing algorithm steps with context and compliantString.
-    // Keep the shadow root as the fragment parsing target so custom element
-    // creation uses this shadow tree's registry. The host is still used as
-    // the parser context by the fragment parsing algorithm.
-    auto fragment = TRY(Element::parse_fragment(Variant<GC::Ref<Element>, GC::Ref<DocumentFragment>> { *this }, html, HTML::ParserScriptingMode::Inert, HTML::FragmentFastPath::Allow, trusted_options));
-
-    // 4. Replace all with fragment within this.
-    this->replace_all(fragment);
-
-    return {};
-}
-
-// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-element-gethtml
-WebIDL::ExceptionOr<Utf16String> ShadowRoot::get_html(HTMLSerializationOptions const& options) const
-{
-    // ShadowRoot's getHTML(options) method steps are to return the result
-    // of HTML fragment serialization algorithm with this,
-    // options["serializableShadowRoots"], and options["shadowRoots"].
-    return HTML::HTMLParser::serialize_html_fragment(
-        *this,
-        options.serializable_shadow_roots ? HTML::HTMLParser::SerializableShadowRoots::Yes : HTML::HTMLParser::SerializableShadowRoots::No,
-        options.shadow_roots);
-}
-
-// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-shadowroot-sethtml
-WebIDL::ExceptionOr<void> ShadowRoot::set_html(Utf16String const& html, Bindings::SetHTMLOptions const& options)
-{
-    // ShadowRoot's setHTML(html, options) method steps are to filter and set HTML given this, html, options, and Safe.
-    return HTML::filter_and_set_html(GC::Ref<DocumentFragment> { *this }, html.utf16_view(), &options, HTML::FragmentParserMode::Safe);
-}
-
-// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-shadowroot-appendhtml
-WebIDL::ExceptionOr<void> ShadowRoot::append_html(Utf16String const& html, Bindings::SetHTMLOptions const& options)
-{
-    // ShadowRoot's appendHTML(html, options) method steps are to filter and pre-insert HTML given this, null, html,
-    // options, and Safe.
-    return HTML::filter_and_pre_insert_html(GC::Ref<DocumentFragment> { *this }, nullptr, html.utf16_view(), &options, HTML::FragmentParserMode::Safe);
-}
-
-// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-shadowroot-prependhtml
-WebIDL::ExceptionOr<void> ShadowRoot::prepend_html(Utf16String const& html, Bindings::SetHTMLOptions const& options)
-{
-    // ShadowRoot's prependHTML(html, options) method steps are to filter and pre-insert HTML given this, this's first
-    // child, html, options, and Safe.
-    return HTML::filter_and_pre_insert_html(GC::Ref<DocumentFragment> { *this }, first_child(), html.utf16_view(), &options, HTML::FragmentParserMode::Safe);
-}
-
 GC::Ptr<Element> ShadowRoot::active_element()
 {
     return calculate_active_element(*this);
-}
-
-Element const* ShadowRoot::element_from_point(double x, double y)
-{
-    return calculate_element_from_point(*this, x, y);
-}
-
-GC::RootVector<GC::Ref<Element>> ShadowRoot::elements_from_point(double x, double y)
-{
-    return calculate_elements_from_point(*this, x, y);
 }
 
 CSS::StyleSheetList& ShadowRoot::style_sheets()
@@ -235,7 +153,6 @@ void ShadowRoot::visit_edges(Visitor& visitor)
         for (auto const& element : elements)
             element.visit(visitor);
     }
-    visitor.visit(m_custom_element_registry);
 }
 
 GC::Ref<GC::ForeignCell> ShadowRoot::adopted_style_sheets() const
@@ -306,7 +223,10 @@ void ShadowRoot::calculate_part_element_map()
     // 1. For each descendant el within outerRoot:
     for_each_in_subtree_of_type<Element>([this](Element const& element) {
         // 1. For each name in el’s part name list, append el to outerRoot’s part element map[name].
-        for (auto const& name : element.part_names())
+        size_t part_count = 0;
+        auto const* parts = CSS::StyleEngineFFI::style_engine_element_part_names(&element, &part_count);
+        static_assert(sizeof(Utf16FlyString) == sizeof(size_t));
+        for (auto const& name : ReadonlySpan<Utf16FlyString> { reinterpret_cast<Utf16FlyString const*>(parts), part_count })
             m_part_element_map.ensure(name).set({ const_cast<Element&>(element), {} });
 
         // 2. If el is a shadow host itself then let innerRoot be its shadow root.
@@ -348,72 +268,33 @@ GC::Ptr<HTML::CustomElementRegistry> ShadowRoot::custom_element_registry() const
 
     // 2. Assert: this is a ShadowRoot node.
     // 3. Return this’s custom element registry.
-    return m_custom_element_registry;
+    return m_shadow_root_core.custom_element_registry;
+}
+
+// NB: What adopting a shadow root does with its adopted style sheets, see Rust/src/dom/adopt.rs.
+void RustFFI::web_dom_shadow_root_clear_adopted_style_sheets(Node* shadow_root)
+{
+    clear_adopted_style_sheets(AdoptedStyleSheetsAccess::adopted_style_sheets(as<ShadowRoot>(*shadow_root)));
+}
+
+void RustFFI::web_dom_shadow_root_detach_adopted_style_sheets(Node* shadow_root)
+{
+    for_each_adopted_style_sheet(AdoptedStyleSheetsAccess::adopted_style_sheets(as<ShadowRoot>(*shadow_root)), [&](CSS::StyleSheetState& sheet) {
+        CSS::record_stylesheet_detached(sheet, *shadow_root);
+    });
+}
+
+void RustFFI::web_dom_shadow_root_attach_adopted_style_sheets(Node* shadow_root)
+{
+    for_each_adopted_style_sheet(AdoptedStyleSheetsAccess::adopted_style_sheets(as<ShadowRoot>(*shadow_root)), [&](CSS::StyleSheetState& sheet) {
+        CSS::record_stylesheet_attached(sheet, *shadow_root, nullptr);
+        CSS::Invalidation::invalidate_style_after_adopting_style_sheet(*shadow_root, sheet);
+    });
 }
 
 }
 
 namespace Web::Bindings {
-
-WebIDL::ExceptionOr<TrustedTypes::TrustedHTMLOrString> inner_html(DOM::ShadowRoot& shadow_root)
-{
-    return TRY(shadow_root.inner_html());
-}
-
-WebIDL::ExceptionOr<void> set_inner_html(DOM::ShadowRoot& shadow_root, TrustedTypes::TrustedHTMLOrString const& value)
-{
-    // 1. Let (compliantString, compliantOptions) be the result of invoking the get trusted type compliant input
-    //    algorithm with this's relevant global object, the given value, a new SetHTMLUnsafeOptions dictionary,
-    //    "ShadowRoot innerHTML", this's node document's type, and false.
-    auto const [compliant_string, trusted_options] = TRY(HTML::get_trusted_type_compliant_input_for_legacy_sink(shadow_root, value, TrustedTypes::InjectionSink::ShadowRoot_innerHTML));
-
-    return shadow_root.set_inner_html(compliant_string, trusted_options);
-}
-
-// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-shadowroot-sethtmlunsafe
-WebIDL::ExceptionOr<void> set_html_unsafe(DOM::ShadowRoot& shadow_root, Variant<GC::Ref<TrustedTypes::TrustedHTML>, Utf16String> const& html, Variant<SetHTMLUnsafeOptions, GC::Ref<TrustedTypes::TrustedHTMLParserOptions>> const& options)
-{
-    // 1. Let (compliantHTML, compliantOptions) be the result of invoking the get trusted type compliant input algorithm
-    //    with this's relevant global object, html, options, and "ShadowRoot setHTMLUnsafe".
-    auto const [compliant_html, compliant_options] = TRY(TrustedTypes::get_trusted_type_compliant_input(
-        HTML::relevant_settings_object(shadow_root),
-        html,
-        options,
-        TrustedTypes::InjectionSink::ShadowRoot_setHTMLUnsafe));
-
-    // 2. Filter and set HTML given this, compliantHTML, compliantOptions, and Unsafe.
-    return HTML::filter_and_set_html(GC::Ref<DOM::DocumentFragment> { shadow_root }, compliant_html.utf16_view(), HTML::to_sanitizer_options(compliant_options), HTML::FragmentParserMode::Unsafe);
-}
-
-// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-shadowroot-appendhtmlunsafe
-WebIDL::ExceptionOr<void> append_html_unsafe(DOM::ShadowRoot& shadow_root, Variant<GC::Ref<TrustedTypes::TrustedHTML>, Utf16String> const& html, Variant<SetHTMLUnsafeOptions, GC::Ref<TrustedTypes::TrustedHTMLParserOptions>> const& options)
-{
-    // 1. Let (compliantHTML, compliantOptions) be the result of invoking the get trusted type compliant input algorithm
-    //    with this's relevant global object, html, options, and "ShadowRoot appendHTMLUnsafe".
-    auto const [compliant_html, compliant_options] = TRY(TrustedTypes::get_trusted_type_compliant_input(
-        HTML::relevant_settings_object(shadow_root),
-        html,
-        options,
-        TrustedTypes::InjectionSink::ShadowRoot_appendHTMLUnsafe));
-
-    // 2. Filter and pre-insert HTML given this, null, compliantHTML, compliantOptions, and Unsafe.
-    return HTML::filter_and_pre_insert_html(GC::Ref<DOM::DocumentFragment> { shadow_root }, nullptr, compliant_html.utf16_view(), HTML::to_sanitizer_options(compliant_options), HTML::FragmentParserMode::Unsafe);
-}
-
-// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-shadowroot-prependhtmlunsafe
-WebIDL::ExceptionOr<void> prepend_html_unsafe(DOM::ShadowRoot& shadow_root, Variant<GC::Ref<TrustedTypes::TrustedHTML>, Utf16String> const& html, Variant<SetHTMLUnsafeOptions, GC::Ref<TrustedTypes::TrustedHTMLParserOptions>> const& options)
-{
-    // 1. Let (compliantHTML, compliantOptions) be the result of invoking the get trusted type compliant input algorithm
-    //    with this's relevant global object, html, options, and "ShadowRoot prependHTMLUnsafe".
-    auto const [compliant_html, compliant_options] = TRY(TrustedTypes::get_trusted_type_compliant_input(
-        HTML::relevant_settings_object(shadow_root),
-        html,
-        options,
-        TrustedTypes::InjectionSink::ShadowRoot_prependHTMLUnsafe));
-
-    // 2. Filter and pre-insert HTML given this, this's first child, compliantHTML, compliantOptions, and Unsafe.
-    return HTML::filter_and_pre_insert_html(GC::Ref<DOM::DocumentFragment> { shadow_root }, shadow_root.first_child(), compliant_html.utf16_view(), HTML::to_sanitizer_options(compliant_options), HTML::FragmentParserMode::Unsafe);
-}
 
 GC::Ref<CSS::StyleSheetList> style_sheets(DOM::ShadowRoot& shadow_root)
 {

@@ -67,7 +67,6 @@ Window* web_html_navigator_window_and_current_window(Navigator&, Window** curren
 void* web_html_navigator_object(Navigator&, NavigatorObject);
 bool web_html_navigator_boolean(Navigator&, NavigatorBoolean);
 void web_html_navigator_set_battery_promise(Navigator&, WebIDL::Promise*);
-bool web_html_navigator_send_beacon(DOM::RustFFI::HookException*, Navigator&, FlatPtr url, Fetch::BodyInitABI const* data, bool* result);
 
 // Called by Bindings/Rust/src/html/navigator_mixins.rs.
 void web_html_environment_default_user_agent_value(EnvironmentSettingsObject*, void* context, void (*on_value)(void*, ReadonlyBytes));
@@ -173,15 +172,6 @@ GC::Ref<CredentialManagement::CredentialsContainer> Navigator::credentials()
     return *m_credentials;
 }
 
-// https://w3c.github.io/pointerevents/#dom-navigator-maxtouchpoints
-WebIDL::Long Navigator::max_touch_points()
-{
-    // FIXME: Implement this for touch-capable devices.
-    return 0;
-}
-
-extern "C" NavigatorUAData* web_html_navigator_user_agent_data(EnvironmentSettingsObject&, NavigatorUAData*);
-
 GC::Ref<NavigatorUAData> Navigator::user_agent_data()
 {
     m_user_agent_data = web_html_navigator_user_agent_data(relevant_settings_object(*m_window), m_user_agent_data.ptr());
@@ -191,7 +181,7 @@ GC::Ref<NavigatorUAData> Navigator::user_agent_data()
 GC::Ref<ServiceWorker::ServiceWorkerContainer> Navigator::service_worker()
 {
     if (!m_service_worker_container)
-        m_service_worker_container = ServiceWorker::ServiceWorkerContainer::create(relevant_settings_object(*m_window));
+        m_service_worker_container = ServiceWorker::ServiceWorkerContainer::of_service_worker_client(relevant_settings_object(*m_window));
     return *m_service_worker_container;
 }
 
@@ -310,16 +300,6 @@ bool web_html_navigator_boolean(Navigator& navigator, NavigatorBoolean which)
         return navigator.webdriver();
     }
     VERIFY_NOT_REACHED();
-}
-
-bool web_html_navigator_send_beacon(DOM::RustFFI::HookException* exception, Navigator& navigator, FlatPtr url, Fetch::BodyInitABI const* data, bool* result)
-{
-    *result = false;
-    auto sent = navigator.send_beacon(Utf16String::from_raw(url), data);
-    if (!DOM::completed_normally(*exception, sent))
-        return false;
-    *result = sent.release_value();
-    return true;
 }
 
 void web_html_environment_default_user_agent_value(EnvironmentSettingsObject* settings, void* context, void (*on_value)(void*, ReadonlyBytes))

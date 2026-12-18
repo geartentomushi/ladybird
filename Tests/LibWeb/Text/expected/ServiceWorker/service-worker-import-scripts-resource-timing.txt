@@ -1,0 +1,1 @@
+Resource timing entries immediately after importScripts(): 1

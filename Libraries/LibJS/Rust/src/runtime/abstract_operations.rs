@@ -7,6 +7,7 @@
 //! The abstract operations that the runtime's objects, environments and built-ins share.
 
 use core::cell::Cell;
+use core::ptr::NonNull;
 use std::collections::{HashMap, HashSet};
 
 use ak::{ScopeGuard, Utf16FlyString, Utf16String};
@@ -16,7 +17,7 @@ use num_integer::Integer;
 use num_traits::{Signed, Zero};
 
 use crate::bytecode::executable::{Executable, StaticPropertyLookupCacheSite};
-use crate::compile::{CompiledEval, EvalContext, parse_eval};
+use crate::compile::{CompiledEval, EvalContext};
 use crate::gc::class::{Extends, GcCell};
 use crate::gc::defer_gc::DeferGc;
 use crate::gc::gc_ref_cell::GcRefCell;
@@ -26,8 +27,7 @@ use crate::interpreter::runtime_functions::unimplemented_runtime_function;
 use crate::interpreter::vm::{CompilationType, EvalMode, Vm};
 use crate::layout::cell::Gc;
 use crate::layout::execution_context::ScriptOrModule;
-use crate::layout::function_object::EcmascriptFunctionObject;
-use crate::layout::function_object::FunctionObject;
+use crate::layout::function_object::{EcmascriptFunctionObject, FunctionObject, RawNativeFunction};
 use crate::layout::value::Value;
 use crate::runtime::accessor::Accessor;
 use crate::runtime::arguments_object::ArgumentsObject;
@@ -79,8 +79,10 @@ pub fn function_object_as_object(function: Gc<FunctionObject>) -> Gc<Object> {
     function.upcast()
 }
 
+pub const MAX_JS_STRING_LENGTH: u32 = crate::utf16::MAX_STRING_LENGTH as u32;
+
 pub fn max_js_string_length() -> usize {
-    u32::MAX as usize - 1
+    MAX_JS_STRING_LENGTH as usize
 }
 
 pub fn checked_js_string_length_sum(
@@ -115,30 +117,29 @@ pub fn require_object_coercible(vm: &Vm, value: Value) -> ThrowCompletionOr<Valu
     Ok(value)
 }
 
-// 7.2.3 IsCallable ( argument ), https://tc39.es/ecma262/#sec-iscallable
-pub fn is_callable(argument: Value) -> bool {
-    argument.is_function()
-}
-
 // 7.2.4 IsConstructor ( argument ), https://tc39.es/ecma262/#sec-isconstructor
 pub fn is_constructor(argument: Value) -> bool {
     argument.is_constructor()
 }
 
-/// Allocates the callee's frame on the interpreter stack, as call_impl and construct_impl do, and runs `body` with
-/// it. The frame is freed when `body` returns.
+fn frame_info_for_call(vm: &Vm, function: &Object, arguments_list: &[Value]) -> ThrowCompletionOr<StackFrameInfo> {
+    let mut info = StackFrameInfo {
+        argument_count: u32::try_from(arguments_list.len()).expect("the argument count fits in u32"),
+        ..Default::default()
+    };
+    function.get_stack_frame_info(vm, &mut info)?;
+    Ok(info)
+}
+
+/// Allocates the callee's frame on the interpreter stack and frees it when `body` returns.
+#[inline]
 fn with_callee_context<T>(
     vm: &Vm,
     function: &Object,
     arguments_list: &[Value],
+    stack_frame_info: StackFrameInfo,
     body: impl FnOnce(&crate::layout::execution_context::ExecutionContext) -> ThrowCompletionOr<T>,
 ) -> ThrowCompletionOr<T> {
-    let mut stack_frame_info = StackFrameInfo {
-        argument_count: u32::try_from(arguments_list.len()).expect("the argument count fits in u32"),
-        ..Default::default()
-    };
-    function.get_stack_frame_info(vm, &mut stack_frame_info)?;
-
     let stack = vm.interpreter_stack();
     let stack_mark = stack.top.get();
     let (registers_and_locals_count, constant_count, argument_count) = (
@@ -161,12 +162,29 @@ fn with_callee_context<T>(
 
     // SAFETY: The frame was just allocated and stays allocated until the guard frees it.
     let callee_context = unsafe { callee_context.as_ref() };
-    for (index, argument) in callee_context.arguments().iter().enumerate() {
-        argument.set(arguments_list.get(index).copied().unwrap_or(Value::UNDEFINED));
+    // NB: The frame has a slot for every parameter, and for every argument past those.
+    let (passed, missing) = callee_context.arguments().split_at(arguments_list.len());
+    for (slot, argument) in passed.iter().zip(arguments_list) {
+        slot.set(*argument);
+    }
+    for slot in missing {
+        slot.set(Value::UNDEFINED);
     }
     callee_context.passed_argument_count.set(arguments_list.len() as u32);
 
     body(callee_context)
+}
+
+/// Calling a raw native function as a getter needs no argument or bytecode slots. Allocate its empty frame directly, keeping
+/// the usual native call boundary even for a getter that runs script or throws.
+pub(crate) fn call_getter(vm: &Vm, getter: Gc<FunctionObject>, receiver: Value) -> ThrowCompletionOr<Value> {
+    let object = function_object_as_object(getter);
+    if let Some(raw) = object.downcast::<RawNativeFunction>() {
+        return with_callee_context(vm, &object, &[], StackFrameInfo::default(), |context| {
+            raw.call_getter(vm, context, receiver)
+        });
+    }
+    call_function_object(vm, getter, receiver, &[])
 }
 
 // 7.3.14 Call ( F, V [ , argumentsList ] ), https://tc39.es/ecma262/#sec-call
@@ -196,11 +214,28 @@ pub fn call_function_object(
 
     // 3. Return ? F.[[Call]](V, argumentsList).
     let function = function_object_as_object(function);
-    let Some(internal_call) = function.internal_call_method() else {
-        unimplemented_runtime_function(&format!("[[Call]] of a {}", function.class().name), 0);
+    // OPTIMIZATION: For an already compiled ordinary function that needs neither a new environment nor a
+    //               this binding, the same executable sizes the frame and runs it. Nothing between those
+    //               steps can collect and flush its code. Keep the native caller's execution context boundary.
+    let direct = function
+        .downcast::<EcmascriptFunctionObject>()
+        .filter(|callee| callee.can_inline_call() && !callee.function_environment_needed() && !callee.uses_this())
+        .map(|callee| (callee, callee.inline_call_executable()));
+    let info = match direct {
+        Some((callee, executable)) => callee.frame_info_for_executable(&executable, arguments_list.len()),
+        None => frame_info_for_call(vm, &function, arguments_list)?,
     };
-    with_callee_context(vm, &function, arguments_list, |callee_context| {
-        internal_call(&function, vm, callee_context, this_value)
+    with_callee_context(vm, &function, arguments_list, info, |context| {
+        if let Some((callee, executable)) = direct {
+            callee.prepare_for_ordinary_call(vm, context, None);
+            let result = vm.run_executable(NonNull::from(context), executable, 0);
+            vm.pop_execution_context();
+            return result.map_err(Throw::new);
+        }
+        let Some(internal_call) = function.internal_call_method() else {
+            unimplemented_runtime_function(&format!("[[Call]] of a {}", function.class().name), 0);
+        };
+        internal_call(&function, vm, context, this_value)
     })
 }
 
@@ -221,7 +256,8 @@ pub fn construct(
     let Some(internal_construct) = function.internal_construct_method() else {
         unimplemented_runtime_function(&format!("[[Construct]] of a {}", function.class().name), 0);
     };
-    with_callee_context(vm, &function, arguments_list, |callee_context| {
+    let info = frame_info_for_call(vm, &function, arguments_list)?;
+    with_callee_context(vm, &function, arguments_list, info, |callee_context| {
         internal_construct(&function, vm, callee_context, new_target)
     })
 }
@@ -1242,6 +1278,7 @@ pub fn perform_eval(vm: &Vm, x: Value, strict_caller: CallerMode, direct: EvalMo
     eval_declaration_instantiation(
         vm,
         &eval_declaration_data,
+        executable,
         variable_environment,
         lexical_environment,
         private_environment,
@@ -1306,22 +1343,12 @@ pub fn perform_eval(vm: &Vm, x: Value, strict_caller: CallerMode, direct: EvalMo
     Ok(result)
 }
 
-/// EvalDeclarationData::FunctionToInitialize, without its shared data, which the declaration data keeps rooted on its
-/// own.
-pub struct EvalFunctionToInitialize {
-    pub name: Utf16FlyString,
-}
-
 /// What EvalDeclarationInstantiation needs from the body of an eval, which the frontend extracts as it compiles it.
 pub struct EvalDeclarationData<'vm> {
     pub var_names: Vec<Utf16FlyString>,
 
-    pub functions_to_initialize: Vec<EvalFunctionToInitialize>,
-    /// The shared data of each function to initialize, in the same order.
-    pub functions_to_initialize_shared_data: MarkedVec<'vm, Gc<SharedFunctionInstanceData>>,
+    pub functions_to_initialize: MarkedVec<'vm, Gc<SharedFunctionInstanceData>>,
     pub declared_function_names: HashSet<Utf16FlyString>,
-
-    pub var_scoped_names: Vec<Utf16FlyString>,
 
     pub annex_b_candidate_names: Vec<Utf16FlyString>,
 
@@ -1335,14 +1362,6 @@ struct EvalResult<'vm> {
     executable: Gc<Executable>,
     is_strict_mode: bool,
     declaration_data: EvalDeclarationData<'vm>,
-}
-
-fn fly_string_of(name: &Utf16String) -> Utf16FlyString {
-    Utf16View::of_string(name).to_utf16_fly_string()
-}
-
-fn fly_strings_of(names: &[Utf16String]) -> Vec<Utf16FlyString> {
-    names.iter().map(fly_string_of).collect()
 }
 
 /// RustIntegration::compile_eval(): parses and compiles the code of an eval, or returns the message of its first
@@ -1368,57 +1387,43 @@ fn compile_eval(
         allow_super_constructor_call: in_derived_constructor,
         in_class_field_initializer,
     };
-    let parsed = parse_eval(&source_code.code(), context).map_err(|errors| {
+    let CompiledEval {
+        executable,
+        declarations,
+        is_strict,
+        private_names,
+    } = crate::compile::compile_eval(&source_code.code(), context).map_err(|errors| {
         errors
             .first()
             .map(|error| format!("{} (line: {}, column: {})", error.message, error.line, error.column))
             .unwrap_or_default()
     })?;
 
-    let CompiledEval {
-        executable,
-        declarations,
-    } = crate::compile::compile_eval(parsed);
     let executable = Executable::create_with_source_code(vm, executable, Some(&source_code));
     executable.set_name(Utf16FlyString::from_utf8("eval"));
 
-    let functions_to_initialize_shared_data = MarkedVec::with_capacity(vm, declarations.functions_to_initialize.len());
-    let mut functions_to_initialize = Vec::with_capacity(declarations.functions_to_initialize.len());
+    let functions_to_initialize = MarkedVec::with_capacity(vm, declarations.functions_to_initialize.len());
     let mut declared_function_names = HashSet::new();
-    for function in &declarations.functions_to_initialize {
-        functions_to_initialize_shared_data.push(SharedFunctionInstanceData::create_from_pending_shared_function_data(
-            vm,
-            &function.shared_function_data,
-            declarations.is_strict,
-            Some(&source_code),
-        ));
-        let name = fly_string_of(&function.name);
-        declared_function_names.insert(name.clone());
-        functions_to_initialize.push(EvalFunctionToInitialize { name });
+    for function in declarations.functions_to_initialize {
+        let shared_data =
+            SharedFunctionInstanceData::create_from_owned_description(vm, function, is_strict, Some(&source_code));
+        declared_function_names.insert(shared_data.name());
+        functions_to_initialize.push(shared_data);
     }
 
     let declaration_data = EvalDeclarationData {
-        var_names: fly_strings_of(&declarations.var_names),
+        var_names: declarations.var_names,
         functions_to_initialize,
-        functions_to_initialize_shared_data,
         declared_function_names,
-        var_scoped_names: fly_strings_of(&declarations.var_scoped_names),
-        annex_b_candidate_names: fly_strings_of(&declarations.annex_b_candidate_names),
-        lexical_bindings: declarations
-            .lexical_bindings
-            .iter()
-            .map(|binding| LexicalBinding {
-                name: fly_string_of(&binding.name),
-                is_constant: binding.is_constant,
-            })
-            .collect(),
-        referenced_private_names: fly_strings_of(&declarations.private_names),
+        annex_b_candidate_names: declarations.annex_b_candidate_names,
+        lexical_bindings: declarations.lexical_bindings,
+        referenced_private_names: private_names,
     };
 
     Ok(EvalResult {
         executable,
         // If the caller is strict, the eval is always strict regardless of what Rust reported.
-        is_strict_mode: declarations.is_strict || strict_caller == CallerMode::Strict,
+        is_strict_mode: is_strict || strict_caller == CallerMode::Strict,
         declaration_data,
     })
 }
@@ -1427,6 +1432,7 @@ fn compile_eval(
 pub fn eval_declaration_instantiation(
     vm: &Vm,
     data: &EvalDeclarationData<'_>,
+    executable: Gc<Executable>,
     variable_environment: Gc<Environment>,
     lexical_environment: Gc<Environment>,
     private_environment: Option<Gc<PrivateEnvironment>>,
@@ -1516,19 +1522,16 @@ pub fn eval_declaration_instantiation(
     //         iii. Let funcName be the sole element of the BoundNames of variableDecl.
     //         iv. If declaredFuncNames does not contain funcName, then
     // NB: funcsToInitialize and declaredFuncNames are worked out when the eval is compiled.
-    for function in &data.functions_to_initialize {
+    for function in data.functions_to_initialize.values().iter() {
         // 1. If variableEnv is a Global Environment Record, then
         if let Some(global_var_environment) = global_var_environment {
             // a. Let funcDefinable be ? CanDeclareGlobalFunction(variableEnv, funcName).
-            let function_definable = global_var_environment.can_declare_global_function(vm, &function.name)?;
+            let name = function.name();
+            let function_definable = global_var_environment.can_declare_global_function(vm, &name)?;
 
             // b. If funcDefinable is false, throw a TypeError exception.
             if !function_definable {
-                return vm.throw_completion(
-                    ErrorKind::TypeError,
-                    ErrorType::CannotDeclareGlobalFunction,
-                    &[&function.name],
-                );
+                return vm.throw_completion(ErrorKind::TypeError, ErrorType::CannotDeclareGlobalFunction, &[&name]);
             }
         }
         // 2. Append funcName to declaredFuncNames.
@@ -1541,7 +1544,7 @@ pub fn eval_declaration_instantiation(
     // 12. For each element variableDecl of variableDecls, do
     //     a. If variableDecl is either a VariableDeclaration, a ForBinding, or a BindingIdentifier, then
     //         i. For each String name of the BoundNames of variableDecl, do
-    for name in &data.var_scoped_names {
+    for name in &data.var_names {
         // 1. If declaredFuncNames does not contain name, then
         if !data.declared_function_names.contains(name) {
             // a. If variableEnv is a Global Environment Record, then
@@ -1568,7 +1571,7 @@ pub fn eval_declaration_instantiation(
         let mut hoisted_functions = HashSet::new();
 
         // b. For each FunctionDeclaration funcDecl that is directly contained in the StatementList of any Block, CaseClause, or DefaultClause x such that body Contains x is true, do
-        for function_name in &data.annex_b_candidate_names {
+        for (candidate, function_name) in data.annex_b_candidate_names.iter().enumerate() {
             // i. Let funcName be the StringValue of the BindingIdentifier of funcDecl.
 
             // ii. If replacing the FunctionDeclaration funcDecl with a VariableStatement that has funcName as a BindingIdentifier would not produce any Early Errors for body, then
@@ -1657,6 +1660,8 @@ pub fn eval_declaration_instantiation(
                 hoisted_functions.insert(function_name.clone());
             }
 
+            executable.enable_block_function(candidate);
+
             // b. When the FunctionDeclaration funcDecl is evaluated, perform the following steps in place of the FunctionDeclaration Evaluation algorithm provided in 15.2.6:
             //     i. Let globalEnv be the running execution context's VariableEnvironment.
             //     ii. Let blockEnv be the running execution context's LexicalEnvironment.
@@ -1687,13 +1692,10 @@ pub fn eval_declaration_instantiation(
     }
 
     // 17. For each Parse Node funcDecl of funcsToInitialize, do
-    for (function_index, function_to_initialize) in data.functions_to_initialize.iter().enumerate() {
+    for &shared_data in data.functions_to_initialize.values().iter() {
         // a. Let funcName be the sole element of the BoundNames of funcDecl.
+        let name = shared_data.name();
         // b. Let funcObj be InstantiateFunctionDeclaration of funcDecl with arguments lexicalEnv and privateEnv.
-        let shared_data = data
-            .functions_to_initialize_shared_data
-            .get(function_index)
-            .expect("each function to initialize has its shared data");
         let function = EcmascriptFunctionObject::create_from_function_data(
             vm,
             realm,
@@ -1705,43 +1707,29 @@ pub fn eval_declaration_instantiation(
         // c. If variableEnv is a Global Environment Record, then
         if let Some(global_var_environment) = global_var_environment {
             // i. Perform ? CreateGlobalFunctionBinding(variableEnv, funcName, funcObj, true).
-            global_var_environment.create_global_function_binding(
-                vm,
-                &function_to_initialize.name,
-                Value::from_object(function),
-                true,
-            )?;
+            global_var_environment.create_global_function_binding(vm, &name, Value::from_object(function), true)?;
         }
         // d. Else,
         else {
             // i. Let bindingExists be ! variableEnv.HasBinding(funcName).
-            let binding_exists = variable_environment
-                .has_binding(vm, &function_to_initialize.name, None)
-                .must();
+            let binding_exists = variable_environment.has_binding(vm, &name, None).must();
 
             // ii. If bindingExists is false, then
             if !binding_exists {
                 // 1. NOTE: The following invocation cannot return an abrupt completion because of the validation preceding step 14.
                 // 2. Perform ! variableEnv.CreateMutableBinding(funcName, true).
-                variable_environment
-                    .create_mutable_binding(vm, &function_to_initialize.name, true)
-                    .must();
+                variable_environment.create_mutable_binding(vm, &name, true).must();
 
                 // 3. Perform ! variableEnv.InitializeBinding(funcName, funcObj).
                 variable_environment
-                    .initialize_binding(
-                        vm,
-                        &function_to_initialize.name,
-                        Value::from_object(function),
-                        InitializeBindingHint::Normal,
-                    )
+                    .initialize_binding(vm, &name, Value::from_object(function), InitializeBindingHint::Normal)
                     .must();
             }
             // iii. Else,
             else {
                 // 1. Perform ! variableEnv.SetMutableBinding(funcName, funcObj, false).
                 variable_environment
-                    .set_mutable_binding(vm, &function_to_initialize.name, Value::from_object(function), false)
+                    .set_mutable_binding(vm, &name, Value::from_object(function), false)
                     .must();
             }
         }

@@ -6,7 +6,7 @@
 
 use super::{
     NativeRuleType, NestedDeclarationsKind, ParsedDeclarationList, ParsedRule, ParsedRuleChild, ParsedRuleKind,
-    ParsedRulePayload, ParsedStyleSheet,
+    ParsedStyleSheet,
 };
 use crate::css::container_conditions::ContainerConditionsData;
 use crate::css::css_string::CssString;
@@ -364,12 +364,7 @@ impl<'a> SharedRule<'a> {
             NativeRuleType::Keyframes => rule.keyframes_name().cloned(),
             NativeRuleType::PositionTry => rule.position_try_name().cloned(),
             NativeRuleType::CounterStyle => Some(rule.counter_style().unwrap().name.clone()),
-            NativeRuleType::FontPaletteValues => {
-                let ParsedRulePayload::FontPaletteValues(palette) = &rule.payload else {
-                    unreachable!()
-                };
-                Some(palette.name.clone())
-            }
+            NativeRuleType::FontPaletteValues => Some(rule.font_palette_values().unwrap().name.clone()),
             _ => None,
         }
     }

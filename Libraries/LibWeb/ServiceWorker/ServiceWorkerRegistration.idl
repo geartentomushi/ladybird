@@ -9,8 +9,8 @@ interface ServiceWorkerRegistration : EventTarget {
     readonly attribute USVString scope;
     readonly attribute ServiceWorkerUpdateViaCache updateViaCache;
 
-    [FIXME, NewObject] Promise<undefined> update();
-    [NewObject, CreatesPromise] Promise<boolean> unregister();
+    [NewObject] Promise<ServiceWorkerRegistration> update();
+    [NewObject] Promise<boolean> unregister();
 
     // event
     attribute EventHandler onupdatefound;

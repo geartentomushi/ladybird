@@ -33,8 +33,6 @@ enum class SelectionDirection : u8 {
     None,
 };
 
-using SelectionMode = Bindings::SelectionMode;
-
 // OPTIMIZATION: HTMLElement is the only subclass, which declares the virtual functions of form-associated elements that
 //               its subclasses override, and which this reaches with a static cast. So this has no virtual functions,
 //               and adds no vtable pointer to every HTML element.
@@ -53,17 +51,6 @@ public:
     // https://html.spec.whatwg.org/multipage/forms.html#concept-button
     // NB: libweb_rust works out whether an element is a button, see Rust/src/html/button.rs.
     bool is_button() const;
-
-    // https://html.spec.whatwg.org/multipage/forms.html#concept-submit-button
-    // NB: libweb_rust works out whether an element is a submit button, see Rust/src/html/form_controls.rs.
-    bool is_submit_button() const;
-
-    // NB: libweb_rust runs the constraint validation of submittable elements, see Rust/src/html/constraint_validation.rs.
-    // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#candidate-for-constraint-validation
-    bool is_candidate_for_constraint_validation() const;
-
-    // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-fv-valid
-    bool satisfies_its_constraints() const;
 
     // NB: These call the virtual functions of the same names that HTMLElement declares.
     Utf16String form_value() const;
@@ -152,10 +139,6 @@ public:
     WebIDL::UnsignedLong selection_focus_offset() const { return m_text_control_core.selection_end; }
     SelectionDirection selection_direction_state() const { return static_cast<SelectionDirection>(m_text_control_core.selection_direction); }
 
-    // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#dom-textarea/input-setrangetext
-    // NB: From step 2 on.
-    WebIDL::ExceptionOr<void> set_range_text(Utf16View replacement, WebIDL::UnsignedLong start, WebIDL::UnsignedLong end, Bindings::SelectionMode = Bindings::SelectionMode::Preserve, SelectionSource = SelectionSource::DOM);
-
     // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#set-the-selection-range
     void set_the_selection_range(Optional<WebIDL::UnsignedLong> start, Optional<WebIDL::UnsignedLong> end, SelectionDirection direction = SelectionDirection::None, SelectionSource source = SelectionSource::DOM);
 
@@ -169,11 +152,7 @@ public:
     virtual HTMLElement& text_control_to_html_element() = 0;
     HTMLElement const& text_control_to_html_element() const { return const_cast<FormAssociatedTextControlElement&>(*this).text_control_to_html_element(); }
 
-    virtual void did_edit_text_node(Utf16FlyString const& input_type, Optional<Utf16String> const& data, Utf16View previous_value) = 0;
-
     GC::Ptr<DOM::Text> form_associated_element_to_text_node() { return m_text_node; }
-    // The text node that shows the value, which a control that makes it only when it is needed makes here.
-    virtual GC::Ptr<DOM::Text> ensure_text_node() { return m_text_node; }
     GC::Ptr<DOM::Text const> form_associated_element_to_text_node() const { return m_text_node; }
 
     virtual GC::Ptr<DOM::Element> text_control_scroll_container() = 0;
@@ -206,35 +185,15 @@ public:
     // NB: Edits that script makes with execCommand() reveal the cursor in the next rendering update instead of right
     //     away, so that a run of them lays out the text control once instead of after each edit. A pending reveal is
     //     made right away if the control loses focus or script moves its selection before that rendering update.
-    enum class CursorRevealAfterEdit : u8 {
-        Immediately,
-        InNextRenderingUpdate,
-    };
-    void set_cursor_reveal_after_edit(CursorRevealAfterEdit reveal) { set_text_control_flag(DOM::RustFFI::TEXT_CONTROL_CURSOR_REVEAL_IN_NEXT_RENDERING_UPDATE, reveal == CursorRevealAfterEdit::InNextRenderingUpdate); }
     void reveal_cursor_if_pending();
+    void reveal_cursor_in_control_if_pending();
 
     // NB: libweb_rust runs these for the element, see Rust/src/dom/hooks.rs.
     void run_text_control_step(DOM::RustFFI::TextControlStep, bool flag, SelectionSource);
-
-    // https://w3c.github.io/webauthn/#GetAssn-ConditionalMediation-Interact-FormControl
-    // NB: The browser process holds the request with conditional mediation, if the document has one, and offers the
-    //     credentials for it when the user interacts with a form control that has the "webauthn" token.
-    void user_interacted_with_web_authentication_field();
-    void web_authentication_field_received_focus(FocusTrigger);
-    // NB: Input also says so, once, for a control that has the focus without the user giving it, such as with
-    //     autofocus.
-    void user_typed_in_web_authentication_field();
-    void conditional_web_authentication_request_started();
+    static void will_fire_user_edit_input_event(DOM::Node* control, bool data_changed);
+    static void did_fire_user_edit_input_event(DOM::Node* control);
 
 protected:
-    // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-textarea/input-relevant-value
-    void relevant_value_was_changed();
-
-    // NB: The minlength and maxlength constraints apply only to a value that a user edit changed last, as opposed to a
-    //     change made by a script.
-    bool value_was_last_changed_by_user_edit() const { return has_text_control_flag(DOM::RustFFI::TEXT_CONTROL_VALUE_WAS_LAST_CHANGED_BY_USER_EDIT); }
-    void set_value_was_last_changed_by_user_edit(bool);
-
     // NB: libweb_rust keeps the value, the selection and the flags of a text control in its core, see
     //     Rust/src/html/text_control.rs.
     bool has_text_control_flag(u16 flag) const { return m_text_control_core.flags & flag; }
@@ -272,12 +231,17 @@ private:
 
     void collapse_selection_to_offset(size_t, TextAffinity = TextAffinity::Downstream);
     void move_selection_end_to(size_t offset, TextAffinity, CollapseSelection);
+    void move_cursor(DOM::RustFFI::TextControlCaretMovement, CollapseSelection);
     void move_cursor_by_page(bool forward, CollapseSelection);
     void move_cursor_on_lines(Layout::RustFFI::FfiTextCaretMovement, CollapseSelection, CSSPixels page_distance = 0);
     void scroll_cursor_into_view();
     void reveal_cursor_after_edit();
     void selection_was_changed(SelectionSource);
 };
+
+// NB: libweb_rust makes the elements of the internal shadow trees of form controls the elements of these pseudo-elements
+//     of their hosts with this, see Rust/src/dom/hooks.rs.
+void set_associated_shadow_host_pseudo_element(DOM::Node* element, DOM::RustFFI::ShadowHostPseudoElement);
 
 }
 

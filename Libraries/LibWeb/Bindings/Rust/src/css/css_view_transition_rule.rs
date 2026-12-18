@@ -7,8 +7,9 @@
 //! CSSViewTransitionRule, https://drafts.csswg.org/css-view-transitions-2/#cssviewtransitionrule
 
 use super::css_rule::{CSSRule, RuleText, impl_rule_wrappable};
+use crate::bindings::WebIdlResult;
 use crate::bindings::interface::{Inherits, Ref, allocate};
-use crate::bindings::{CallContext, WebIdlResult};
+use crate::bindings::world::BrandedCallContext;
 use ak::Utf16String;
 use libjs_rust::api::{Trace, Vm};
 use libweb_rust::NativeRule;
@@ -38,11 +39,11 @@ impl CSSViewTransitionRule {
         &self.rule
     }
 
-    pub(crate) fn navigation(&self, _: &mut CallContext) -> WebIdlResult<Utf16String> {
+    pub(crate) fn navigation(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
         Ok(self.rule.native_rule().view_transition_navigation())
     }
 
-    pub(crate) fn types(&self, _: &mut CallContext) -> WebIdlResult<Vec<Utf16String>> {
+    pub(crate) fn types(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Vec<Utf16String>> {
         Ok(self.rule.native_rule().view_transition_types())
     }
 

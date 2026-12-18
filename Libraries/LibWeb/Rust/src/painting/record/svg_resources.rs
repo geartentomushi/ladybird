@@ -338,10 +338,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 self.source,
                 resource_box,
             );
-        let target_is_css_box = self
-            .source
-            .node_kind_if_live(target)
-            .is_some_and(|kind| !crate::painting::style_queries::kind_is_svg_element_box(kind));
+        let target_is_css_box = crate::painting::style_queries::is_clipped_as_css_box(self.source, target);
         let mut content_units_transform_in_recorded_space = if target_is_css_box && draws_clip_path_geometry {
             crate::painting::svg_masking::css_box_clip_path_content_transform(self.source, target, resource_box)
         } else if content_units_object_bbox {
@@ -466,6 +463,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
         } else {
             // FIXME: Respect `image-rendering` here.
             let inputs = crate::painting::record::paint::background_resolution::BackgroundPaintInputs {
+                part: crate::painting::visual_context::BackgroundPart::Box,
                 resolved,
                 // https://drafts.csswg.org/css-backgrounds-3/#corner-clipping
                 // Although border images are not affected by border-radius, other effects that clip painting or event
@@ -587,6 +585,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
                     .is_some_and(|operator| operator != CompositingAndBlendingOperator::Normal)
             });
             let inputs = background_resolution::BackgroundPaintInputs {
+                part: crate::painting::visual_context::BackgroundPart::Box,
                 resolved,
                 border_radii,
                 image_rendering: crate::css::css_enums::image_rendering::AUTO,
@@ -833,8 +832,12 @@ impl<O: Observer> PaintRecorder<'_, O> {
         let walk = self
             .svg_resource_walk
             .expect("resource content paints inside a resource walk");
-        let (facts, svg_filter_bounds) =
-            BoxFacts::gather_for_resource_content(self.source, svg_box, self.inputs.device_pixels_per_css_pixel);
+        let (facts, svg_filter_bounds) = BoxFacts::gather_for_resource_content(
+            self.source,
+            svg_box,
+            self.inputs.device_pixels_per_css_pixel,
+            self.recorder.force_dark_settings().is_some(),
+        );
         if facts.is_hidden_by_empty_svg_mask_or_clip() {
             return;
         }

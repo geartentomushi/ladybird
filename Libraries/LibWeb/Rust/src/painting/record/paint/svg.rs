@@ -443,11 +443,12 @@ pub(crate) struct SvgPaintContext {
     pub object_bounding_box: FloatRect,
     pub paint_transform: AffineTransform,
     pub source_to_path_space: AffineTransform,
-    pub content_scale: libgfx_rust::FloatSize,
+    pub content_scale: Option<libgfx_rust::FloatSize>,
 }
 
 fn pattern_paint_style<O: Observer>(
     recorder: &mut PaintRecorder<'_, O>,
+    paintable: NodeSlotId,
     pattern: &PublishedSvgPattern,
     paint_context: &SvgPaintContext,
 ) -> Option<PaintStyle> {
@@ -483,7 +484,11 @@ fn pattern_paint_style<O: Observer>(
     if tile_rect.is_empty() {
         return None;
     }
-    let mut content_scale = paint_context.content_scale;
+    // Only a pattern needs the scale to size its tile. Reading it for every path would make even
+    // solid fills and gradients depend on the scales of their ancestors.
+    let mut content_scale = paint_context
+        .content_scale
+        .unwrap_or_else(|| recorder.own_accumulated_2d_scale(paintable));
     if !(content_scale.width > 0.0 && content_scale.height > 0.0) {
         content_scale = libgfx_rust::FloatSize {
             width: 1.0,
@@ -575,7 +580,7 @@ fn paint_server_style<O: Observer>(
         paint_context.object_bounding_box =
             paint_server_object_bounding_box(recorder.source, server.element, &geometry);
         paint_context.source_to_path_space = multiply_affine(recorded_to_path_space, context_space.to_recorded_space);
-        paint_context.content_scale = context_space.content_scale;
+        paint_context.content_scale = Some(context_space.content_scale);
         // The player positions a stroke's shader relative to the bounds expanded by its thickness.
         let user_space_thickness = stroke_thickness / recorder.inputs.device_pixels_per_css_pixel as f32;
         paint_context.path_bounding_box = paint_context
@@ -584,7 +589,9 @@ fn paint_server_style<O: Observer>(
     }
     match &*published {
         PublishedSvgPaintServer::Gradient(gradient) => gradient_paint_style(gradient, &paint_context),
-        PublishedSvgPaintServer::Pattern(pattern) => pattern_paint_style(recorder, pattern, &paint_context),
+        PublishedSvgPaintServer::Pattern(pattern) => {
+            pattern_paint_style(recorder, server.element, pattern, &paint_context)
+        }
         PublishedSvgPaintServer::None => None,
     }
 }
@@ -781,51 +788,46 @@ fn paint_path_parts<O: Observer>(
     let device_scale = recorder.inputs.device_pixels_per_css_pixel as f32;
     let paint_transform = [device_scale, 0.0, 0.0, device_scale, 0.0, 0.0];
     let segments = crate::painting::paintable_geometry::committed_svg_text_segments(recorder.source, paintable);
-    // Each part of the path to paint, with its bounding box in user units, and the glyphs of color fonts that paint
-    // along with it.
-    type Part<'a> = (
-        libgfx_rust::path::Path,
-        FloatRect,
-        &'a [crate::layout::fragment_tree::SvgColorGlyphRun],
-    );
-    let parts: Vec<Part<'_>> = match &segments {
-        Some(segments) => {
-            let range = match path_parts {
-                PathParts::BeforeChildren => {
-                    0..segments
-                        .iter()
-                        .take_while(|segment| segment.after_child.is_invalid())
-                        .count()
-                }
-                PathParts::Range(range) => range,
-            };
-            segments[range]
+    let text_parts = segments.as_ref().map_or(&[][..], |segments| {
+        let range = match path_parts {
+            PathParts::BeforeChildren => {
+                0..segments
+                    .iter()
+                    .take_while(|segment| segment.after_child.is_invalid())
+                    .count()
+            }
+            PathParts::Range(range) => range,
+        };
+        &segments[range]
+    });
+    // At unit scale the committed path already has device coordinates. Borrow it instead of
+    // copying every contour through an identity transform.
+    let whole_path = segments.is_none().then_some((&computed_path.path, &[][..]));
+    let parts = whole_path
+        .into_iter()
+        .chain(
+            text_parts
                 .iter()
-                .map(|segment| {
-                    (
-                        segment.path.copy_transformed(paint_transform),
-                        FloatRect::from_array(segment.path.bounding_box()),
-                        segment.color_glyph_runs.as_slice(),
-                    )
-                })
-                .collect()
-        }
-        None => vec![(
-            computed_path.copy_transformed(paint_transform),
-            FloatRect::from_array(computed_path.bounding_box()),
-            &[][..],
-        )],
-    };
+                .map(|segment| (&segment.path, segment.color_glyph_runs.as_slice())),
+        )
+        .map(|(path, runs)| {
+            let device_path = if device_scale == 1.0 {
+                std::borrow::Cow::Borrowed(path)
+            } else {
+                std::borrow::Cow::Owned(path.copy_transformed(paint_transform))
+            };
+            (device_path, path, runs)
+        });
     let anti_alias = should_anti_alias(facts.should_anti_alias);
 
     if recorder.draws_clip_path_geometry() {
         // https://drafts.fxtf.org/css-masking/#ClipPathElement: the raw geometry of each child
         // element, exclusive of rendering properties, defines a 1-bit mask.
         // AD-HOC: The glyphs of a color font have no outlines, so they're left out of the clipping path.
-        for (path, _, _) in &parts {
+        for (path, _, _) in parts {
             recorder.recorder.fill_path(FillPathParams {
                 force_dark_role: ForceDarkRole::Svg,
-                path,
+                path: &path,
                 opacity: 1.0,
                 paint_style_or_color: PaintStyleOrColor::Color(Color::from_rgb(0, 0, 0)),
                 winding_rule: WindingRule::from_raw(facts.clip_rule_winding),
@@ -839,16 +841,17 @@ fn paint_path_parts<O: Observer>(
     let geometry =
         crate::painting::paintable_geometry::committed_svg_geometry(recorder.source, paintable).unwrap_or_default();
     let object_bounding_box = paint_server_object_bounding_box(recorder.source, paintable, &geometry);
-    for (path, path_bounding_box, color_glyph_runs) in &parts {
+    for (device_path, user_path, color_glyph_runs) in parts {
+        let path = device_path.as_ref();
         // NB: A paint server is placed from the bounding box of the path it paints, so each part is painted with its
         //     own.
         let paint_context = SvgPaintContext {
             viewport: geometry.viewport_user_rect,
-            path_bounding_box: *path_bounding_box,
+            path_bounding_box: FloatRect::from_array(user_path.bounding_box()),
             object_bounding_box,
             paint_transform: affine(paint_transform),
             source_to_path_space: AffineTransform::identity(),
-            content_scale: recorder.own_accumulated_2d_scale(paintable),
+            content_scale: None,
         };
         for index in 0..facts.paint_order_count as usize {
             match facts.paint_order[index] {
@@ -968,7 +971,9 @@ fn paint_path_parts<O: Observer>(
                                 .recorder
                                 .ambient_inline_transform()
                                 .unwrap_or_else(AffineTransform::identity),
-                            content_scale: paint_context.content_scale,
+                            content_scale: paint_context
+                                .content_scale
+                                .unwrap_or_else(|| recorder.own_accumulated_2d_scale(paintable)),
                         },
                     );
                     recorder.paint_svg_markers(&computed_path.marker_placements, context_paint);

@@ -4,7 +4,40 @@ Plain-language log of every fix merged on this fork on top of upstream `Ladybird
 
 Status tags:
 - **Active** — additive to upstream and kept in the fork.
+- **Partially superseded** — upstream covers part of the original fix; the entry lists the remaining fork behavior.
 - **Fixed upstream / Superseded** — upstream later landed its own fix or full implementation; our fork-only code was dropped during sync (regression tests kept where useful).
+
+## Linux sync regression fixtures
+
+| Fixtures | Fork fix |
+| --- | --- |
+| `service-worker-unregister.html` | [#12](https://github.com/geartentomushi/ladybird/pull/12) |
+| `service-worker-claim-bypass.html` | [#120](https://github.com/geartentomushi/ladybird/pull/120), building on [#23](https://github.com/geartentomushi/ladybird/pull/23). Keep a hard-reloaded document uncontrolled when the worker calls `clients.claim()`. |
+| `service-worker-forwarded-fetch-abort.html` | [#144](https://github.com/geartentomushi/ladybird/pull/144) |
+| `service-worker-navigation-registration-on-worker-thread.html` | [#125](https://github.com/geartentomushi/ladybird/pull/125): expect interception before and after terminating the registering worker. Exact upstream and Firefox agree; Chrome does not expose `WorkerNavigator.serviceWorker`. |
+| `service-worker-navigation-cancelled-client.html` | [#120](https://github.com/geartentomushi/ladybird/pull/120) and [#125](https://github.com/geartentomushi/ladybird/pull/125): wait for the pending client lookup to complete before releasing the worker's response, so the fixture observes cancellation rather than racing it. |
+| `service-worker-post-message-after-reload.html` | [#120](https://github.com/geartentomushi/ladybird/pull/120), building on [#22](https://github.com/geartentomushi/ladybird/pull/22). Explicitly terminate the worker so the reload still exercises stored-script startup now that the worker can outlive its registering document. |
+| `service-worker-lifecycle.html` | [#11](https://github.com/geartentomushi/ladybird/pull/11) |
+| `service-worker-respond-with-stream.html` | [#129](https://github.com/geartentomushi/ladybird/pull/129) and [#310](https://github.com/geartentomushi/ladybird/pull/310). Restore end-of-body delivery without another consumer read. |
+| `anchor-fallback-scroll-order-and-visible-overflow.html` | [#183](https://github.com/geartentomushi/ladybird/pull/183) |
+| `content-visibility-auto-svg-group-invalidation.html` | [#97](https://github.com/geartentomushi/ladybird/pull/97), SVG group bounds invalidation (`4935153dc77`). Observe the iframe's initial skip event before load instead of inferring the state from a layout dump, which updates hosted documents. |
+| `style-query-inherited-spelling.html`, `if-style-query-source-spelling.html`, `style-query-substituted-whitespace.html` | [#91](https://github.com/geartentomushi/ladybird/pull/91) |
+| `offset-path-url-change.html` | [#308](https://github.com/geartentomushi/ladybird/pull/308) |
+| `iframe-fixed-background-clip-border-area.html` | [#322](https://github.com/geartentomushi/ladybird/pull/322) |
+| `background-clip-border-area-fixed.html` | [#320](https://github.com/geartentomushi/ladybird/pull/320) |
+| `mask-image-inline-space-exclude.html`, `mask-image-inline-space-sliced.html` | [#112](https://github.com/geartentomushi/ladybird/pull/112): serve the fixtures over HTTP so CORS-mode mask images can load; the rendering checks are unchanged. |
+| `svg-css-image-masks.html` | [#71](https://github.com/geartentomushi/ladybird/pull/71): serve the fixture over HTTP for the same mask-image fetch requirement. |
+| `abspos-sideways-lr-text-fractional-offset.html`, `abspos-vertical-text-fractional-offset.html`, `sideways-text-skip-ink-fractional-offset.html` | [#156](https://github.com/geartentomushi/ladybird/pull/156): snap the containing block's inline origin while preserving fractional advances across split runs. |
+| `mask-image-backdrop-filter-rounded-clip.html` | [#146](https://github.com/geartentomushi/ladybird/pull/146): restored consistent source-over rounding on the unified Skia backdrop layer. |
+| `select-menulist-button-appearance.html` | [#242](https://github.com/geartentomushi/ladybird/pull/242) |
+| `nested-svg-width-inherit-animation.html` | [#209](https://github.com/geartentomushi/ladybird/pull/209) |
+
+---
+
+### Fork sync follow-up — Restore navigation on sites that crash in LibJS *(Active)*
+- **Issue**: CapCut, Chaturbate and Telekom could crash the renderer while running JavaScript after the upstream sync.
+- **Fix**: temporary revert of upstream [`5669e9c4c98`](https://github.com/LadybirdBrowser/ladybird/commit/5669e9c4c98e1303f97302e0843eb5c6bbc78789) until upstream fixes it.
+- **Verification**: CapCut loaded 8/8 times on the parent commit and crashed 8/8 times on the reverted commit. All three sites loaded 8/8 times on the sync branch with the revert applied.
 
 ### [PR #300](https://github.com/geartentomushi/ladybird/pull/300) — Give form submissions priority over javascript: URL results *(Active)*
 - **Issue**: When a `javascript:` URL submitted a form and returned HTML, the frame could load that HTML before the form response.
@@ -85,15 +118,16 @@ Status tags:
 
 ## Service Workers
 
-### [PR #310](https://github.com/geartentomushi/ladybird/pull/310) — Checkpoint microtasks during `FetchEvent` dispatch *(Active)*
+### [PR #310](https://github.com/geartentomushi/ladybird/pull/310) — Checkpoint microtasks during `FetchEvent` dispatch *(Fixed upstream)*
 - **Issue**: After awaiting an already-settled `event.preloadResponse`, a fetch listener could no longer call `waitUntil()` or `respondWith()`.
 - **Why it existed**: The fetch setup execution context stayed on the stack during dispatch, preventing listener cleanup from running the microtask checkpoint before dispatch ended.
-- **Fix**: Scope the execution context to fetch event setup. Listener cleanup can run microtasks while dispatch is active; calls in later tasks still follow the existing guards.
+- **Upstream**: `1b1e4481f90` drops the temporary execution context before dispatching the Rust fetch event, allowing listener cleanup to run the microtask checkpoint during dispatch.
 
-### [PR #165](https://github.com/geartentomushi/ladybird/pull/165) — Restore navigation preload after service worker interception *(Active)*
+### [PR #165](https://github.com/geartentomushi/ladybird/pull/165) — Restore navigation preload after service worker interception *(Partially superseded)*
 - **Issue**: Navigations failed when a service worker tried to respond with its preloaded network response.
 - **Why it existed**: [PR #125](https://github.com/geartentomushi/ladybird/pull/125) enabled navigation fetch events while `registration.navigationPreload` and the preloaded response were still unimplemented.
-- **Fix**: Share navigation preload settings with the worker, fetch a copy of the navigation in parallel with the event, and expose the streamed response through `event.preloadResponse`.
+- **Upstream**: `979169364ce` starts navigation preload alongside the fetch event and exposes the streamed response through `event.preloadResponse`.
+- **Fix**: Keep the preload alive while the worker's response body can still consume it, and signal navigation cancellation as an `AbortError` before or after preload headers arrive.
 
 ### [PR #215](https://github.com/geartentomushi/ladybird/pull/215) — Resolve navigation preload when the chunked body is malformed *(Active)*
 - **Issue**: `event.preloadResponse` rejected when the first chunk was malformed, even though the server had already sent valid response headers.
@@ -103,103 +137,107 @@ Status tags:
 ### [PR #158](https://github.com/geartentomushi/ladybird/pull/158) — Enforce Content Security Policy on service worker imports *(Active)*
 - **Issue**: A service worker could load a module import the registering page prohibited, and a blocked classic import could fire its violation event before the worker could handle it.
 - **Why it existed**: The module update used the worker's response policy in place of the registering page's policy, and synchronous classic imports let other worker tasks run while waiting. Stored imports also skipped the worker's policy checks.
-- **Fix**: Apply both policies during module updates, check stored imports against the worker's policy, and keep classic imports synchronous so violation events arrive after the call returns.
+- **Fix**: Apply both policies during module updates, check stored imports against the worker's policy, and keep classic imports synchronous so violation events arrive after the call returns. A change to the entry script's policy can trigger an update even if its bytes are unchanged.
+- **Sync follow-up**: Report Resource Timing for synchronous classic imports to the worker even though the fetch uses a parallel queue.
 
-### [PR #11](https://github.com/geartentomushi/ladybird/pull/11) — Run service workers through `install` and `activate` *(Active)*
+### [PR #11](https://github.com/geartentomushi/ladybird/pull/11) — Run service workers through `install` and `activate` *(Fixed upstream)*
 - **Issue**: Registering a service worker stopped before executing the worker script's `install` and `activate` lifecycle events.
 - **Why it existed**: Service worker registration created metadata without running the worker script or firing `ExtendableEvent` lifecycle transitions.
-- **Fix**: Added `ExtendableEvent` and wired `ServiceWorker` job execution to run worker scripts through installing, installed, activating, and activated states.
+- **Upstream**: `11abfa728e9` runs installation and activation in the Hub-owned service worker lifecycle.
+- **Sync regression coverage**: The [Install algorithm's `installFailed` branch](https://w3c.github.io/ServiceWorker/#installation-algorithm) runs Update Worker State with "redundant", then Update Registration State with "installing" and null. Exact upstream, Chrome 159, and Firefox 162 all report `registration.installing === null` in `service-worker-lifecycle.html`. The fixture still checks the full lifecycle and failed registration lookup.
 
-### [PR #12](https://github.com/geartentomushi/ladybird/pull/12) — Implement `ServiceWorkerRegistration.unregister()` *(Active)*
+### [PR #12](https://github.com/geartentomushi/ladybird/pull/12) — Implement `ServiceWorkerRegistration.unregister()` *(Partially superseded)*
 - **Issue**: Pages calling `registration.unregister()` got an unimplemented failure or stale registration.
 - **Why it existed**: The `unregister()` method was not implemented in `ServiceWorkerRegistration` / `Job`.
-- **Fix**: Implemented spec-compliant unregistration and cleanup of active registrations.
+- **Upstream**: `11abfa728e9` schedules an unregister job through the Rust registration and Hub.
+- **Retained behavior**: Keep an unregistered worker alive through its activation event, then try to clear the unregistered registration once activation finishes (`04005b0ba64`).
 
-### [PR #16](https://github.com/geartentomushi/ladybird/pull/16) — Expose service worker interfaces by default *(Active)*
+### [PR #16](https://github.com/geartentomushi/ladybird/pull/16) — Expose service worker interfaces by default *(Fixed upstream)*
 - **Issue**: Sites feature-detecting `'serviceWorker' in navigator` treated Ladybird as lacking service worker support unless a flag was manually enabled.
 - **Why it existed**: Service worker APIs were hidden behind an off-by-default experimental flag.
-- **Fix**: Enabled service worker interfaces by default.
+- **Upstream**: `32811aa622c` removes the experimental flag from service worker interfaces.
 
-### [PR #18](https://github.com/geartentomushi/ladybird/pull/18) — Implement `ServiceWorkerGlobalScope.registration` *(Active)*
+### [PR #18](https://github.com/geartentomushi/ladybird/pull/18) — Implement `ServiceWorkerGlobalScope.registration` *(Fixed upstream)*
 - **Issue**: Service worker scripts accessing `self.registration` received `undefined` or threw.
 - **Why it existed**: `ServiceWorkerGlobalScope` did not expose its associated `ServiceWorkerRegistration`.
-- **Fix**: Exposed `self.registration` on `ServiceWorkerGlobalScope`.
+- **Upstream**: `8ae521375b6` exposes the registration from the Rust service worker global scope.
 
-### [PR #22](https://github.com/geartentomushi/ladybird/pull/22) — Implement `ServiceWorker.postMessage()` *(Active)*
+### [PR #22](https://github.com/geartentomushi/ladybird/pull/22) — Implement `ServiceWorker.postMessage()` *(Fixed upstream)*
 - **Issue**: Pages could not send messages to a service worker via `worker.postMessage(...)`.
 - **Why it existed**: `ServiceWorker.postMessage()` and `ExtendableMessageEvent` were not implemented.
-- **Fix**: Added `ExtendableMessageEvent` and wired `postMessage()` delivery from clients to the service worker global scope.
+- **Upstream**: `8ae521375b6` delivers messages between clients and service workers, using `ExtendableMessageEvent` for worker delivery.
 
-### [PR #23](https://github.com/geartentomushi/ladybird/pull/23) — Implement `ServiceWorkerGlobalScope.clients` and `clients.claim()` *(Active)*
+### [PR #23](https://github.com/geartentomushi/ladybird/pull/23) — Implement `ServiceWorkerGlobalScope.clients` and `clients.claim()` *(Fixed upstream)*
 - **Issue**: Service workers calling `self.clients.claim()` during activation failed, breaking common PWA activation flows.
 - **Why it existed**: The `Clients` interface and `claim()` algorithm were missing from `LibWeb/ServiceWorker`.
-- **Fix**: Added `Clients` on `ServiceWorkerGlobalScope` and implemented `clients.claim()`.
+- **Upstream**: `2100a034daf` adds Rust-backed `Clients`; `979f8023037` implements claiming clients through the Hub.
 
 ### Report Resource Timing for service worker responses *(Active; PR pending)*
 - **Issue**: Responses from `respondWith()` could report zero body sizes and connection timestamps that did not match `fetchStart`.
 - **Why it existed**: The outer fetch did not measure the body returned by the service worker, and Resource Timing returned zero when the outer fetch had no connection.
 - **Fix**: Report the bytes delivered by the service worker for both body sizes, keep opaque body sizes at zero, and use the outer fetch's `fetchStart` for its connection timestamps without exposing the worker's network timing.
 
-### [PR #116](https://github.com/geartentomushi/ladybird/pull/116) — Intercept fetches of controlled pages with `FetchEvent` *(Active)*
+### [PR #116](https://github.com/geartentomushi/ladybird/pull/116) — Intercept fetches of controlled pages with `FetchEvent` *(Fixed upstream)*
 - **Issue**: A service worker could not answer a page's requests (offline pages, cached assets), and `navigator.serviceWorker.controller` was always `null` even on pages the worker controls.
 - **Why it existed**: Fetches never went to the service worker; `FetchEvent` and the "handle fetch" step were missing, and pages were never linked to their active worker.
-- **Fix**: Pages in a registration's scope now get its active worker as `controller`, and their subresource fetches are sent to the worker as a `FetchEvent`; a `respondWith()` answer is used, otherwise the request goes to the network as before.
+- **Upstream**: `979f8023037` attaches eligible clients to their active worker; `1b1e4481f90` dispatches their subresource fetches and falls back to the network if the worker does not respond.
 
-### [PR #140](https://github.com/geartentomushi/ladybird/pull/140) — Follow redirects returned by service workers *(Active)*
+### [PR #140](https://github.com/geartentomushi/ladybird/pull/140) — Follow redirects returned by service workers *(Fixed upstream)*
 - **Issue**: A page following a redirect from a service worker could loop until its fetch failed.
 - **Why it existed**: Each redirected request still showed the service worker the original address.
-- **Fix**: Give the service worker the address of each new hop, while keeping the full redirect history for the page's fetch.
+- **Upstream**: `1b1e4481f90` gives the fetch event the current request URL; `5c2dbc56ec8` preserves the earlier hops for policy checks.
 
-### [PR #129](https://github.com/geartentomushi/ladybird/pull/129) — Stream service worker `respondWith()` bodies *(Active)*
+### [PR #129](https://github.com/geartentomushi/ladybird/pull/129) — Stream service worker `respondWith()` bodies *(Partially superseded)*
 - **Issue**: A page could not read any of a service worker's response until the entire body was ready, so streams that stayed open could make the page hang.
 - **Why it existed**: Ladybird buffered the whole body before sending the response to the page.
-- **Fix**: Send the response headers first and stream the body as the page reads it. Report bad chunks as read errors and tell the worker when the page cancels or aborts.
+- **Upstream**: `1b1e4481f90` passes the response body over a separate cancelable stream.
+- **Retained fix**: Keep reads pending when the consumer's forwarding queue empties so a late end of body is delivered even if it does not issue another read.
 
-### [PR #134](https://github.com/geartentomushi/ladybird/pull/134) — Send dedicated workers' fetches to the service worker *(Active)*
+### [PR #134](https://github.com/geartentomushi/ladybird/pull/134) — Send dedicated workers' fetches to the service worker *(Fixed upstream)*
 - **Issue**: A `new Worker()` started by a page a service worker controls loaded its script and made its requests straight from the network, so a service worker could not serve or cache them, and `FetchEvent.clientId` was never the worker's.
 - **Why it existed**: A dedicated worker runs in its own thread, which does not know the page's service worker registrations, so its fetches skipped the service worker.
-- **Fix**: The worker's script fetch and, once the worker is controlled, its requests are handed to the owner page, which sends them to its service worker as a `FetchEvent` (with the worker's own client id) and falls back to the network when the worker does not answer.
+- **Upstream**: `1b1e4481f90` dispatches dedicated-worker script and subresource requests to service workers with the appropriate client IDs.
 
 ### [PR #119](https://github.com/geartentomushi/ladybird/pull/119) — Retry service worker readiness in navigated iframes *(Active)*
 - **Issue**: Reading `navigator.serviceWorker.ready` before an iframe leaves `about:blank` can leave its promise pending after a same-origin navigation into an active worker's scope.
 - **Why it existed**: Upstream updates a reused Window's creation URL, but returning a cached ready promise does not retry the registration lookup.
 - **Fix**: Re-run the lookup when navigation reuses the initial Window or a worker activates. Pending promises retain their identity, and repeated reads do not queue additional lookups.
 
-### [PR #144](https://github.com/geartentomushi/ladybird/pull/144) — Abort fetches forwarded by service workers *(Active)*
+### [PR #144](https://github.com/geartentomushi/ladybird/pull/144) — Abort fetches forwarded by service workers *(Partially superseded)*
 - **Issue**: A service worker could keep fetching a request that the page had already canceled.
 - **Why it existed**: The signal on the request the worker received was not connected to the page's fetch.
-- **Fix**: Send cancellation and its reason to the worker so forwarding the same request honors the page's abort.
+- **Upstream**: `1b1e4481f90` sends cancellation and the serialized reason to the worker, which aborts the fetch event's request.
+- **Retained behavior**: Forward cancellation to the worker after response headers arrive if its response body is still streaming.
 
-### [PR #125](https://github.com/geartentomushi/ladybird/pull/125) — Send page and iframe navigations to the service worker as `FetchEvent` *(Active)*
+### [PR #125](https://github.com/geartentomushi/ladybird/pull/125) — Preserve service worker navigation client IDs and CORS filtering *(Partially superseded)*
 - **Issue**: A service worker only saw a page's subresource requests. Navigating a page or iframe inside its scope (an offline page, an app shell, a redirect) never reached the worker's `fetch` handler.
 - **Why it existed**: The "handle fetch" step was only run for subresource requests. Also, the browser process refused any navigation response that the page's own process produced, because only the network was allowed to produce one.
-- **Fix**: Navigations in a registration's scope now go to the active worker, and `resultingClientId` is set. A redirect the worker answers with, including an opaque redirect it fetched, is followed, and the new document has the URL that was navigated to. An opaque redirect without a Location loads only when it is from the navigated URL's origin, so a document never gets one origin's URL and another's origin. A response the worker makes is accepted only when the reporting process has only hosted that response's site, has already hosted a page of the response's exact origin, and goes on to host the document, so no process can pass off made-up content as another site's. A worker response the browser process refuses loads from the network instead, except a form POST, which is canceled so the form is not sent twice. A sandboxed iframe without `allow-same-origin` and a Ctrl+Shift+R reload skip the worker. A redirected navigation reaches the worker as a request for the URL it ended at; the sites it passed through still count for SameSite cookies and `Sec-Fetch-Site`. A worker only gets navigations to its own origin (an HSTS upgrade after it was picked sends the navigation to the network).
-- **Upstream sync**: The Hub records window-thread registrations only, and only for renderers hosting a document of that origin. These are the registrations available to window setup and Clear-Site-Data. It matches the full navigation URL to the longest registered scope and sends the request only if that scope has a live active worker in an eligible renderer. It does not probe other renderers. Closing an unrelated tab does not fail a pending fetch. A routing miss or a worker that neither responds nor cancels permits the first network request, including a form POST. The loaded document still uses the client ID the worker saw even if the navigation reuses its initial window or follows a same-origin redirect out of scope. Renderer loss, worker errors, and rejected response provenance do not retry the POST after dispatch.
-- **Sync follow-up**: A null response body becomes an empty byte stream when the response is loaded as a document. Responses that do not create a document (such as HTTP 204) are unchanged.
-- **Sync follow-up**: Navigation fetch IPC preserves the history-navigation flag alongside the reload flag so the worker sees whether the request came from a history traversal.
-- **Sync follow-up**: CORS navigation responses expose only the worker-visible headers to the document loader. The Hub builds the policy container from the internal headers, so unexposed policies such as CSP still apply but an unexposed Refresh does not. The renderer and body provenance checks still apply.
-- **Sync follow-up**: A provenance-verified worker response can sandbox its iframe with CSP. The Hub passes the verified bytes to the renderer selected by normal sandbox isolation; the iframe has an opaque origin and does not become a controlled client.
+- **Upstream**: `1b1e4481f90` replaces the fork's renderer-side dispatch with Hub-owned registration matching and response-body delivery. It handles redirects, null response bodies, history-navigation flags, and skips interception for sandboxed-origin iframes and cache-bypassing reloads. `c765de2fad5` also prevents a response sandboxed to an opaque origin from receiving a controller.
+- **Superseded behavior**: Navigations no longer exclude registrations made from worker threads. [Handle Fetch](https://w3c.github.io/ServiceWorker/#on-fetch-request-algorithm) matches the navigation's reserved client's storage key and URL to an active registration. [Match Service Worker Registration](https://w3c.github.io/ServiceWorker/#match-service-worker-registration) selects the longest matching scope from the registration map for that key, without considering the registering thread or its lifetime.
+- **Retained fix**: When a navigation reuses its initial window, the document adopts the reserved client ID that was given to the worker. This also works when a same-origin redirect leaves the worker's scope.
+- **Retained fix**: A navigation uses the requested URL for a service worker's non-redirect response. CORS responses expose only the filtered headers to the document loader; internal CSP still applies, with unexposed policy details redacted in violation events.
 
-### [PR #120](https://github.com/geartentomushi/ladybird/pull/120) — Find and message service worker clients *(Active)*
+### [PR #120](https://github.com/geartentomushi/ladybird/pull/120) — Find and message service worker clients *(Partially superseded)*
 - **Issue**: Service workers could not list or look up the pages and workers they serve or reply to a specific client. Clearing site data could leave an unregistered worker running, and changing `updateViaCache` could replace a worker even when its scripts hadn't changed.
 - **Why it existed**: Client lookup was missing, and replies always went to the page that registered the worker. Site-data clearing missed workers kept alive after unregistering, and update checks could read older copies of imported scripts from a separate memory cache.
-- **Fix**: Let workers list and look up same-origin clients and message the selected client with the correct sender and origin. Pages loaded within scope get a controller and are notified when it changes. Clear-Site-Data removes controllers and stops the site's workers, even those still alive after unregistering. Classic script imports use the shared HTTP cache both at install time and during update checks, so stale private copies don't trigger a replacement.
-- **Limits**: Lookup, replies, and `clients.claim()` only reach clients on the registering client's event loop, and results do not track focus recency. Intercepting navigation and worker-script requests is outside this change.
+- **Upstream**: `2100a034daf`, `8ae521375b6`, and `979f8023037` implement client lookup, messaging, and controller assignment in the Hub.
+- **Retained fix**: The Hub's `clients.claim()` does not claim a document whose navigation used the hard-reload service-worker bypass.
+- **Retained fix**: Clear-Site-Data removes controllers and stops the affected registrations' workers, including workers still alive after unregistering. See PR #127.
 
-### [PR #135](https://github.com/geartentomushi/ladybird/pull/135) — Give service workers readable POST bodies *(Active)*
+### [PR #135](https://github.com/geartentomushi/ladybird/pull/135) — Give service workers readable POST bodies *(Fixed upstream)*
 - **Issue**: A controlled page's subresource requests with a body, such as a `fetch()` POST, skipped its service worker.
 - **Why it existed**: The interception path accepted only requests without a body, because the worker runs on another thread and cannot use the page's stream.
-- **Fix**: Requests with a reusable body source now reach the worker with a readable body made from those bytes. The original body remains available when the request falls back to the network.
+- **Upstream**: `1b1e4481f90` sends reusable request body bytes to the service worker, reconstructs a readable stream there, and retains the original request for network fallback. `9b28d63e28a` additionally handles streamed bodies without a reusable source.
 
-### [PR #151](https://github.com/geartentomushi/ladybird/pull/151) — Give service workers readable POST bodies from dedicated workers *(Active)*
+### [PR #151](https://github.com/geartentomushi/ladybird/pull/151) — Give service workers readable POST bodies from dedicated workers *(Fixed upstream)*
 - **Issue**: A controlled dedicated worker's subresource requests with a body skipped its service worker.
 - **Why it existed**: The dedicated worker could hand only requests without a body to its owner, which knows the service worker.
-- **Fix**: The handoff now accepts requests with a reusable body source, so the service worker can read those bytes and network fallback can still send them.
+- **Upstream**: `1b1e4481f90` routes dedicated-worker fetches through the same fetch-event dispatcher and copies reusable body bytes into the request it sends to the service worker.
 
 ### [PR #154](https://github.com/geartentomushi/ladybird/pull/154) — Make service workers that opt in with COEP cross-origin isolated *(Active)*
 - **Issue**: When a service worker served with `Cross-Origin-Embedder-Policy` tried to `postMessage()` a `SharedArrayBuffer` to a page, it threw `DataCloneError` instead of the page getting a `messageerror` event (a buffer can never be shared between a page and its service worker). A page waiting for that event hung, and WPT `window-serviceworker-failure.https.html` went from OK to TIMEOUT after PR #120 gave service workers a way to reply to a client.
 - **Why it existed**: Ladybird only made shared workers cross-origin isolated from their own COEP. Service workers never were, so `self.crossOriginIsolated` was always false and sending a `SharedArrayBuffer` was refused.
-- **Fix**: A service worker whose script has a COEP that allows cross-origin isolation now gets an isolated agent cluster, like a shared worker. Because it runs in the process of the page that started it, it is cross-origin isolated only when that page is too. Its `SharedArrayBuffer` replies now reach the page as a `messageerror`, which matches Chrome and Safari.
+- **Fix**: In the upstream service worker process, enable cross-origin isolation when the script opts in with COEP and the registering client's agent cluster is concretely isolated. Retain the client's isolation state with the stored worker so restarts use the same rule. The worker's `SharedArrayBuffer` replies reach the page as a `messageerror`.
 
 ---
 
@@ -214,6 +252,11 @@ Status tags:
 - **Issue**: Reading the width of a list box immediately after parsing or changing its options could measure the old rows, or just the border of an empty control.
 - **Why it existed**: List boxes rebuilt their option rows in a later task, so a synchronous layout read could run before the options were assigned to the control's internal slot.
 - **Fix**: Batch pending row updates until style preparation, so layout sees the current options even when a script forces it before the next task.
+
+### Rebuild select controls in their existing shadow root *(Fixed upstream)*
+- **Issue**: Changing between a list box and a drop-down could leave options assigned to the discarded shadow tree, misroute their events, or crash on changing back.
+- **Why it existed**: Select replaced its entire shadow root rather than removing the old slot and unassigning its options.
+- **Upstream**: The fork's early pick `09a5643db08` is superseded by `581d3691feb`. The upstream Rust select implementation retains the shadow root when rebuilding its children, and upstream includes the toggle and garbage-collection tests.
 
 ## Layout & Rendering
 
@@ -437,6 +480,7 @@ Status tags:
 - **Issue**: Classic-scrollbar WPTs expected room for scrollbars, but Ladybird used overlay layout in every run.
 - **Why it existed**: Overlay scrollbars do not take layout space, even with `scrollbar-gutter: stable`.
 - **Fix**: Opt WPT into classic scrollbar layout and reserve element gutters for forced scrollbars, actual overflow, and stable gutters. Normal browsing still defaults to overlay layout.
+- **Sync follow-up**: Exclude classic scrollbar gutters from the CSS padding subtracted during pointer resizing, so a content-box element follows the full drag distance.
 - **WPT note**: Four Scroll Snap Events scrollbar-drag subtests previously returned early without testing the event API. Classic layout reaches the unsupported event-handler check before any drag; these are not scrollbar-drag regressions. Chrome stable passes all four, and Firefox stable fails all four at the same API check.
 
 ### [PR #171](https://github.com/geartentomushi/ladybird/pull/171) — Capture the whole viewport in WebDriver screenshots *(Active)*
@@ -515,10 +559,10 @@ Status tags:
 - **Why it existed**: Scroll-into-view used viewport distances as local scroll offsets, and passed unscaled movement to outer scroll containers.
 - **Fix**: Align in the scroller's local space for axis-aligned CSS scales, and map the resulting movement back to viewport space before aligning outer scrollers.
 
-### [PR #257](https://github.com/geartentomushi/ladybird/pull/257) — Reveal offscreen targets as large as the scrollport *(Active)*
+### [PR #257](https://github.com/geartentomushi/ladybird/pull/257) — Reveal offscreen targets as large as the scrollport *(Fixed upstream)*
 - **Issue**: Nearest alignment left an offscreen target hidden when it was exactly as tall or as wide as the visible area, unlike Chrome and Firefox.
 - **Why it existed**: CSSOM View's nearest-alignment steps distinguish smaller and larger targets but leave equal sizes unspecified.
-- **Fix**: Treat equal sizes as smaller for alignment. This is an early pick of the equal-size fix in [unmerged upstream PR #17190](https://github.com/LadybirdBrowser/ladybird/pull/17190); drop the fork pick during the upstream sync once the fix lands.
+- **Fix**: Upstream commit [`750972279be`](https://github.com/LadybirdBrowser/ladybird/commit/750972279be) now treats equal sizes as smaller for alignment and includes a regression test. The early fork pick is no longer needed.
 
 ### [PR #156](https://github.com/geartentomushi/ladybird/pull/156) — Align vertical text at fractional positions *(Active)*
 - **Issue**: Vertical text in some absolutely positioned elements painted a pixel away from its background.
@@ -751,7 +795,7 @@ Status tags:
 ### Keep masked backdrop-filter colors stable under rounded clips *(Active; PR pending)*
 - **Issue**: A rounded overflow clip changed the colors of a masked backdrop filter even away from the rounded corners.
 - **Why it existed**: Skia's source-over paths for rectangular and antialiased clips rounded partially transparent pixels differently.
-- **Fix**: Use the same source-over calculation when drawing a masked backdrop with or without a rounded clip.
+- **Fix**: Use the same source-over calculation for masked backdrop layers at full element opacity with or without a rounded clip. Keep the upstream blend path when the element also has group opacity.
 
 ### Resolve external SVG mask fragments *(Active; PR pending)*
 - **Issue**: A CSS mask URL naming a `<mask>` in an external SVG painted the SVG as an ordinary image.
@@ -950,16 +994,16 @@ Status tags:
 - **Why it existed**: Flexbox formatting context only computed first baselines, ignoring `last baseline`.
 - **Fix**: Computed and aligned last baselines for flex items.
 
-### [PR #17](https://github.com/geartentomushi/ladybird/pull/17) — Align grid items by their last baselines *(Active)*
+### [PR #17](https://github.com/geartentomushi/ladybird/pull/17) — Align grid items by their last baselines *(Partially superseded)*
 - **Issue**: CSS Grid items using `last baseline` alignment were positioned using first baselines or start edges.
 - **Why it existed**: Grid layout lacked last-baseline collection and alignment support.
-- **Fix**: Added last-baseline alignment support to CSS Grid layout.
-- **Sync follow-up**: Keep absolutely positioned grid children with `last baseline` self-end aligned even when they overflow, without changing explicit `safe` alignment.
+- **Upstream**: `4b9591cc777` implements in-flow grid row last-baseline alignment; the fork uses upstream's eligibility and placement rules.
+- **Retained**: Keep absolutely positioned grid children with `last baseline` self-end aligned even when they overflow, without changing explicit `safe` alignment.
 
 ### [PR #21](https://github.com/geartentomushi/ladybird/pull/21) — Scroller item baselines & vertical central baselines *(Active)*
 - **Issue**: Scrollable flex/grid items aligned to the wrong baseline, and vertical writing modes misaligned central-baseline items.
 - **Why it existed**: Scroll containers synthesized a box-edge baseline instead of deriving it from content, and vertical central-baseline synthesis was missing.
-- **Fix**: Derived scroller baselines from content and added central-baseline alignment in vertical writing modes.
+- **Fix**: Derived flex scroller and vertical grid scroller baselines from content and added central-baseline alignment in vertical writing modes. Horizontal grid scrollers use upstream's last-baseline rules.
 - **Sync follow-up**: Empty text editors reserve one line in their logical block axis and export both baseline coordinates, so typing in a vertical text input does not move adjacent content.
 
 ### Outside marker baselines for nested first lines *(Active)*
@@ -1021,6 +1065,7 @@ Status tags:
 - **Issue**: Off-screen elements with `content-visibility: auto` were always laid out instead of skipping their contents, never fired `contentvisibilityautostatechange`, and geometry APIs or `scrollIntoView()` / text-fragment navigation did not reveal or force layout under skipped subtrees.
 - **Why it existed**: Ladybird only skipped contents for `content-visibility: hidden` and had no relevancy tracking (viewport proximity, focus, selection, top layer, view transitions, anchors), no `ContentVisibilityAutoStateChangeEvent` interface, and no forced-layout path for geometry queries.
 - **Fix**: Added `ContentVisibilityAutoStateChangeEvent` and `oncontentvisibilityautostatechange`, tracked live relevancy on `DOM::Element` and published it into Rust layout planning so irrelevant `auto` boxes skip descendants with dynamic size containment, wired `scrollIntoView()` and text-fragment navigation to reveal skipped `auto` ancestors, and added forced-layout support for DOM geometry queries under skipped subtrees.
+- **Sync follow-up**: Register the event handler content attribute in Rust so it runs and is recognized as a Trusted Types script sink.
 
 ### [PR #89](https://github.com/geartentomushi/ladybird/pull/89) — Keep overflow visible from offscreen `content-visibility: auto` boxes *(Active)*
 - **Issue**: Visible content disappeared when its container scrolled offscreen, even though `overflow-clip-margin` let the content extend into view.
@@ -1047,10 +1092,11 @@ Status tags:
 - **Why it existed**: Top-layer planning only checked `display: none` on flat-tree ancestors, not `content-visibility` skipping, and ancestor style/slot/move changes did not trigger a top-layer viewport replan.
 - **Fix**: Extended `has_unrendered_flat_tree_ancestor()` in the Rust layout planner to skip top-layer elements under `content-visibility: hidden` or irrelevant `content-visibility: auto` ancestors, updated flat-tree top-layer relevancy and viewport proximity checks in `Element`, and re-evaluated open top-layer elements in `Document::process_pending_top_layer_layout_changes()`.
 
-### [PR #83](https://github.com/geartentomushi/ladybird/pull/83) — Match container queries for pseudo-elements of slotted elements *(Active)*
+### [PR #83](https://github.com/geartentomushi/ladybird/pull/83) — Match container queries for pseudo-elements of slotted elements *(Partially superseded)*
 - **Issue**: Rules such as `@container (...) { ::slotted(span)::before { ... } }` did not apply in shadow trees.
 - **Why it existed**: The selector parser rejected pseudo-element chains that started with `::slotted()`.
-- **Fix**: Accept supported tree-abiding pseudo-elements after `::slotted()`, so the existing selector matcher and container lookup can use the assigned element as the pseudo-element's originating element. Resolve named `@position-try` fallbacks from the winning declaration's tree scope.
+- **Upstream**: `a744c2e0d6d` permits `::before`, `::after` and `::marker` after `::slotted()` and tests container matching for `::slotted()::before`. `51276a546ad` looks up named `@position-try` fallbacks from the declaring stylesheet.
+- **Retained fix**: Extend the selector chains to `::details-content`, `::placeholder` and `::file-selector-button`, and use the slotted subject for matching and invalidating backed pseudo-elements. Preserve the declaring scope when a child explicitly inherits `position-try-fallbacks`, and update inherited readers when a parent's effective fallback scope changes.
 
 ### [PR #85](https://github.com/geartentomushi/ladybird/pull/85) — Force layout for `checkVisibility()` inside skipped `content-visibility: auto` subtrees *(Active)*
 - **Issue**: `Element.checkVisibility()` returned `false` by default for elements inside offscreen or nested `content-visibility: auto` containers, even when `{ contentVisibilityAuto: true }` was not requested.
@@ -1076,6 +1122,7 @@ Status tags:
 - **Issue**: An anchored popup could move outside its containing box when scrolling, even when a different position would still fit.
 - **Why it existed**: Scrolling moved the popup visually without rechecking its position against the available space.
 - **Fix**: Recheck position options against the scrolled anchor geometry and keep the current option when it still fits.
+- **Sync regression coverage**: `anchor-fallback-scroll-order-and-visible-overflow.html` verifies that a successful fallback remains in use while it still fits, even when `position-try-order` would now prefer another option.
 
 ### [PR #217](https://github.com/geartentomushi/ladybird/pull/217) — Keep anchors available inside columns *(Active)*
 - **Issue**: An absolutely positioned box inside a column could lose its anchor's position and size.
@@ -1167,10 +1214,11 @@ Status tags:
 - **Why it existed**: Ladybird did not recognize the property.
 - **Fix**: Accept `none` and `all`, default to `none`, and preserve the keyword through inheritance and computed-style reads. Combining glyphs in vertical text is separate.
 
-### [PR #175](https://github.com/geartentomushi/ladybird/pull/175) — Resolve `contrast-color(currentcolor)` at used-value time *(Active)*
+### [PR #175](https://github.com/geartentomushi/ladybird/pull/175) — Resolve `contrast-color(currentcolor)` at used-value time *(Partially superseded)*
 - **Issue**: `contrast-color(currentcolor)` on light/white text resolved to white instead of black on color properties like `background-color`, `border-color`, `outline-color`, `text-decoration-color`, shadows, and `drop-shadow()`.
 - **Why it existed**: Computed-value absolutization resolved `contrast-color(...)` even without a `currentcolor` context, causing `currentcolor` to fall back to black and pick white as its contrasting color. `getComputedStyle(el).filter` also only substituted a bare `currentcolor` keyword in `drop-shadow()`.
-- **Fix**: Keep `contrast-color(...)` unresolved at computed-value time whenever its inner color depends on `currentcolor` and no `currentcolor` context is present, and resolve `currentcolor`-dependent `drop-shadow()` colors against the element's used color.
+- **Upstream**: `63474dd9304` preserves `contrast-color(...)` in computed values when its color depends on `currentcolor`.
+- **Retained fix**: Resolve `currentcolor`-dependent `drop-shadow()` colors against the element's used color when serializing resolved filter values.
 
 ### [PR #159](https://github.com/geartentomushi/ladybird/pull/159) — Parse and compute CSS hyphenation limits *(Active)*
 - **Issue**: Ladybird ignored the CSS `hyphenate-limit-chars` property.
@@ -1182,20 +1230,21 @@ Status tags:
 - **Why it existed**: Ladybird did not recognize the property.
 - **Fix**: Parse and serialize `auto` and `none` and compute the property without inheriting it by default. This does not implement scroll anchoring itself.
 
-### [PR #182](https://github.com/geartentomushi/ladybird/pull/182) — Paint color fonts with CSS palettes *(Active)*
+### [PR #182](https://github.com/geartentomushi/ladybird/pull/182) — Paint color fonts with CSS palettes *(Partially superseded)*
 - **Issue**: Color glyphs kept their default colors even when the page asked for a different palette.
 - **Why it existed**: Ladybird read the CSS palette settings but did not pass them to the font renderer.
-- **Fix**: Select the requested palette for each matching font and apply author-defined color overrides when painting COLR glyphs.
+- **Upstream**: `6cf2a075cce`, `25fd23d2940`, and `16572efd2d1` select and paint built-in and named color palettes, including author-defined overrides.
+- **Retained fix**: Resolve named palettes in cascade-layer and shadow-tree order and invalidate them when layers or calculated palette indices change.
 
 ### [PR pending](https://github.com/geartentomushi/ladybird/pulls) — Blend color font palettes with `palette-mix()` *(Active)*
 - **Issue**: Pages could select a color-font palette but could not blend palettes or animate between them.
 - **Why it existed**: Ladybird did not recognize `palette-mix()` or interpolate palette colors.
 - **Fix**: Resolve and blend matching palette entries using the requested color space, and use the same blending when animating `font-palette`.
 
-### [PR #157](https://github.com/geartentomushi/ladybird/pull/157) — Expose `@font-palette-values` rules to scripts *(Active)*
+### [PR #157](https://github.com/geartentomushi/ladybird/pull/157) — Expose `@font-palette-values` rules to scripts *(Fixed upstream)*
 - **Issue**: Scripts could not inspect color-font palette definitions through a stylesheet's CSS rules.
 - **Why it existed**: Ladybird dropped `@font-palette-values` rules while parsing.
-- **Fix**: Parse the rule and its descriptors and expose them through `CSSFontPaletteValuesRule`. This does not change how fonts are painted.
+- **Upstream**: `06be18ea9ef` parses the rule and its descriptors and exposes `CSSFontPaletteValuesRule`. The fork's palette mixing and animation remain separate.
 
 ### [PR #280](https://github.com/geartentomushi/ladybird/pull/280) — Paint emphasis marks on ruby bases *(Active)*
 - **Issue**: Ruby bases lost their text emphasis marks.
@@ -1252,25 +1301,27 @@ Status tags:
 - **Why it existed**: Ladybird recognized the mark position but not the mark shape, fill, or string.
 - **Fix**: Parse and inherit the mark style and compute the default shape from the writing mode. This does not paint marks.
 
-### [PR #110](https://github.com/geartentomushi/ladybird/pull/110) — Match `@font-face` width ranges *(Active)*
+### [PR #110](https://github.com/geartentomushi/ladybird/pull/110) — Match `@font-face` width ranges *(Partially superseded)*
 - **Issue**: Variable web fonts declared with a width range could lose to the wrong face or render outside the declared range.
 - **Why it existed**: The width descriptor accepted only one value and face matching rounded widths to preset categories.
-- **Fix**: Accept ranges for both `font-width` and `font-stretch`, match their exact percentage bounds, and constrain the width applied by CSS to the chosen face's range.
+- **Upstream**: `8b50be012f2` accepts width ranges, and `260a8828f5a` and `242f3389ca3` clamp the requested width axis to the selected face's range.
+- **Retained fix**: Match faces by their exact percentage bounds rather than reducing the requested width and face width to preset categories before matching.
 
 ### [PR #225](https://github.com/geartentomushi/ladybird/pull/225) — Match `@font-face` oblique angle ranges *(Active)*
 - **Issue**: Requests for italic or oblique text could select the wrong web font.
 - **Why it existed**: The style descriptor did not accept two angles, and matching did not distinguish between different oblique angles.
 - **Fix**: Keep both angle bounds for matching, and prefer ranges that contain the requested angle before searching nearby angles in the appropriate direction.
 
-### Apply per-face font metric overrides *(Active; PR pending)*
+### Apply per-face font metric overrides *(Partially superseded; PR pending)*
 - **Issue**: Fallback fonts with `@font-face` metric overrides used the original font metrics for normal line height, inline layout, and `lh`/`rlh` lengths.
 - **Why it existed**: The descriptors were serialized for CSSOM but not carried into the fonts used by style and layout.
-- **Fix**: Resolve each specified override against that face's adjusted font size, and keep the resulting metrics distinct even when faces share the same underlying font.
+- **Upstream**: `52bba4b669c` applies the face's ascent, descent and line-gap overrides and preserves them during compositor replay.
+- **Retained fix**: Re-resolve overrides whose calculations depend on the viewport and invalidate the affected face metrics when the viewport changes.
 
-### [PR #265](https://github.com/geartentomushi/ladybird/pull/265) — Preserve font metric overrides during compositor replay *(Active)*
+### [PR #265](https://github.com/geartentomushi/ladybird/pull/265) — Preserve font metric overrides during compositor replay *(Fixed upstream)*
 - **Issue**: Text using `@font-face` metric overrides could be displaced or clipped when painted.
 - **Why it existed**: The compositor recreated the font without its overrides, then added a different ascent from the one that shaping subtracted.
-- **Fix**: Carry the resolved ascent, descent, and line-gap overrides through display-list IPC and restore them when recreating the font.
+- **Upstream**: `52bba4b669c` carries the ascent, descent, and line-gap overrides through display-list IPC and applies them when recreating the font.
 
 ### Report `none` for default generated content *(Active; PR pending)*
 - **Issue**: Computed-style reads returned `normal` for `::before` and `::after` when no content was generated, including when a container query stopped matching.
@@ -1282,15 +1333,18 @@ Status tags:
 - **Why it existed**: The evaluator resolved the length against a size container but did not mark the element being styled as a size-dependent reader.
 - **Fix**: Record the size dependency when a style query compares a container-relative length.
 
-### Exclude SVG `foreignObject` from container size queries *(Active; PR pending)*
+### Exclude SVG `foreignObject` from container size queries *(Fixed upstream)*
 - **Issue**: A size query could match the SVG dimensions of a `foreignObject`.
 - **Why it existed**: The container eligibility check treated the SVG box as a CSS layout containment box.
-- **Fix**: Make size features unavailable on `foreignObject` while preserving style queries.
+- **Upstream**: `a521ef40371` excludes SVG-internal boxes, including `foreignObject`, from size queries and container-unit selection.
 
-### [PR #91](https://github.com/geartentomushi/ladybird/pull/91) — Preserve number spelling and spacing in unregistered style queries *(Active)*
+### [PR #91](https://github.com/geartentomushi/ladybird/pull/91) — Preserve number spelling and spacing in unregistered style queries *(Partially superseded)*
 - **Issue**: Style queries could match distinct unregistered custom-property values such as `100.00` and `100` or `a   b` and `a b`.
 - **Why it existed**: The equality check normalized numeric tokens and collapsed whitespace.
-- **Fix**: In container style queries, preserve numeric spelling and internal whitespace when both unregistered values are literal; keep the existing comparison after substitution, in `if()` tests, and for registered properties.
+- **Upstream**: `ad3675557c0` compares unregistered custom properties by their computed text, including after substitution. [CSS Conditional 5 §6.2](https://drafts.csswg.org/css-conditional-5/#style-container) compares the property's computed value with the query value computed against the same container. [CSS Variables 1 §4.1](https://drafts.csswg.org/css-variables-1/#serializing-custom-props) preserves authored numeric spelling in the computed text after replacing `var()`.
+- **Retained behavior**: For container queries against literal values, compare authored tokens, including numeric spelling and internal whitespace. Preserve the authored declaration text for `if()` so that style conditions can also compare the original spelling and spacing (`6f991695e0f`).
+- **Sync regression coverage**: `style-query-inherited-spelling.html` now expects an inherited `var()` substitution of `1.0` not to match `1`, as observed in Chrome 159 and Firefox 162. The two literal inheritance assertions are unchanged.
+- **Sync regression coverage**: `if-style-query-source-spelling.html` and `style-query-substituted-whitespace.html` keep testing exact matches. The non-matches now follow the computed-text comparison above: `100.00` differs from `100`, and substituting a value preserves its internal whitespace rather than collapsing it. Chrome 159 agrees on the branch results; Firefox 162 agrees on the container-query branches but does not provide comparable `if()` widths. The exact-upstream build already rejects the non-matching branches but also incorrectly rejects the exact `if()` matches; those remain covered by the retained fix.
 
 ### [PR #78](https://github.com/geartentomushi/ladybird/pull/78) — Resolve `attr()` against the container in style queries *(Active)*
 - **Issue**: A style query that used `attr()` could behave as if the attribute were missing, even after the container's attribute changed.
@@ -1302,10 +1356,10 @@ Status tags:
 - **Why it existed**: Upstream scopes counter increments and assignments, but its invalidation can miss affected readers when the boundary changes.
 - **Fix**: Invalidate counter readers through the enclosing scope when containment changes and exclude `display: contents` from counter scope creation.
 
-### [PR #68](https://github.com/geartentomushi/ladybird/pull/68) — Compare unitless zero correctly in container style queries *(Active)*
+### [PR #68](https://github.com/geartentomushi/ladybird/pull/68) — Compare unitless zero correctly in container style queries *(Fixed upstream)*
 - **Issue**: A style query could match when it compared a plain zero with a zero angle, time, or other incompatible unit.
 - **Why it existed**: The comparison treated unitless zero as compatible with every dimension.
-- **Fix**: Allow unitless zero to compare with lengths and numbers, but not with other unit types.
+- **Upstream**: `2198f9867d4` allows unitless zero to compare with lengths, but not with incompatible dimensions.
 
 ### [PR #72](https://github.com/geartentomushi/ladybird/pull/72) — Update canvas fallback focusability after a container resizes *(Active)*
 - **Issue**: A canvas fallback element made visible by a size container query could not take focus immediately after the canvas resized.
@@ -1352,10 +1406,10 @@ Status tags:
 - **Why it existed**: Canceled provisional transitions (including on pseudo-elements) were still published after the transition decision, causing style stabilization to loop or hit an assertion.
 - **Fix**: Stopped publishing canceled provisional transitions once the transition decision is made and added crash tests for both elements and pseudo-elements.
 
-### Keep starting-style reads on the current style pass *(Active; PR pending)*
+### Keep starting-style reads on the current style pass *(Fixed upstream)*
 - **Issue**: Shopify could crash while a descendant resolved its starting style.
 - **Why it existed**: An ancestor's animation queued a derived custom-property input during installation. The starting-style read treated that input as an outstanding prerequisite, even though it belongs to the next style pass.
-- **Fix**: Resolve starting styles against the current pass without rejecting deferred inputs. Ordinary style demands still check for those inputs.
+- **Upstream**: `fa5305f91ac` lets starting-style demands read past the ancestor's install-time input while still checking unrelated pending work.
 
 ### [PR #39](https://github.com/geartentomushi/ladybird/pull/39) — Reduce selector checks on Rakuten *(Active)*
 - **Issue**: Rakuten took noticeably longer to load in Ladybird.
@@ -1386,10 +1440,11 @@ Status tags:
 - **Why it existed**: Passing `beforeunload` stopped the old page's parser and canceled its fetches, even though the navigation had not committed.
 - **Coverage**: PR #303 landed the engine fix. This PR adds regression tests for fetches surviving until navigation commits, the old page resuming rendering after a 204 response, and `document.open()` completing without waiting for a discarded script.
 
-### [PR #299](https://github.com/geartentomushi/ladybird/pull/299) — Keep capture device details hidden in fresh iframes *(Active)*
+### [PR #299](https://github.com/geartentomushi/ladybird/pull/299) — Keep capture device details hidden in fresh iframes *(Partially superseded)*
 - **Issue**: A same-origin iframe could see camera and microphone details before it had captured anything.
 - **Why it existed**: The existing-grant shortcut for sites such as Meet also applied to same-origin frames.
-- **Fix**: Limit that shortcut to the top-level page. After video capture, keep exposing microphone details when microphone permission was also granted, as the spec requires; mark only the conflicting WPT assertion as a known nightly failure.
+- **Upstream**: `ae512ad94f5` exposes microphone details after video capture when microphone permission is granted.
+- **Fix**: Limit the pre-capture shortcut to the top-level page, and mark the conflicting post-capture WPT assertion as a known nightly failure.
 
 ### [PR #301](https://github.com/geartentomushi/ladybird/pull/301) — Report the correct TLS start on reused HTTPS connections *(Active)*
 - **Issue**: Same-site HTTPS iframe navigations opened a new connection and reported a fresh TLS start instead of the fetch start.
@@ -1438,8 +1493,8 @@ Status tags:
 ### Honor the `Clear-Site-Data` response header *(Active; [PR #127](https://github.com/geartentomushi/ladybird/pull/127))*
 - **Issue**: Sites could not use a response header to reset stored data, and service workers could continue controlling pages after a site requested a reset.
 - **Why it existed**: Ladybird did not process `Clear-Site-Data` on network responses.
-- **Fix**: Clear the requested origin's HTTP cache and storage, unregister its service workers immediately, and clear cookies for the response site's registered domain in the request's cookie partition.
-- **Limitations**: `executionContexts` is not implemented. Ladybird has no client-hints, prefetch, or prerender cache to clear. IndexedDB clearing runs in the Hub; in-memory caches and CacheStorage in worker agents are not yet cleared. The response proceeds after five seconds if an affected renderer has not acknowledged clearing.
+- **Fix**: Clear the requested origin's HTTP cache and storage, unregister its service workers immediately, abort in-progress service worker registrations, and clear cookies for the response site's registered domain in the request's cookie partition.
+- **Limitations**: `executionContexts` is not implemented. Ladybird has no client-hints, prefetch, or prerender cache to clear. The Hub clears IndexedDB, service worker registrations, and shared CacheStorage for the affected partition; HTTP memory caches in worker agents are not yet cleared. The response proceeds after five seconds if an affected renderer has not acknowledged clearing.
 
 ### Skip speculative fetches for lazy images *(Active)*
 - **Issue**: Berkeley's homepage fetched an offscreen 43 MiB image before it was needed, delaying other resources.
@@ -1489,6 +1544,10 @@ Status tags:
 - **Issue**: Nightly comparisons kept using the first baseline, and WPT regression candidates could not rerun on its browser.
 - **Why it existed**: Baseline lookup excluded completed nightlies that reported regressions, and the old baseline no longer had a retained browser runtime.
 - **Fix**: Compare with the latest earlier nightly whose test suites completed and that retains both the summary and browser runtime, regardless of whether it reported regressions.
+
+### [PR #297](https://github.com/geartentomushi/ladybird/pull/297) — Use the PipeWire-enabled image for fork nightlies *(Active)*
+- **Issue**: The fork nightly needed PipeWire for CameraServer.
+- **Fix**: Use the same PipeWire-enabled CI image for the nightly build and its runtime consumers.
 
 ### [PR #261](https://github.com/geartentomushi/ladybird/pull/261) — Keep Rust crash tests out of the system core dump collector *(Active)*
 - **Issue**: The Rust crash test waited for the system core dump collector after an intentional crash.
@@ -1555,7 +1614,7 @@ Status tags:
 - **Why it existed**: `download_file_multisource` passed `EXPECTED_HASH` to `file(DOWNLOAD ...)`, which caused CMake to emit a configure-failing error on a failed download even when the `web.archive.org` fallback succeeded. In addition, `Build/caches/FFmpegHeaders` was not cached in GitHub Actions, so every Linux CI run re-downloaded all three archives.
 - **Fix**: Verify the SHA-256 with `file(SHA256 ...)` after `file(DOWNLOAD ...)` succeeds so fallback URLs work cleanly, and cache `Build/caches/FFmpegHeaders` in `.github/actions/build/action.yml` keyed on `Meta/CMake/system_ffmpeg_headers.cmake`.
 
-### [PR #149](https://github.com/geartentomushi/ladybird/pull/149) — Give a service worker's `fetch(event.request)` of a navigation an opaque redirect *(Active)*
+### [PR #149](https://github.com/geartentomushi/ladybird/pull/149) — Give a service worker's `fetch(event.request)` of a navigation an opaque redirect *(Fixed upstream)*
 - **Issue**: When a service worker passed a navigation's request on with `fetch(event.request)` and the server answered with a redirect, the worker got a `basic` response instead of the `opaqueredirect` response Chrome, Firefox and WPT expect, so it could not hand the redirect back for the navigation to follow.
 - **Why it existed**: The request keeps its `navigate` mode, and Ladybird took every `navigate`-mode fetch for the navigation itself, taking the redirect over for the browser instead of handing the script an opaque redirect.
-- **Fix**: Only the navigation's own fetch holds on to the redirect now. A script's fetch of a `navigate` request gets an `opaqueredirect` response, as in other browsers, which the worker can return so the navigation follows it.
+- **Upstream**: `1b1e4481f90` limits manual redirect processing to the caller doing the navigation and returns an opaque-redirect response for `fetch(event.request)`, with coverage in `service-worker-refetched-navigation-redirect.html`.

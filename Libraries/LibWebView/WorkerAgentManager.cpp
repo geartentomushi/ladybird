@@ -9,13 +9,14 @@
 #include <LibCore/Timer.h>
 #include <LibIPC/File.h>
 #include <LibURL/Parser.h>
-#include <LibURL/Site.h>
+#include <LibWebCommon/Fetch/Infrastructure/URL.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/CanonicalEnvironmentSettingsObject.h>
 #include <LibWebView/CanonicalNavigable.h>
 #include <LibWebView/HelperProcess.h>
 #include <LibWebView/PermissionManager.h>
 #include <LibWebView/RequestServerManager.h>
+#include <LibWebView/ServiceWorkerRegistry.h>
 #include <LibWebView/Utilities.h>
 #include <LibWebView/ViewImplementation.h>
 #include <LibWebView/WebContentClient.h>
@@ -138,7 +139,9 @@ WorkerAgentManager::StartedWorkerAgent WorkerAgentManager::start_worker_agent(We
         } else {
             thread_transport = move(transport.remote_handle);
         }
-        return create_worker_client(move(transport.local), agent_id, *host, owner_client.request_server_site_bindings());
+        return create_worker_client(move(transport.local), agent_id, request.agent_type, *host, [&](RequestServerSiteBindings& bindings) {
+            bindings.bind_sites_of(owner_client.request_server_site_bindings());
+        });
     }();
     // A worker the system cannot give a thread fails to load, as one whose script cannot be fetched does.
     if (client_or_error.is_error()) {
@@ -193,7 +196,6 @@ void WorkerAgentManager::register_dedicated_worker(WebContentClient& owner_clien
         .request_server_site_bindings = owner_client.request_server_site_bindings(),
         .may_read_local_files = owner_client.may_read_local_files(),
         .has_cross_site_ancestor = page_environment_has_cross_site_ancestor(owner_client, page_id, *outside_settings),
-        .is_window_thread = true,
     };
     register_dedicated_worker(owner, *outside_settings, move(request), move(worker_transport));
 }
@@ -216,7 +218,7 @@ void WorkerAgentManager::register_dedicated_worker(WebWorkerClient& owner_client
 // NB: A worker that is not taken up here loses its connection before it starts, and its owner fires an error at it.
 void WorkerAgentManager::register_dedicated_worker(DedicatedWorkerOwner const& owner, CanonicalEnvironmentSettingsObject const& outside_settings, Web::HTML::WorkerAgentStartRequest request, IPC::TransportHandle worker_transport)
 {
-    if (!first_is_one_of(request.agent_type, Web::HTML::AgentType::DedicatedWorker, Web::HTML::AgentType::ServiceWorker))
+    if (request.agent_type != Web::HTML::AgentType::DedicatedWorker)
         return;
     request.outside_settings.origin = outside_settings.origin();
 
@@ -225,7 +227,9 @@ void WorkerAgentManager::register_dedicated_worker(DedicatedWorkerOwner const& o
 
     auto client_or_error = [&]() -> ErrorOr<NonnullRefPtr<WebWorkerClient>> {
         auto transport = TRY(worker_transport.create_transport());
-        return create_worker_client(move(transport), 0, owner.process, owner.request_server_site_bindings);
+        return create_worker_client(move(transport), 0, Web::HTML::AgentType::DedicatedWorker, owner.process, [&](RequestServerSiteBindings& bindings) {
+            bindings.bind_sites_of(owner.request_server_site_bindings);
+        });
     }();
     if (client_or_error.is_error()) {
         dbgln("Unable to start a dedicated worker: {}", client_or_error.error());
@@ -233,20 +237,7 @@ void WorkerAgentManager::register_dedicated_worker(DedicatedWorkerOwner const& o
     }
 
     auto client = client_or_error.release_value();
-    auto owner_token = request.owner_token;
-    bool initially_active = false;
-    if (owner.is_window_thread && request.agent_type == Web::HTML::AgentType::ServiceWorker && request.service_worker_registration.has_value()) {
-        auto const& registration = *request.service_worker_registration;
-        auto scope_origin = registration.scope_url.origin();
-        if (scope_origin.is_same_origin(outside_settings.origin()) && scope_origin.is_same_origin(request.url.origin())) {
-            client->m_navigation_service_worker_scope = registration.scope_url;
-            client->m_navigation_service_worker_owner_token = owner_token;
-            initially_active = registration.initially_active;
-        }
-    }
     start_worker(*client, move(request), outside_settings, owner.has_cross_site_ancestor, owner.may_read_local_files, false);
-    if (initially_active)
-        set_navigation_service_worker_active(owner.process, owner_token, true);
 }
 
 bool WorkerAgentManager::page_environment_has_cross_site_ancestor(WebContentClient& client, Web::PageId page_id, CanonicalEnvironmentSettingsObject const& environment)
@@ -260,7 +251,11 @@ bool WorkerAgentManager::page_environment_has_cross_site_ancestor(WebContentClie
 //     context has been discarded, leaving it no top-level origin, does not start.
 bool WorkerAgentManager::has_reached_worker_limit(IsPrivate is_private, CanonicalEnvironmentSettingsObject const& outside_settings) const
 {
-    auto top_level_origin = outside_settings.top_level_origin();
+    return has_reached_worker_limit(is_private, outside_settings.top_level_origin());
+}
+
+bool WorkerAgentManager::has_reached_worker_limit(IsPrivate is_private, Optional<URL::Origin> const& top_level_origin) const
+{
     if (!top_level_origin.has_value())
         return true;
     size_t worker_count_of_top_level_site = 0;
@@ -272,17 +267,18 @@ bool WorkerAgentManager::has_reached_worker_limit(IsPrivate is_private, Canonica
     return worker_count_of_top_level_site >= Web::HTML::maximum_worker_count;
 }
 
-ErrorOr<NonnullRefPtr<WebWorkerClient>> WorkerAgentManager::create_worker_client(NonnullOwnPtr<IPC::Transport> transport, Web::HTML::WorkerAgentId agent_id, WebContentClient& host, RequestServerSiteBindings const& owner_request_server_site_bindings)
+ErrorOr<NonnullRefPtr<WebWorkerClient>> WorkerAgentManager::create_worker_client(NonnullOwnPtr<IPC::Transport> transport, Web::HTML::WorkerAgentId agent_id, Web::HTML::AgentType agent_type, WebContentClient& host, Function<void(RequestServerSiteBindings&)> const& bind_sites)
 {
     // A worker belongs to the browsing session of the process its thread runs in.
     auto& session = host.session();
-    auto client = TRY(try_make_ref_counted<WebWorkerClient>(move(transport), session, agent_id));
+    auto client = TRY(try_make_ref_counted<WebWorkerClient>(move(transport), session, agent_id, agent_type));
     client->set_host(host);
 
-    // The worker makes its requests for the sites its owner makes them for.
-    client->request_server_site_bindings().bind_sites_of(owner_request_server_site_bindings);
+    // A worker makes its requests for the sites its owner makes them for, and a service worker for the partition of
+    // its registration.
+    bind_sites(client->request_server_site_bindings());
 
-    // The worker's requests go through the RequestServers of its owner's sites.
+    // The worker's requests go through the RequestServers of the sites it is bound to.
     TRY(client->request_server_site_bindings().connect(session));
     client->async_set_site_compatibility_data(Application::the().site_compatibility_data());
     client->async_set_permission_snapshot(session.permission_manager->snapshot_for({}));
@@ -311,6 +307,9 @@ void WorkerAgentManager::start_worker(WebWorkerClient& client, Web::HTML::Worker
     // NB: As storage partitioning in other browsers does, a shared worker takes the top-level origin of the outside
     //     settings it is created for, too.
     auto inside_settings = make<CanonicalWorkerEnvironmentSettingsObject>(move(origin), outside_settings.top_level_origin(), has_cross_site_ancestor, Web::HTML::EnvironmentId::generate());
+    inside_settings->set_creation_url(request.url);
+    inside_settings->set_outside_settings_id(outside_settings.id());
+    inside_settings->set_execution_ready_flag(false);
     auto environment_id = inside_settings->id();
     auto inside_origin = inside_settings->origin();
 
@@ -324,7 +323,20 @@ void WorkerAgentManager::start_worker(WebWorkerClient& client, Web::HTML::Worker
     if (auto session = client.session())
         client.keep_script_blob_url_until_script_loads(BlobURLHandle::for_url(session->blob_url_store.ptr(), request.url));
 
-    client.async_start_worker(request.url, request.type, request.credentials, request.name, move(request.outside_port), request.outside_settings, request.agent_type, move(inside_origin), move(environment_id), has_process_to_itself, move(request.service_worker_registration));
+    // https://w3c.github.io/ServiceWorker/#control-and-use-worker-client
+    // When the fetch is routed through HTTP fetch, the worker client's active service worker is set to the result of
+    // the service worker registration matching. Otherwise, if the worker client's origin is an opaque origin, or the
+    // request's URL is a blob URL and the worker client's origin is not the same as the origin of the last item in the
+    // worker client's global object's owner set, the worker client's active service worker is set to null. Otherwise,
+    // it is set to the active service worker of the environment settings object of the last item in the worker client's
+    // global object's owner set.
+    // NB: The owner that starts the worker is the last item of its owner set.
+    Optional<Web::ServiceWorker::ServiceWorkerDescriptor> active_service_worker;
+    if (!Web::Fetch::Infrastructure::is_http_or_https_scheme(request.url.scheme()) && !inside_origin.is_opaque()
+        && (request.url.scheme() != "blob"sv || inside_origin.is_same_origin(outside_settings.origin())))
+        active_service_worker = ServiceWorkerRegistry::client_inherits_active_service_worker(environment_id, outside_settings.id());
+
+    client.async_start_worker(request.url, request.type, request.credentials, request.name, move(request.outside_port), request.outside_settings, request.agent_type, move(inside_origin), move(environment_id), has_process_to_itself, move(active_service_worker));
 }
 
 // Sites decide what runs together in a process, as for the documents of CanonicalNavigable::process_to_host(). The worker's
@@ -349,85 +361,90 @@ bool WorkerAgentManager::hosts_shared_worker(WebContentClient const& process) co
     });
 }
 
-void WorkerAgentManager::set_navigation_service_worker_registration(WebContentClient& host, URL::URL scope, bool present)
+bool WorkerAgentManager::hosts_service_worker(WebContentClient const& process) const
 {
-    scope.set_fragment({});
-    auto matches = [&](auto const& entry) { return entry.host.ptr() == &host && entry.scope == scope; };
-    if (!present) {
-        m_navigation_service_worker_registrations.remove_first_matching(matches);
-        m_navigation_service_workers.remove_all_matching([&](auto* worker) {
-            return worker->host() == &host && worker->m_navigation_service_worker_scope == scope;
-        });
+    // A service worker that is closing has no inside settings any more. Its thread may be stuck for a while, but it
+    // does not keep the process.
+    return any_of(m_clients, [&](auto const& client) {
+        return client->agent_type() == Web::HTML::AgentType::ServiceWorker && client->inside_settings() && client->host() == &process;
+    });
+}
+
+bool WorkerAgentManager::runs_alone_in_its_host(WebWorkerClient const& client) const
+{
+    auto* host = client.host();
+    if (!host || hosts_shared_worker(*host))
+        return false;
+    auto shares_host = any_of(m_clients, [&](auto const& other) {
+        return other.ptr() != &client && other->host() == host;
+    });
+    if (shares_host)
+        return false;
+    bool has_page = false;
+    host->for_each_page([&](WebContentPage&) {
+        has_page = true;
+        return IterationDecision::Break;
+    });
+    return !has_page;
+}
+
+ErrorOr<WorkerAgentManager::ServiceWorkerAgent> WorkerAgentManager::start_service_worker_agent(BrowsingSession& session, URL::Origin origin, Optional<URL::Origin> top_level_origin, bool has_cross_site_ancestor)
+{
+    if (has_reached_worker_limit(session.is_private(), top_level_origin))
+        return Error::from_string_literal("The top-level site runs too many workers");
+
+    auto agent_id = ++m_next_agent_id;
+    auto transport = TRY(IPC::Transport::create_paired());
+    auto host = TRY(Application::the().launch_web_content_process_without_page(session));
+    host->async_start_worker_thread(move(transport.remote_handle), Web::HTML::AgentType::ServiceWorker);
+
+    auto client_or_error = create_worker_client(move(transport.local), agent_id, Web::HTML::AgentType::ServiceWorker, *host, [&](RequestServerSiteBindings& bindings) {
+        bindings.bind_sites_of_service_worker(origin, *top_level_origin, has_cross_site_ancestor);
+    });
+    if (client_or_error.is_error()) {
+        host->close_server_if_unused();
+        return client_or_error.release_error();
+    }
+    auto client = client_or_error.release_value();
+
+    auto inside_settings = make<CanonicalWorkerEnvironmentSettingsObject>(origin, top_level_origin, has_cross_site_ancestor, Web::HTML::EnvironmentId::generate());
+    auto environment_id = inside_settings->id();
+    client->set_inside_settings(move(inside_settings), false);
+
+    // The task manager lists a process with the site of its pages, and this one has none.
+    if (auto process = Application::process_manager().find_child(client->child_id()); process.has_value()) {
+        if (!origin.is_opaque())
+            process->set_site_url(URL::Parser::basic_parse(origin.serialize()));
+    }
+
+    return ServiceWorkerAgent {
+        .id = agent_id,
+        .client = move(client),
+        .environment_id = move(environment_id),
+    };
+}
+
+void WorkerAgentManager::close_service_worker_agent(Web::HTML::WorkerAgentId agent_id)
+{
+    auto client_index = m_clients.find_first_index_if([&](auto const& client) {
+        return client->agent_id() == agent_id && client->agent_type() == Web::HTML::AgentType::ServiceWorker;
+    });
+    if (!client_index.has_value())
         return;
-    }
-    if (host.is_open() && host.hosts_a_document_of_origin(scope.origin()) && !any_of(m_navigation_service_worker_registrations, matches))
-        m_navigation_service_worker_registrations.append({ host.make_weak_ptr<WebContentClient>(), move(scope) });
-}
-
-void WorkerAgentManager::set_navigation_service_worker_active(WebContentClient& host, Web::HTML::WorkerAgentOwnerToken owner_token, bool active)
-{
-    for (auto& worker : m_clients) {
-        if (worker->host() != &host || !worker->m_navigation_service_worker_scope.has_value()
-            || worker->m_navigation_service_worker_owner_token != owner_token)
-            continue;
-        if (!active) {
-            remove_navigation_service_worker(*worker);
-            return;
-        }
-        auto const& scope = *worker->m_navigation_service_worker_scope;
-        if (!worker->is_open() || !worker->inside_settings() || !host.hosts_a_document_of_origin(scope.origin()))
-            return;
-        set_navigation_service_worker_registration(host, scope, true);
-        m_navigation_service_workers.remove_all_matching([&](auto* entry) {
-            return entry->session().ptr() == &host.session() && entry->m_navigation_service_worker_scope == scope;
-        });
-        m_navigation_service_workers.append(worker.ptr());
+    auto client = m_clients[*client_index];
+    if (!client->inside_settings())
         return;
+
+    // A thread leaves as soon as it gets out of the builtin or the request it may be in, and nothing waits for it.
+    client->forget_inside_settings_of_closing_worker();
+    if (client->is_open())
+        client->async_close_worker();
+    if (auto host = client->host()) {
+        Core::deferred_invoke([host = host->make_weak_ptr<WebContentClient>()] {
+            if (auto process = host.strong_ref())
+                process->close_server_if_unused();
+        });
     }
-}
-
-Optional<WorkerAgentManager::NavigationServiceWorker> WorkerAgentManager::navigation_service_worker_for(BrowsingSession const& session, URL::URL const& url)
-{
-    auto origin = url.origin();
-    auto serialized_url = url.serialize(URL::ExcludeFragment::Yes);
-    Optional<URL::URL const&> matched_scope;
-    size_t matched_length = 0;
-    for (auto const& registration : m_navigation_service_worker_registrations) {
-        auto* host = registration.host.ptr();
-        if (!host || !host->is_open() || &host->session() != &session || !registration.scope.origin().is_same_origin(origin))
-            continue;
-        auto scope = registration.scope.serialize(URL::ExcludeFragment::Yes);
-        if (scope.bytes().size() > matched_length && serialized_url.starts_with_bytes(scope.bytes_as_string_view())) {
-            matched_scope = registration.scope;
-            matched_length = scope.bytes().size();
-        }
-    }
-    if (!matched_scope.has_value())
-        return {};
-
-    auto site = URL::Site::serialize_for_partitioning(origin);
-    for (auto* worker : m_navigation_service_workers) {
-        if (worker->session().ptr() != &session || !worker->is_open())
-            continue;
-        auto* host = worker->host();
-        auto const* settings = worker->inside_settings();
-        if (!host || !host->is_open() || host->site_of_hosted_documents() != site || !settings || !settings->origin().is_same_origin(origin))
-            continue;
-        if (*worker->m_navigation_service_worker_scope == *matched_scope)
-            return NavigationServiceWorker { *host, *matched_scope, worker->m_navigation_service_worker_owner_token };
-    }
-    return {};
-}
-
-void WorkerAgentManager::remove_navigation_service_worker(WebWorkerClient& worker)
-{
-    m_navigation_service_workers.remove_first_matching([&](auto* entry) { return entry == &worker; });
-}
-
-void WorkerAgentManager::forget_navigation_service_workers(WebContentClient& host)
-{
-    m_navigation_service_worker_registrations.remove_all_matching([&](auto const& entry) { return entry.host.ptr() == &host; });
-    m_navigation_service_workers.remove_all_matching([&](auto* worker) { return worker->host() == &host; });
 }
 
 void WorkerAgentManager::for_each_client_with_inside_settings(Function<IterationDecision(WebWorkerClient&, CanonicalWorkerEnvironmentSettingsObject const&)> const& callback)
@@ -437,6 +454,24 @@ void WorkerAgentManager::for_each_client_with_inside_settings(Function<Iteration
         auto const* inside_settings = client->inside_settings();
         if (inside_settings && callback(*client, *inside_settings) == IterationDecision::Break)
             return;
+    }
+}
+
+void WorkerAgentManager::for_each_client(Function<IterationDecision(WebWorkerClient&)> const& callback) const
+{
+    auto clients = m_clients;
+    for (auto& client : clients) {
+        if (callback(*client) == IterationDecision::Break)
+            return;
+    }
+}
+
+void WorkerAgentManager::for_each_agent_environment(Function<void(WebWorkerClient&, CanonicalWorkerEnvironmentSettingsObject const&, BrowsingSession const*, Web::HTML::AgentType)> const& callback) const
+{
+    auto clients = m_clients;
+    for (auto& client : clients) {
+        if (auto const* inside_settings = client->inside_settings())
+            callback(*client, *inside_settings, client->session().ptr(), client->agent_type());
     }
 }
 
@@ -816,7 +851,6 @@ void WorkerAgentManager::remove_agent(Web::HTML::WorkerAgentId agent_id, AgentRe
 
 void WorkerAgentManager::worker_thread_did_exit(WebWorkerClient& client)
 {
-    remove_navigation_service_worker(client);
     Vector<NonnullRefPtr<WebWorkerClient>> exited_clients;
     for (size_t i = m_clients.size(); i > 0; --i) {
         if (m_clients[i - 1].ptr() == &client)

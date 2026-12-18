@@ -402,6 +402,8 @@ pub(crate) mod picture_in_picture;
 #[cfg(not(test))]
 pub(crate) mod platform;
 #[cfg(not(test))]
+pub(crate) mod pointer_lock;
+#[cfg(not(test))]
 #[cfg_attr(
     not(web_idl_bindings),
     allow(dead_code, reason = "only the generated bindings use the interfaces")
@@ -562,6 +564,8 @@ pub(crate) mod web_assembly;
 pub(crate) mod web_authentication;
 #[cfg(web_idl_bindings)]
 pub(crate) mod web_codecs;
+#[cfg(not(test))]
+pub(crate) mod web_extensions;
 #[cfg_attr(
     not(web_idl_bindings),
     allow(dead_code, reason = "only the generated bindings use the interfaces")

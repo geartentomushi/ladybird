@@ -341,7 +341,7 @@ fn size_eligibility_without_any_dependents_does_not_walk() {
 }
 
 #[test]
-fn foreign_object_is_atomic_inline_but_not_a_size_container() {
+fn foreign_object_inline_box_matches_layout_atomicity_and_selection() {
     let (mut engine, nodes) = engine_with_containers();
     let record = publish_box(
         &mut engine,
@@ -359,10 +359,12 @@ fn foreign_object_is_atomic_inline_but_not_a_size_container() {
         &(kind, flags),
         Some(values)
     ));
-    assert!(!engine.container_query_inputs(nodes[1]).unwrap().supports_size_queries());
+    let available = engine.container_query_inputs(nodes[1]).unwrap().size_queries_available;
     let mut length = crate::css::style_compute::FfiLengthResolutionContext::default();
     engine.container_unit_bases(nodes[2], false).apply_to(&mut length);
-    assert_eq!(length.container_width_basis, 500.0);
+    // https://drafts.csswg.org/css-contain-2/#containment-types
+    // NB: Containment does not apply to the boxes SVG lays out, so container units skip the foreignObject.
+    assert_eq!((available, length.container_width_basis), (false, 500.0));
     assert!(!length.container_width_basis_depends_on_viewport_metrics);
 
     publish_box_with_types(
@@ -380,33 +382,32 @@ fn foreign_object_is_atomic_inline_but_not_a_size_container() {
 }
 
 #[test]
-fn foreign_object_size_queries_are_unavailable_regardless_of_display() {
+fn eligibility_preserves_display_and_no_box_exclusions() {
     use crate::css::css_enums::keyword;
-    for display in [
-        keyword::BLOCK,
-        keyword::NONE,
-        keyword::CONTENTS,
-        keyword::RUBY,
-        keyword::TABLE,
-        keyword::TABLE_ROW,
+    for (display, available) in [
+        (keyword::BLOCK, true),
+        (keyword::NONE, false),
+        (keyword::CONTENTS, false),
+        (keyword::RUBY, false),
+        (keyword::TABLE, false),
+        (keyword::TABLE_ROW, false),
     ] {
         let (mut engine, nodes) = engine_with_containers();
         publish_box(
             &mut engine,
             nodes[1],
-            bridge::ElementBoxKind::SvgForeignObject,
+            bridge::ElementBoxKind::FromDisplay,
             crate::css::display::FfiDisplay::from_single_keyword(display).unwrap(),
             crate::css::css_enums::appearance::AUTO,
         );
-        assert!(!engine.container_query_inputs(nodes[1]).unwrap().size_queries_available);
+        assert_eq!(
+            engine.container_query_inputs(nodes[1]).unwrap().size_queries_available,
+            available
+        );
         let mut length = crate::css::style_compute::FfiLengthResolutionContext::default();
         engine.container_unit_bases(nodes[2], false).apply_to(&mut length);
-        assert_eq!(length.container_width_basis, 500.0);
+        assert_eq!(length.container_width_basis, if available { 200.0 } else { 500.0 });
     }
-}
-
-#[test]
-fn no_box_is_not_size_query_eligible() {
     for display in [
         crate::css::display::FfiDisplay::inline(),
         crate::css::display::FfiDisplay::block(),
@@ -424,6 +425,21 @@ fn no_box_is_not_size_query_eligible() {
         engine.container_unit_bases(nodes[2], false).apply_to(&mut length);
         assert_eq!(length.container_width_basis, 500.0);
     }
+    // https://drafts.csswg.org/css-contain-2/#containment-types
+    // NB: Containment does not apply to the boxes SVG lays out, so a foreignObject answers no size queries even with a
+    //     display that would otherwise allow them.
+    let (mut engine, nodes) = engine_with_containers();
+    publish_box(
+        &mut engine,
+        nodes[1],
+        bridge::ElementBoxKind::SvgForeignObject,
+        crate::css::display::FfiDisplay::block(),
+        crate::css::css_enums::appearance::AUTO,
+    );
+    assert!(!engine.container_query_inputs(nodes[1]).unwrap().size_queries_available);
+    let mut length = crate::css::style_compute::FfiLengthResolutionContext::default();
+    engine.container_unit_bases(nodes[2], false).apply_to(&mut length);
+    assert_eq!(length.container_width_basis, 500.0);
 }
 
 #[test]

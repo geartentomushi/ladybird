@@ -107,6 +107,8 @@ public:
 
         // https://html.spec.whatwg.org/multipage/iframe-embed-object.html#embed-task-source
         Embed,
+        // https://w3c.github.io/ServiceWorker/#dfn-handle-fetch-task-source
+        HandleFetch,
 
         // https://w3c.github.io/webcodecs/#codec-task-source
         Codec,

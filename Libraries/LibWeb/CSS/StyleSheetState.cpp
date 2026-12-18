@@ -16,7 +16,6 @@
 #include <LibWeb/CSS/FontFaceSet.h>
 #include <LibWeb/CSS/FontFaceState.h>
 #include <LibWeb/CSS/Parser/Parser.h>
-#include <LibWeb/CSS/SharedCompiledStyleSheet.h>
 #include <LibWeb/CSS/StyleComputer.h>
 #include <LibWeb/CSS/StyleEngineInput.h>
 #include <LibWeb/CSS/StyleScope.h>
@@ -120,11 +119,6 @@ StyleSheetState::StyleSheetState(RustRuleList rules, GC::Ptr<DOM::Document> docu
 }
 
 StyleSheetState::~StyleSheetState() = default;
-
-void StyleSheetState::set_shared_compiled_style_sheet(RefPtr<SharedCompiledStyleSheet> shared_compiled_style_sheet)
-{
-    m_shared_compiled_style_sheet = move(shared_compiled_style_sheet);
-}
 
 void StyleSheetState::disconnect_font_faces_in_rule(RustRule const& rule)
 {
@@ -230,8 +224,6 @@ void StyleSheetState::visit_edges(GC::Cell::Visitor& visitor)
     visitor.visit(m_rules.ptr());
     visitor.visit(m_parsing_document);
     visitor.visit(m_constructor_document);
-    if (m_shared_compiled_style_sheet)
-        m_shared_compiled_style_sheet->contents().visit_edges(visitor);
     for (auto const& import : m_imports)
         import.value->visit_edges(visitor);
     visitor.visit(m_owning_documents_or_shadow_roots);
@@ -394,10 +386,10 @@ void StyleSheetState::replace(Utf16String text, GC::Ref<WebIDL::Promise> promise
     //     sheet remembers the document whose realm created it.
     VERIFY(constructed());
     VERIFY(!disallow_modification());
-    auto& realm = HTML::relevant_realm(*constructor_document());
+    auto& settings_object = constructor_document()->relevant_settings_object();
     set_disallow_modification(true);
-    Platform::EventLoopPlugin::the().deferred_invoke(GC::create_function(realm.heap(), GC::captures(GC::Ref { cssom_sheet() }, realm, move(text), GC::Root(promise)), [](auto& sheet, auto& realm, auto& text, auto& promise) {
-        HTML::TemporaryExecutionContext execution_context { realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+    Platform::EventLoopPlugin::the().deferred_invoke(GC::create_function(settings_object.heap(), GC::captures(GC::Ref { cssom_sheet() }, settings_object, move(text), GC::Root(promise)), [](auto& sheet, auto& settings_object, auto& text, auto& promise) {
+        HTML::TemporaryExecutionContext execution_context { settings_object, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
         auto& state = sheet->state();
 
         // 1. Let rules be the result of running parse a stylesheet’s contents from text.
@@ -446,7 +438,9 @@ void StyleSheetState::for_each_effective_rule_data(TraversalOrder order, Functio
 void StyleSheetState::add_owning_document_or_shadow_root(DOM::Node& document_or_shadow_root)
 {
     VERIFY(document_or_shadow_root.is_document() || document_or_shadow_root.is_shadow_root());
-    auto had_document_owner = has_document_owner();
+    // NB: Only a document that becomes an owner asks whether one was, so a sheet's thousandth shadow root does not
+    //     walk the owners before it.
+    auto had_document_owner = document_or_shadow_root.is_document() && has_document_owner();
     m_owning_documents_or_shadow_roots.set(document_or_shadow_root);
     document_or_shadow_root.document().note_style_sheet_set_change();
 
@@ -514,8 +508,13 @@ void StyleSheetState::set_disabled(bool disabled)
 
     // A disabled sheet contributes nothing, so its declarations have to be taken back wherever they
     // were winning, and given back when it comes round again.
-    for (auto& owner : owning_documents_or_shadow_roots())
-        record_stylesheet_conditions(*this, *owner, !disabled && native_media_list().matches());
+    GC::RootVector<GC::Ref<DOM::Node>> owners;
+    for (auto const& owner : owning_documents_or_shadow_roots())
+        owners.append(*owner);
+    for (auto const& owner : owners) {
+        if (owning_documents_or_shadow_roots().contains(owner))
+            record_stylesheet_conditions(*this, owner, !disabled && native_media_list().matches());
+    }
 
     if (!disabled) {
         if (document) {
@@ -554,6 +553,7 @@ StyleRuleCache const& StyleSheetState::rule_cache()
 
 void StyleSheetState::invalidate_owners()
 {
+    NonnullRefPtr protector { *this };
     auto previously_matched = m_native_sheet.media_state();
     m_native_sheet.reset_media_state();
     m_rule_cache = nullptr;
@@ -646,8 +646,13 @@ Optional<::URL::URL> StyleSheetState::style_resource_base_url() const
 // `invalidate_owners` resets that baseline first and compares for itself.
 void StyleSheetState::record_conditions_for_owners()
 {
-    for (auto& owner : owning_documents_or_shadow_roots())
-        record_stylesheet_conditions(*this, *owner, native_media_list().matches() && !disabled());
+    GC::RootVector<GC::Ref<DOM::Node>> owners;
+    for (auto const& owner : owning_documents_or_shadow_roots())
+        owners.append(*owner);
+    for (auto const& owner : owners) {
+        if (owning_documents_or_shadow_roots().contains(owner))
+            record_stylesheet_conditions(*this, owner, native_media_list().matches() && !disabled());
+    }
 }
 
 bool StyleSheetState::evaluate_media_queries(DOM::Document const& document)
@@ -669,6 +674,7 @@ StyleSheetState::DocumentMediaState::~DocumentMediaState()
 
 bool StyleSheetState::evaluate_media_queries(DOM::Document const& document, Parser::ValueParserFFI::NativeStyleSheetMediaEvaluation& result)
 {
+    NonnullRefPtr protector { *this };
     auto& mutable_document = const_cast<DOM::Document&>(document);
     mutable_document.flush_deferred_style_change_event();
     m_document_media_states.remove_all_matching([](auto const& state) { return !state->document; });

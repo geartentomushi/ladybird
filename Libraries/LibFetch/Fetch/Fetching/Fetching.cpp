@@ -11,8 +11,10 @@
 
 #include <AK/Base64.h>
 #include <AK/Debug.h>
+#include <AK/Mutex.h>
 #include <AK/NeverDestroyed.h>
 #include <AK/QuickSort.h>
+#include <AK/Random.h>
 #include <AK/kmalloc.h>
 #include <LibFetch/ContentSecurityPolicy/FetchIntegration.h>
 #include <LibFetch/ContentSecurityPolicy/RequestViolation.h>
@@ -32,7 +34,6 @@
 #include <LibFetch/Fetch/Infrastructure/FetchParams.h>
 #include <LibFetch/Fetch/Infrastructure/FetchTimingInfo.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/CORS.h>
-#include <LibFetch/Fetch/Infrastructure/HTTP/MIME.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Requests.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibFetch/Fetch/Infrastructure/MimeTypeBlocking.h>
@@ -40,6 +41,7 @@
 #include <LibFetch/Fetch/Infrastructure/NoSniffBlocking.h>
 #include <LibFetch/Fetch/Infrastructure/PortBlocking.h>
 #include <LibFetch/Fetch/Infrastructure/PreflightCache.h>
+#include <LibFetch/Loader/ContentBlocker.h>
 #include <LibFetch/Loader/LoaderConfig.h>
 #include <LibFetch/MixedContent/AbstractOperations.h>
 #include <LibFetch/ReferrerPolicy/AbstractOperations.h>
@@ -52,7 +54,9 @@
 #include <LibRequests/Request.h>
 #include <LibRequests/RequestTimingInfo.h>
 #include <LibTextCodec/Encoder.h>
+#include <LibURL/ExtensionScheme.h>
 #include <LibWebCommon/Fetch/Infrastructure/DataURL.h>
+#include <LibWebCommon/Fetch/Infrastructure/HTTP/MIME.h>
 #include <LibWebCommon/Fetch/Infrastructure/HTTP/Statuses.h>
 #include <LibWebCommon/Fetch/Infrastructure/URL.h>
 #include <LibWebCommon/FileAPI/BlobURLStore.h>
@@ -197,9 +201,89 @@ Optional<Utf16String> determine_the_http_cache_partition(Infrastructure::Request
     return key->disk_cache_partition();
 }
 
+// The URLs whose responses the memory cache neither serves nor stores, as the embedder set them.
+struct URLsThatBypassHTTPMemoryCache {
+    AK_ALLOC_WITH_KMALLOC;
+
+    Mutex mutex;
+    Atomic<bool> has_urls { false };
+    RefPtr<URLSet const> urls;
+};
+
+static URLsThatBypassHTTPMemoryCache& urls_that_bypass_http_memory_cache()
+{
+    // NB: The agents of every thread ask.
+    static URLsThatBypassHTTPMemoryCache& bypass = *new URLsThatBypassHTTPMemoryCache;
+    return bypass;
+}
+
+static bool bypasses_http_memory_cache(URL::URL const& url)
+{
+    auto& bypass = urls_that_bypass_http_memory_cache();
+    if (!bypass.has_urls.load(AK::MemoryOrder::memory_order_acquire))
+        return false;
+    RefPtr<URLSet const> urls;
+    {
+        MutexLocker locker(bypass.mutex);
+        urls = bypass.urls;
+    }
+    return urls && urls->contains(url);
+}
+
+void set_urls_that_bypass_http_memory_cache(RefPtr<URLSet const> urls)
+{
+    auto& bypass = urls_that_bypass_http_memory_cache();
+    MutexLocker locker(bypass.mutex);
+    bypass.has_urls.store(urls, AK::MemoryOrder::memory_order_release);
+    bypass.urls = move(urls);
+}
+
+// The URLs whose responses a CORS request of the origin reads as if they were of its own origin, as the embedder set them.
+struct URLsReadableByOrigin {
+    AK_ALLOC_WITH_KMALLOC;
+
+    Mutex mutex;
+    Atomic<bool> has_urls { false };
+    Optional<URL::Origin> origin;
+    RefPtr<URLSet const> urls;
+};
+
+static URLsReadableByOrigin& urls_readable_by_origin()
+{
+    // NB: The agents of every thread ask.
+    static URLsReadableByOrigin& readable = *new URLsReadableByOrigin;
+    return readable;
+}
+
+static bool origin_may_read_url(URL::Origin const& origin, URL::URL const& url)
+{
+    auto& readable = urls_readable_by_origin();
+    if (!readable.has_urls.load(AK::MemoryOrder::memory_order_acquire))
+        return false;
+    RefPtr<URLSet const> urls;
+    {
+        MutexLocker locker(readable.mutex);
+        if (!readable.origin.has_value() || !readable.origin->is_same_origin(origin))
+            return false;
+        urls = readable.urls;
+    }
+    return urls && urls->contains(url);
+}
+
+void set_urls_readable_by_origin(URL::Origin const& origin, RefPtr<URLSet const> urls)
+{
+    auto& readable = urls_readable_by_origin();
+    MutexLocker locker(readable.mutex);
+    readable.has_urls.store(urls, AK::MemoryOrder::memory_order_release);
+    readable.origin = origin;
+    readable.urls = move(urls);
+}
+
 static RefPtr<Infrastructure::Response> select_response_from_cache(Utf16String const& http_cache, Infrastructure::Request const& request)
 {
     if (!g_http_memory_cache_enabled)
+        return {};
+    if (bypasses_http_memory_cache(request.current_url()))
         return {};
 
     // NB: A navigation's response comes from RequestServer, so that the UI process can take it from there. The UI
@@ -233,6 +317,8 @@ static RefPtr<HTTP::MemoryCache> store_response_in_cache(Utf16String const& http
     if (!g_http_memory_cache_enabled)
         return nullptr;
     if (request.cache_mode() == HTTP::CacheMode::NoStore)
+        return nullptr;
+    if (bypasses_http_memory_cache(request.current_url()))
         return nullptr;
 
     return HTTPCache::the().create_entry(http_cache, request, response);
@@ -400,8 +486,17 @@ static NonnullRefPtr<PendingResponse> get_response(Infrastructure::FetchParams c
     // AD-HOC: A bundled resource is same origin to the browser's own pages.
     auto is_bundled_resource_load = request->current_url().scheme() == "resource"sv && is_part_of_the_browser(request);
 
+    // AD-HOC: The embedder may let an origin read the responses of some HTTP(S) URLs of other origins, as if they were its
+    //         own, without CORS. Each redirect is checked again, and once one leaves those URLs, the request stays a
+    //         CORS request.
+    auto origin_may_read_current_url = origin && request->mode() == Infrastructure::Request::Mode::CORS
+        && request->response_tainting() == Infrastructure::Request::ResponseTainting::Basic
+        && Infrastructure::is_http_or_https_scheme(request->current_url().scheme())
+        && origin_may_read_url(*origin, request->current_url());
+
     if (
         (origin && request->current_url().origin().is_same_origin(*origin) && request->response_tainting() == Infrastructure::Request::ResponseTainting::Basic)
+        || origin_may_read_current_url
         || is_file_to_file_font_load
         || is_bundled_resource_load
         || request->current_url().scheme() == "data"sv
@@ -432,6 +527,14 @@ static NonnullRefPtr<PendingResponse> get_response(Infrastructure::FetchParams c
         request->set_response_tainting(Infrastructure::Request::ResponseTainting::Opaque);
 
         // 3. Return the result of running scheme fetch given fetchParams.
+        return scheme_fetch(fetch_params);
+    }
+
+    // INTEROP: The Hub process serves the process only those files of a WebExtension that it may load, which for a
+    //          process of web pages are those that the extension exposes to web pages. Those files are for web pages to
+    //          read, so a CORS request for one is answered as if its response allowed any origin.
+    if (request->mode() == Infrastructure::Request::Mode::CORS && URL::is_extension_scheme(request->current_url().scheme())) {
+        request->set_response_tainting(Infrastructure::Request::ResponseTainting::CORS);
         return scheme_fetch(fetch_params);
     }
 
@@ -1172,6 +1275,11 @@ NonnullRefPtr<PendingResponse> scheme_fetch(Infrastructure::FetchParams const& f
 
         return nonstandard_resource_loader_file_or_http_network_fetch(fetch_params);
     }
+    // AD-HOC: The Hub process serves the files of WebExtensions, and decides which of them the requesting process may
+    //         load. It fails a request for one it may not load as it fails one for a file that does not exist.
+    else if (URL::is_extension_scheme(request->current_url().scheme())) {
+        return nonstandard_resource_loader_file_or_http_network_fetch(fetch_params);
+    }
     // -> HTTP(S) scheme
     else if (Infrastructure::is_http_or_https_scheme(request->current_url().scheme())) {
         // Return the result of running HTTP fetch given fetchParams.
@@ -1185,32 +1293,75 @@ NonnullRefPtr<PendingResponse> scheme_fetch(Infrastructure::FetchParams const& f
     return PendingResponse::create(fetch_params, Infrastructure::Response::network_error(move(message)));
 }
 
-// https://fetch.spec.whatwg.org/#concept-http-fetch
-static NonnullRefPtr<PendingResponse> wait_for_service_worker(Infrastructure::FetchParams const& fetch_params, NonnullRefPtr<Infrastructure::Request> request_for_service_worker, HighResolutionTime::DOMHighResTimeStamp service_worker_start_time, MakeCORSPreflight make_cors_preflight)
+// https://w3c.github.io/ServiceWorker/#on-fetch-request-algorithm
+// NB: The steps of Handle Fetch that return null without a service worker registration. The agent that started the
+//     fetch runs the others.
+static bool handle_fetch_returns_null_without_a_registration(Infrastructure::Request const& request)
 {
-    auto pending_response = PendingResponse::create(fetch_params);
-    auto& engine_record = *fetch_params.engine_record();
-    if (engine_record.is_stopped()) {
-        pending_response->resolve(Infrastructure::Response::network_error("Fetch was stopped before a service worker handled it"_string));
-        return pending_response;
+    using Destination = Infrastructure::Request::Destination;
+
+    // 7. Assert: request's destination is not "serviceworker".
+    // AD-HOC: A link element whose rel is "modulepreload" and whose as is "serviceworker" fetches a request with this
+    //         destination, which no service worker handles.
+    if (request.destination() == Destination::ServiceWorker)
+        return true;
+
+    // 8. If request's destination is either "embed" or "object", then:
+    if (request.destination() == Destination::Embed || request.destination() == Destination::Object) {
+        // 1. Return null.
+        return true;
     }
 
-    engine_record.wait_for_service_worker([fetch_params = NonnullRefPtr { fetch_params }, service_worker_start_time, make_cors_preflight, pending_response](RefPtr<Infrastructure::Response> response) {
-        if (response)
-            fetch_params->set_service_worker_response(response.release_nonnull(), service_worker_start_time);
-        else
-            fetch_params->set_has_service_worker_to_handle_fetch(false);
-        http_fetch(*fetch_params, make_cors_preflight)->when_loaded([pending_response](NonnullRefPtr<Infrastructure::Response> response) {
-            pending_response->resolve(move(response));
-        });
-    });
-    // AD-HOC: A fetch event exposes the current hop as its request's associated URL,
-    // while the URL list remains available to redirects and request security checks.
-    request_for_service_worker->set_associated_url_to_current_url();
-    engine_record.event_sink().handle_event(Engine::Event::HandleFetch { move(request_for_service_worker) });
-    return pending_response;
+    // 9. Else if request is a non-subresource request, then:
+    if (request.is_non_subresource_request()) {
+        auto const& reserved_client = request.reserved_client_snapshot();
+
+        // 1. If reservedClient is not null and is an environment settings object, then:
+        if (reserved_client && reserved_client->kind.has<Infrastructure::SettingsObjectContext>()) {
+            // 1. If reservedClient is not a secure context, return null.
+            if (reserved_client->is_secure_context == Infrastructure::ReservedClientContext::IsSecureContext::No)
+                return true;
+        }
+        // 2. Else:
+        else {
+            // 1. If request's url is not a potentially trustworthy URL, return null.
+            // AD-HOC: This is the request's current URL, so that a registration can match the URL a redirect leads to.
+            if (SecureContexts::is_url_potentially_trustworthy(request.current_url()) != SecureContexts::Trustworthiness::PotentiallyTrustworthy)
+                return true;
+        }
+
+        // 3. If request is a navigation request and the navigation triggering it was initiated with a shift+reload or
+        //    equivalent, return null.
+        // AD-HOC: This is a navigation with the "reload" cache mode, which the navigations of child navigables have too
+        //         while a document that was reloaded so loads.
+        //         https://github.com/w3c/ServiceWorker/issues/952
+        if (request.is_navigation_request() && request.cache_mode() == HTTP::CacheMode::Reload)
+            return true;
+
+        // 4. Assert reservedClient is not null.
+        // AD-HOC: A request with no reserved client has no client to match a registration for. A report's request is
+        //         one.
+        // FIXME: So is the request of a module script that a module worker's script imports, which the worker's own
+        //        active service worker should handle.
+        return !reserved_client;
+    }
+
+    // 10. Else if request is a subresource request, then:
+    if (request.is_subresource_request()) {
+        // 1. If client's active service worker is non-null, set registration to client's active service worker's
+        //    containing service worker registration.
+        // 2. Else, return null.
+        auto const& client = request.client_snapshot();
+        return !client || !client->active_service_worker.has_value();
+    }
+
+    // AD-HOC: A request that is neither has no registration.
+    return true;
 }
 
+static NonnullRefPtr<PendingResponse> http_fetch_after_handle_fetch(Infrastructure::FetchParams const&, MakeCORSPreflight, RefPtr<Infrastructure::Response> response, RefPtr<Infrastructure::Response> internal_response);
+
+// https://fetch.spec.whatwg.org/#concept-http-fetch
 NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fetch_params, MakeCORSPreflight make_cors_preflight)
 {
     dbgln_if(WEB_FETCH_DEBUG, "Fetch: Running 'HTTP fetch' with: fetch_params @ {}, make_cors_preflight = {}",
@@ -1220,72 +1371,97 @@ NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fet
     auto request = fetch_params.request();
 
     // 2. Let response and internalResponse be null.
-    RefPtr<Infrastructure::Response> response;
-    RefPtr<Infrastructure::Response> internal_response;
+    // NB: http_fetch_after_handle_fetch() takes them.
 
     // 3. If request’s service-workers mode is "all", then:
-    if (request->service_workers_mode() == Infrastructure::Request::ServiceWorkersMode::All) {
+    // OPTIMIZATION: Not for a request that handle fetch returns null for whatever the service worker registrations are.
+    auto* engine_record = fetch_params.engine_record();
+    if (request->service_workers_mode() == Infrastructure::Request::ServiceWorkersMode::All
+        && engine_record && !engine_record->is_stopped()
+        && !handle_fetch_returns_null_without_a_registration(*request)) {
+        // 1. Let requestForServiceWorker be a clone of request.
+        auto request_for_service_worker = request->clone();
+
+        // 2. If requestForServiceWorker’s body is non-null, then:
+        if (!request_for_service_worker->body().has<Empty>()) {
+            // FIXME: 1. Let transformStream be a new TransformStream.
+            // FIXME: 2. Let transformAlgorithm given chunk be these steps:
+            // FIXME: 3. Set up transformStream with transformAlgorithm set to transformAlgorithm.
+            // FIXME: 4. Set requestForServiceWorker’s body’s stream to the result of requestForServiceWorker’s body’s stream
+            //           piped through transformStream.
+        }
+
         // 3. Let serviceWorkerStartTime be the coarsened shared current time given fetchParams’s cross-origin isolated
         //    capability.
         auto service_worker_start_time = HighResolutionTime::coarsened_shared_current_time(fetch_params.cross_origin_isolated_capability());
 
-        // 4. Set response to the result of invoking handle fetch for requestForServiceWorker, with fetchParams’s
+        // 4. Let fetchResponse be the result of invoking handle fetch for requestForServiceWorker, with fetchParams’s
         //    controller and fetchParams’s cross-origin isolated capability.
-        // AD-HOC: The agent that started the fetch runs handle fetch, since only it knows the active service worker of
-        //         request's client. HTTP fetch waits for its answer, then runs again with the service worker's
-        //         response, or without the service worker if it gave no response.
-        if (auto service_worker_response = fetch_params.take_service_worker_response()) {
-            response = move(service_worker_response);
-            service_worker_start_time = fetch_params.service_worker_start_time();
-            response->unsafe_response()->set_is_service_worker_response();
-            response->set_timing_allow_passed(false);
-            // AD-HOC: The outer fetch must not report whether the service worker's fetch used its HTTP cache.
-            response->set_cache_state({});
-        } else if (fetch_params.has_service_worker_to_handle_fetch()) {
-            // 1. Let requestForServiceWorker be a clone of request.
-            // 2. If requestForServiceWorker’s body is non-null, pipe its stream through a transform stream.
-            // AD-HOC: The body has a reusable source, so the service worker creates its own stream from it.
-            return wait_for_service_worker(fetch_params, request->clone(), service_worker_start_time, make_cors_preflight);
-        }
+        // NB: The agent that started the fetch runs handle fetch, and resolves the wait with what it returns.
+        request_for_service_worker->set_associated_url_to_current_url();
+        auto returned_pending_response = PendingResponse::create(fetch_params);
+        engine_record->wait_for_handle_fetch(fetch_params, move(request_for_service_worker), [fetch_params = NonnullRefPtr { fetch_params }, make_cors_preflight, request, service_worker_start_time, returned_pending_response](RefPtr<Infrastructure::Response> response) {
+            RefPtr<Infrastructure::Response> internal_response;
 
-        // 5. If response is non-null, then:
-        if (response) {
-            // 1. Set fetchParams’s timing info’s final service worker start time to serviceWorkerStartTime.
-            fetch_params.timing_info()->set_final_service_worker_start_time(service_worker_start_time);
+            // 5. If fetchResponse is a response:
+            if (response) {
+                // 1. Set response to fetchResponse.
+                // 2. Set fetchParams’s timing info’s final service worker start time to serviceWorkerStartTime.
+                fetch_params->timing_info()->set_final_service_worker_start_time(service_worker_start_time);
 
-            // 2. If request’s body is non-null, then cancel request’s body with undefined.
-            if (!request->body().has<Empty>()) {
-                // FIXME: Implement cancelling streams
+                // FIXME: 3. Set fetchParams’s timing info’s service worker timing info to response’s service worker
+                //           timing info.
+
+                // 4. If request’s body is non-null, then cancel request’s body’s stream with undefined.
+                if (!request->body().has<Empty>()) {
+                    // FIXME: Implement cancelling streams
+                }
+
+                // 5. Set internalResponse to response, if response is not a filtered response; otherwise to response’s
+                //    internal response.
+                internal_response = response->unsafe_response();
+
+                // 6. Run the WebDriver BiDi response started steps with request and response.
+                // NB: Main fetch runs them for the response that it hands over.
+
+                // 7. If one of the following is true
+                if (
+                    // - response’s type is "error"
+                    response->type() == Infrastructure::Response::Type::Error
+                    // - request’s mode is "same-origin" and response’s type is "cors"
+                    || (request->mode() == Infrastructure::Request::Mode::SameOrigin && response->type() == Infrastructure::Response::Type::CORS)
+                    // - request’s mode is not "no-cors" and response’s type is "opaque"
+                    || (request->mode() != Infrastructure::Request::Mode::NoCORS && response->type() == Infrastructure::Response::Type::Opaque)
+                    // - request’s redirect mode is not "manual" and response’s type is "opaqueredirect"
+                    || (request->redirect_mode() != Infrastructure::Request::RedirectMode::Manual && response->type() == Infrastructure::Response::Type::OpaqueRedirect)
+                    // - request’s redirect mode is not "follow" and response’s URL list has more than one item.
+                    || (request->redirect_mode() != Infrastructure::Request::RedirectMode::Follow && response->url_list().size() > 1)) {
+                    // then return a network error.
+                    fetch_params->discard_response_body(*internal_response);
+                    returned_pending_response->resolve(Infrastructure::Response::network_error("Invalid request/response state combination"_string));
+                    return;
+                }
+                internal_response->set_is_service_worker_response();
+                if (request->is_navigation_request() && response->type() != Infrastructure::Response::Type::OpaqueRedirect)
+                    response->set_url_list({ request->current_url() });
             }
+            // FIXME: 6. Otherwise, if fetchResponse is a service worker timing info, then set fetchParams’s timing
+            //           info’s service worker timing info to fetchResponse.
 
-            // 3. Set internalResponse to response, if response is not a filtered response; otherwise to response’s
-            //    internal response.
-            internal_response = !is<Infrastructure::FilteredResponse>(*response)
-                ? NonnullRefPtr { *response }
-                : static_cast<Infrastructure::FilteredResponse&>(*response).internal_response();
-
-            // 4. If one of the following is true
-            if (
-                // - response’s type is "error"
-                response->type() == Infrastructure::Response::Type::Error
-                // - request’s mode is "same-origin" and response’s type is "cors"
-                || (request->mode() == Infrastructure::Request::Mode::SameOrigin && response->type() == Infrastructure::Response::Type::CORS)
-                // - request’s mode is not "no-cors" and response’s type is "opaque"
-                || (request->mode() != Infrastructure::Request::Mode::NoCORS && response->type() == Infrastructure::Response::Type::Opaque)
-                // - request’s redirect mode is not "manual" and response’s type is "opaqueredirect"
-                || (request->redirect_mode() != Infrastructure::Request::RedirectMode::Manual && response->type() == Infrastructure::Response::Type::OpaqueRedirect)
-                // - request’s redirect mode is not "follow" and response’s URL list has more than one item.
-                || (request->redirect_mode() != Infrastructure::Request::RedirectMode::Follow && response->url_list().size() > 1)) {
-                // then return a network error.
-                return PendingResponse::create(fetch_params, Infrastructure::Response::network_error("Invalid request/response state combination"_string));
-            }
-
-            // AD-HOC: A document a service worker's response creates has the URL the navigation asked for, not that of
-            //         the request the worker made for the response, as other browsers and WPT have it.
-            if (request->is_navigation_request() && response->type() != Infrastructure::Response::Type::OpaqueRedirect)
-                response->set_url_list({ request->current_url() });
-        }
+            http_fetch_after_handle_fetch(*fetch_params, make_cors_preflight, move(response), move(internal_response))->when_loaded([returned_pending_response](NonnullRefPtr<Infrastructure::Response> response) {
+                returned_pending_response->resolve(move(response));
+            });
+        });
+        return returned_pending_response;
     }
+
+    return http_fetch_after_handle_fetch(fetch_params, make_cors_preflight, nullptr, nullptr);
+}
+
+// https://fetch.spec.whatwg.org/#concept-http-fetch
+static NonnullRefPtr<PendingResponse> http_fetch_after_handle_fetch(Infrastructure::FetchParams const& fetch_params, MakeCORSPreflight make_cors_preflight, RefPtr<Infrastructure::Response> response, RefPtr<Infrastructure::Response> internal_response)
+{
+    auto request = fetch_params.request();
 
     RefPtr<PendingResponse> pending_actual_response;
 
@@ -1423,10 +1599,9 @@ NonnullRefPtr<PendingResponse> http_fetch(Infrastructure::FetchParams const& fet
                 //    to run HTTP-redirect fetch given fetchParams and response.
                 // NB: The agent sets the steps when main fetch hands the redirect over, with the response the
                 //     fetch's engine record keeps for the handover.
-                // AD-HOC: Only a navigation takes the redirect over, and only its fetch holds a lease on the response's
-                //         body. A script's fetch of a request in "navigate" mode, as a service worker does with
-                //         fetch(event.request), gets an opaque-redirect filtered response, as in Chrome and Firefox.
-                if (request->mode() == Infrastructure::Request::Mode::Navigate && fetch_params->has_response_body_transfer_lease()) {
+                // AD-HOC: Only the fetch of a navigation itself processes the next manual redirect. A service worker's
+                //         `fetch(event.request)` and a navigation preload get an opaque-redirect filtered response.
+                if (request->mode() == Infrastructure::Request::Mode::Navigate && fetch_params->caller_processes_manual_redirects()) {
                     // AD-HOC: The WebDriver BiDi response completed steps run here for a navigation's redirect, before
                     //         main fetch hands it over, as only a navigation's final response reports them later.
                     report_response_completed(fetch_params, *internal_response);
@@ -1485,9 +1660,7 @@ RedirectHopPreparation prepare_redirect_hop(Infrastructure::FetchParams const& f
 
     // 2. Let internalResponse be response, if response is not a filtered response; otherwise response’s internal
     //    response.
-    auto internal_response = !is<Infrastructure::FilteredResponse>(response)
-        ? NonnullRefPtr<Infrastructure::Response const> { response }
-        : static_cast<Infrastructure::FilteredResponse const&>(response).internal_response();
+    auto internal_response = response.unsafe_response();
 
     // 3. Let locationURL be internalResponse’s location URL given request’s current URL’s fragment.
     auto location_url_or_error = internal_response->location_url(request->current_url().fragment());
@@ -1500,8 +1673,11 @@ RedirectHopPreparation prepare_redirect_hop(Infrastructure::FetchParams const& f
     //         This response will be discarded in favor of either a network error or the redirect response, so
     //         release its lease and stop the request if it is still active. A manual redirect's response is
     //         discarded when the agent answers the redirect.
+    // NB: The body of a redirect that has a location URL is stopped as the redirect is followed, so that the network
+    //     process learns that the request ended in a redirect rather than in a stop. A redirect that a check below
+    //     fails is followed no further.
     if (request->redirect_mode() != Infrastructure::Request::RedirectMode::Manual)
-        fetch_params.discard_response_body(*internal_response);
+        fetch_params.discard_response_body(*internal_response, location_url_or_error.is_error() ? Engine::BodyStopReason::Stopped : Engine::BodyStopReason::RedirectIsFollowed);
 
     // 5. If locationURL is failure, then return a network error.
     if (location_url_or_error.is_error())
@@ -1510,7 +1686,9 @@ RedirectHopPreparation prepare_redirect_hop(Infrastructure::FetchParams const& f
     auto location_url = location_url_or_error.release_value().release_value();
 
     // 6. If locationURL’s scheme is not an HTTP(S) scheme, then return a network error.
-    if (!Infrastructure::is_http_or_https_scheme(location_url.scheme()))
+    // AD-HOC: A webRequest listener of a WebExtension may redirect a request to a web-accessible file of its extension.
+    //         A page may load such a file anyway, and the Hub serves the file only to a process that may load it.
+    if (!Infrastructure::is_http_or_https_scheme(location_url.scheme()) && !URL::is_extension_scheme(location_url.scheme()))
         return Infrastructure::Response::network_error("Request redirect URL must have HTTP or HTTPS scheme"_string);
 
     // 7. If request’s redirect count is 20, then return a network error.
@@ -1731,8 +1909,15 @@ static void process_http_network_or_cache_response(Infrastructure::FetchParams c
             //           respectively, in request’s window.
             // FIXME: 3. Set the username given request’s current URL and username.
             // FIXME: 4. Set the password given request’s current URL and password.
+            // INTEROP: With no prompt, a request that is not a navigation gets the 401 response, as it does in other
+            //          browsers when the end user cancels the prompt. A navigation still fails, so that no document
+            //          loads from the response that the end user was never asked about.
+            if (!request->is_navigation_request()) {
+                returned_pending_response->resolve(*response);
+                return;
+            }
             fetch_params.discard_response_body(*response);
-            dbgln("Fetch: Username/password prompt is not implemented. Aborting the request.");
+            dbgln("Fetch: Username/password prompt is not implemented. Aborting the navigation.");
             returned_pending_response->resolve(Infrastructure::Response::aborted_network_error());
             return;
         }
@@ -1814,6 +1999,11 @@ NonnullRefPtr<PendingResponse> http_network_or_cache_fetch(Infrastructure::Fetch
 
     // 1. Let request be fetchParams’s request.
     auto request = fetch_params.request();
+
+    // NB: The request goes on with the same ID after a redirect, which it follows as the same request. The clones of the
+    //     request that go out have it too.
+    while (request->redirect_chain_id() == 0)
+        request->set_redirect_chain_id(get_random<u64>());
 
     // AD-HOC: Fetch has no step that runs the WebDriver BiDi cache behavior steps, so they run here. Their "bypass",
     //         which network.setCacheBehavior leaves to the implementation, sets the request's cache mode to "no-store".
@@ -2325,6 +2515,8 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
 
     Engine::NetworkLoadRequest load_request { move(load_request_headers) };
     load_request.set_url(request->current_url());
+    if (auto const& url_list = request->url_list(); request->redirect_count() > 0 && url_list.size() >= 2)
+        load_request.set_url_that_redirected(url_list[url_list.size() - 2]);
     load_request.set_originating_page_id(fetch_params.originating_page_id());
     load_request.set_method(request->method());
     load_request.set_cache_mode(request->cache_mode());
@@ -2337,12 +2529,25 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
     load_request.set_is_navigation_request(request->is_navigation_request());
     load_request.set_priority(request->priority());
     load_request.set_source_url(content_blocker_source_url_for_request(*request));
+    // INTEROP: Extensions do not see CORS preflights, as other browsers show them none by default. Their listeners
+    //          decide on the request that the preflight is for.
+    // NB: No page may set the Access-Control-Request-Method header, so only a preflight has it.
+    bool is_cors_preflight = request->method() == "OPTIONS"sv && request->header_list()->contains("Access-Control-Request-Method"sv);
+    if (!is_cors_preflight) {
+        load_request.set_web_request_type(ContentBlocker::web_request_type_from_fetch_metadata(request->destination(), request->initiator_type(), request->mode()));
+        load_request.set_redirect_chain_id(request->redirect_chain_id());
+    }
+    // NB: The document of a navigation is the one that started it, not the one that it navigates to.
+    if (auto const& client = request->client_snapshot())
+        load_request.set_web_request_document_url(client->content_blocker_source_url);
     load_request.set_network_isolation_key(Infrastructure::determine_the_network_partition_key(*request));
 
     if (auto const& reserved_client = request->reserved_client_snapshot())
         load_request.set_top_level_creation_url(reserved_client->environment.top_level_creation_url);
     else if (auto const& client = request->client_snapshot())
         load_request.set_top_level_creation_url(client->environment.top_level_creation_url);
+    if (auto const& client = request->client_snapshot())
+        load_request.set_client_document_id(client->document_id);
 
     if (auto const* body = request->body().get_pointer<Infrastructure::FetchBody>()) {
         if (auto const& source = body->source(); source.has_value())
@@ -2907,21 +3112,23 @@ void set_sec_fetch_site_header(Infrastructure::Request& request)
         VERIFY(request.origin().has<URL::Origin>());
         auto const& request_origin = request.origin().get<URL::Origin>();
 
-        for (auto const& url : request.url_list_including_earlier_hops()) {
+        // AD-HOC: The URLs of the request's redirect chain come before them.
+        request.for_each_url_from_redirect_chain_on([&](URL::URL const& url) {
             // 1. If url is same origin with r’s origin, continue.
             if (url.origin().is_same_origin(request_origin))
-                continue;
+                return IterationDecision::Continue;
 
             // 2. Set header’s value to cross-site.
             value = "cross-site"sv;
 
             // 3. If r’s origin is not same site with url’s origin, then break.
             if (!request_origin.is_same_site(url.origin()))
-                break;
+                return IterationDecision::Break;
 
             // 4. Set header’s value to same-site.
             value = "same-site"sv;
-        }
+            return IterationDecision::Continue;
+        });
     }
 
     // 6. Set a structured field value `Sec-Fetch-Site`/header in r’s header list.

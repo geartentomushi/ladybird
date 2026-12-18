@@ -24,7 +24,7 @@ void web_locks_queue_notices_task(void (*steps)());
 u64 web_rust_web_locks_agent_id();
 void web_rust_web_locks_terminate_remaining_locks_and_requests_of_agent(u64 agent_id);
 void web_rust_web_locks_terminate_remaining_locks_and_requests_of_client(HTML::EnvironmentSettingsObject*);
-void web_rust_web_locks_migrate_client_id(JS::VM*, HTML::EnvironmentSettingsObject*, ReadonlyBytes);
+void web_rust_web_locks_migrate_client_id(HTML::EnvironmentSettingsObject*, ReadonlyBytes);
 }
 
 // https://w3c.github.io/web-locks/#lock-task-queue
@@ -49,9 +49,8 @@ void web_locks_queue_task(HTML::EnvironmentSettingsObject* settings_object, GC::
 
 void web_locks_queue_callback_task(WebIDL::CallbackType* callback, GC::Cell* cell, void (*steps)(void*))
 {
-    auto& callback_context = callback->callback_context;
-    HTML::queue_global_task(HTML::Task::Source::WebLocks, *callback_context, GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *callback }, GC::Ref { *cell }, steps), [](auto& callback, auto& cell, auto& steps) {
-        HTML::TemporaryExecutionContext execution_context { callback->callback_context, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+    HTML::queue_global_task(HTML::Task::Source::WebLocks, callback->callback_context(), GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *callback }, GC::Ref { *cell }, steps), [](auto& callback, auto& cell, auto& steps) {
+        HTML::TemporaryExecutionContext execution_context { callback->callback_context(), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
         steps(cell.ptr());
     }));
 }
@@ -76,7 +75,7 @@ void terminate_remaining_locks_and_requests(u64 lock_agent_id)
 
 void migrate_client_id(HTML::EnvironmentSettingsObject& environment, HTML::EnvironmentId const& id)
 {
-    web_rust_web_locks_migrate_client_id(&environment.realm().vm(), &environment, id.to_string().bytes());
+    web_rust_web_locks_migrate_client_id(&environment, id.to_string().bytes());
 }
 
 void run_unloading_cleanup_steps(DOM::Document& document)

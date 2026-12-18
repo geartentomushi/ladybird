@@ -10,6 +10,7 @@ use crate::css::media_list::MediaList;
 use crate::css::parser::query_parser::{FfiMediaEnvironment, MediaEnvironment};
 use crate::css::rule::read::{NativeRuleView, RuleRef};
 use crate::css::rule::{FfiRuleTraversalOrder, NativeRuleList, NativeRuleType};
+use crate::css::style::shared_sheets::SharedCompiledSheet;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -64,6 +65,22 @@ pub extern "C" fn rust_media_evaluation_state_free(state: OwnedBox<NativeMediaEv
     drop(state);
 }
 
+pub(crate) enum RuleSheet<'a> {
+    Own(&'a NativeStyleSheet),
+    Shared(Rc<SharedCompiledSheet>),
+}
+
+impl std::ops::Deref for RuleSheet<'_> {
+    type Target = NativeStyleSheet;
+
+    fn deref(&self) -> &NativeStyleSheet {
+        match self {
+            Self::Own(sheet) => sheet,
+            Self::Shared(shared) => shared.contents(),
+        }
+    }
+}
+
 // Document-local state. The rule and media owners retain their immutable parsed data separately,
 // so CSSOM edits detach that data without changing another sheet or the worker's parsed result.
 pub struct NativeStyleSheet {
@@ -73,9 +90,28 @@ pub struct NativeStyleSheet {
     flags: Cell<u8>,
     media_state: Cell<NativeStyleSheetMediaState>,
     imports: RefCell<HashMap<u64, Rc<NativeStyleSheet>>>,
+    shared_compiled: Cell<Option<Rc<SharedCompiledSheet>>>,
 }
 
 impl NativeStyleSheet {
+    pub(crate) fn shared_compiled(&self) -> Option<Rc<SharedCompiledSheet>> {
+        let shared = self.shared_compiled.take();
+        self.shared_compiled.set(shared.clone());
+        shared
+    }
+
+    pub(crate) fn set_shared_compiled(&self, shared: Option<Rc<SharedCompiledSheet>>) {
+        self.shared_compiled.set(shared);
+    }
+
+    /// The sheet whose rules the document compiled for this one: the contents of the program it shares, or itself.
+    pub(crate) fn rule_sheet(&self) -> RuleSheet<'_> {
+        match self.shared_compiled() {
+            Some(shared) => RuleSheet::Shared(shared),
+            None => RuleSheet::Own(self),
+        }
+    }
+
     /// Attach a loaded sheet to the import rule `rule_identity` names, or remove the edge when
     /// the rule is detached. The imported sheet must not transitively import this one.
     pub(crate) fn set_import(&self, rule_identity: u64, imported: Option<Rc<NativeStyleSheet>>) {
@@ -97,7 +133,6 @@ impl NativeStyleSheet {
         &self.rules
     }
 
-    #[cfg(test)]
     pub(crate) fn shared_rules(&self) -> &Rc<NativeRuleList> {
         &self.rules
     }
@@ -339,6 +374,15 @@ impl NativeStyleSheet {
             }
             prefix.truncate(prefix_length);
         }
+        // An import can introduce layers even without a layer name of its own. Once CSSOM
+        // exposes or edits a rule, shared_contents() no longer vouches for the whole tree.
+        if self
+            .rules
+            .shared_contents()
+            .is_some_and(|sheet| !sheet.has_layer_or_import_rules)
+        {
+            return;
+        }
         if self.flags.get() & NativeStyleSheetFlag::Disabled as u8 == 0 && self.media.matches() {
             let _ = self.rules.visit_rules(&mut |rule| {
                 visit(self, rule, prefix, visit_name);
@@ -416,6 +460,7 @@ impl NativeStyleSheet {
             flags: Cell::new(NativeStyleSheetFlag::OriginClean as u8),
             media_state: Cell::new(NativeStyleSheetMediaState::Unevaluated),
             imports: RefCell::default(),
+            shared_compiled: Cell::new(None),
         })
     }
 }
@@ -537,28 +582,46 @@ pub extern "C" fn rust_style_sheet_evaluate_media_queries(
     result
 }
 
-/// Queue inherited condition gates for the document engine.
+/// Queue inherited condition gates for the document engine, and, where `gates_non_author_sheet`, whether the conditions of
+/// the sheet, a user-agent or user sheet, hold.
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_style_sheet_publish_conditions(
     sheet: &NativeStyleSheet,
     host: &crate::render_state::DocumentHost,
     environment: FfiMediaEnvironment<'_>,
+    gates_non_author_sheet: bool,
 ) {
     let mut conditions = Vec::new();
     sheet.visit_conditions(environment.borrow(), true, &mut |identity, holds| {
         conditions.push((identity, holds));
     });
     write_rule_conditions(host, conditions);
+    if gates_non_author_sheet {
+        let conditions_hold = sheet.flags.get() & NativeStyleSheetFlag::Disabled as u8 == 0 && sheet.media.matches();
+        crate::css::style::non_author_sheets::set_conditions_hold(host, sheet.identity, conditions_hold);
+    }
 }
 
-/// Queue the rules of a user agent sheet a document just attached whose conditions do not hold in it: those of the
-/// others hold in a document until it hears otherwise.
+/// Adds a sheet to the document's style engine standing for `sheet`, a user agent sheet the process published, attaches
+/// it to the document before the sheet number `successor`, and answers the number the host gave it. The rules whose
+/// conditions do not hold in the document are queued as such: those of the others hold until it hears otherwise.
 #[unsafe(no_mangle)]
-pub extern "C" fn rust_style_sheet_publish_failing_conditions(
+pub extern "C" fn rust_user_agent_style_sheet_attach(
     sheet: &NativeStyleSheet,
     host: &crate::render_state::DocumentHost,
+    successor: u32,
     environment: FfiMediaEnvironment<'_>,
-) {
+) -> u32 {
+    let sheet_id = crate::css::style::rule_writes::add_user_agent_sheet(host, sheet.identity);
+    // SAFETY: The host is live and on its thread.
+    unsafe {
+        crate::css::style::boundary::attach_sheet(
+            host,
+            sheet_id,
+            crate::css::style::tree::TreeScopeID::DOCUMENT.0,
+            successor,
+        );
+    }
     let mut conditions = Vec::new();
     sheet.visit_conditions(environment.borrow(), true, &mut |identity, holds| {
         if !holds {
@@ -566,6 +629,7 @@ pub extern "C" fn rust_style_sheet_publish_failing_conditions(
         }
     });
     write_rule_conditions(host, conditions);
+    sheet_id
 }
 
 /// Have the process build the user agent index of the documents deciding with `sheet` alone, as `environment` says its
@@ -605,7 +669,7 @@ pub extern "C" fn rust_style_release_shaped_texts() {
 }
 
 /// Writes whether the conditions of each rule hold, for the rules the engine has.
-fn write_rule_conditions(host: &crate::render_state::DocumentHost, conditions: Vec<(u64, bool)>) {
+pub(crate) fn write_rule_conditions(host: &crate::render_state::DocumentHost, conditions: Vec<(u64, bool)>) {
     if conditions.is_empty() {
         return;
     }
@@ -616,7 +680,9 @@ fn write_rule_conditions(host: &crate::render_state::DocumentHost, conditions: V
 
 // Keep first-seen sibling order and emit descendants before their parent, including the
 // implicit outer layer. Names remain UTF-16 and each distinct qualified name is copied once.
-fn cascade_layer_order<'a>(sheets: impl IntoIterator<Item = &'a NativeStyleSheet>) -> Vec<Vec<u16>> {
+fn cascade_layer_order<S: std::ops::Deref<Target = NativeStyleSheet>>(
+    sheets: impl IntoIterator<Item = S>,
+) -> Vec<Vec<u16>> {
     let mut names = HashMap::<Vec<u16>, usize>::new();
     let mut children = vec![Vec::<usize>::new()];
     let mut prefix = Vec::new();
@@ -771,13 +837,19 @@ pub unsafe extern "C" fn rust_style_sheet_publish_layer_order(
     } else {
         unsafe { ak::slice_from_raw_parts(sheets, count) }
     };
-    let names = cascade_layer_order(sheets.iter().map(|&sheet| unsafe { &*sheet }));
+    let names = cascade_layer_order(sheets.iter().map(|&sheet| unsafe { &*sheet }.rule_sheet()));
     let has_layers = names.len() > 1;
     // Unlayered attachment needs no topology transaction, but removing the last named layer
     // must clear the engine's old ranks.
     if has_layers || previously_had_layers {
         unsafe { prepare(context) };
         host.write_rules(crate::css::style::rule_writes::RuleWrite::LayerOrder { tree_scope, names });
+        // NB: A @position-try name with rules in several layers resolves by the layer order, which a media query can
+        //     move without any rule moving.
+        crate::layout::layout_changes::queue(
+            host,
+            crate::layout::layout_changes::LayoutChange::RelayoutBoxesWithPositionOptions,
+        );
     }
     has_layers
 }
@@ -855,7 +927,7 @@ mod tests {
         let first = sheet(&parsed);
         let shared = sheet(&parsed);
         let child = sheet(&parse("@layer 子.葉, 子.先;"));
-        let import = crate::css::rule::rust_rule_list_identity_at(&first.rules, 0);
+        let import = crate::css::rule::rule_list_identity_at(&first.rules, 0);
         first.imports.borrow_mut().insert(import, child);
         let other = sheet(&parse("@layer 別.中, 外.後, 最後;"));
         let owners = crate::css::rule::RULE_OWNER_ALLOCATIONS.get();
@@ -878,7 +950,7 @@ mod tests {
             .map(|name| name.encode_utf16().collect::<Vec<_>>())
         );
         assert_eq!(crate::css::rule::RULE_OWNER_ALLOCATIONS.get(), owners);
-        assert_eq!(cascade_layer_order([]), [Vec::<u16>::new()]);
+        assert_eq!(cascade_layer_order::<&NativeStyleSheet>([]), [Vec::<u16>::new()]);
         set_media(&first, "not all");
         assert_eq!(cascade_layer_order([first.as_ref()]), [Vec::<u16>::new()]);
     }
@@ -938,6 +1010,24 @@ mod tests {
                 .map(|name| name.encode_utf16().collect::<Vec<_>>())
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn layer_names_follow_edits_to_initially_unlayered_sheets() {
+        let parsed = parse(".item { color: green }");
+        assert!(!parsed.has_layer_or_import_rules);
+        let first = sheet(&parsed);
+        let second = sheet(&parsed);
+        assert_layers(&first, &[]);
+        let layer = sheet(&parse("@layer added;"));
+        first.rules.insert(0, layer.rules.rule_at(0));
+        assert_layers(&first, &["根.added"]);
+        assert_layers(&second, &[]);
+        first.rules.remove(0);
+        assert_layers(&first, &[]);
+
+        assert!(parse("@media all { @layer nested; }").has_layer_or_import_rules);
+        assert!(parse("@import 'other.css';").has_layer_or_import_rules);
     }
 
     #[test]

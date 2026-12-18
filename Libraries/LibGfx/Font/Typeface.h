@@ -18,6 +18,7 @@
 #include <LibCore/AnonymousBuffer.h>
 #include <LibCore/MappedFile.h>
 #include <LibGfx/Font/FaceDescription.h>
+#include <LibGfx/Font/FontPalette.h>
 #include <LibGfx/Font/FontVariationSettings.h>
 #include <LibGfx/Forward.h>
 #include <LibGfx/RasterizerData.h>
@@ -106,53 +107,14 @@ struct FontSynthesisRequest {
     bool allows_small_caps { true };
 };
 
-struct FontMetricOverrides {
-    Optional<float> ascent {};
-    Optional<float> descent {};
-    Optional<float> line_gap {};
+// https://drafts.csswg.org/css-fonts-4/#font-metrics-override-desc
+// The ascent, descent and line gap that an @font-face rule gives its face, as fractions of the font's size.
+struct FontMetricsOverrides {
+    Optional<float> ascent;
+    Optional<float> descent;
+    Optional<float> line_gap;
 
-    bool operator==(FontMetricOverrides const& other) const
-    {
-        return bits(ascent) == bits(other.ascent)
-            && bits(descent) == bits(other.descent)
-            && bits(line_gap) == bits(other.line_gap);
-    }
-
-    unsigned hash() const
-    {
-        return pair_int_hash(pair_int_hash(bits(ascent).value_or(0), bits(descent).value_or(0)), bits(line_gap).value_or(0));
-    }
-
-private:
-    static Optional<u32> bits(Optional<float> value)
-    {
-        if (value.has_value())
-            return bit_cast<u32>(*value);
-        return {};
-    }
-};
-
-struct FontPalette {
-    struct Override {
-        u16 index;
-        u32 color;
-
-        bool operator==(Override const&) const = default;
-    };
-
-    u16 index { 0 };
-    Vector<Override> overrides;
-
-    bool operator==(FontPalette const&) const = default;
-    bool is_default() const { return index == 0 && overrides.is_empty(); }
-
-    unsigned hash() const
-    {
-        unsigned hash = index;
-        for (auto const& entry : overrides)
-            hash = pair_int_hash(hash, pair_int_hash(entry.index, entry.color));
-        return hash;
-    }
+    bool operator==(FontMetricsOverrides const&) const = default;
 };
 
 struct FontCacheKey {
@@ -160,22 +122,16 @@ struct FontCacheKey {
     Vector<FontVariationAxis> axes;
     Gfx::ShapeFeatures shape_features;
     FontSynthesis synthesis;
-    FontMetricOverrides metric_overrides;
+    FontMetricsOverrides metrics_overrides;
     FontPalette palette;
 
     // Sizes and values compare by their bits, as the hash reads them, so that a key with NaN finds itself.
     bool operator==(FontCacheKey const& other) const
     {
-        return matches(other, other.palette);
-    }
-
-    bool matches(FontCacheKey const& other, FontPalette const& other_palette) const
-    {
         if (bit_cast<u32>(point_size) != bit_cast<u32>(other.point_size) || axes.size() != other.axes.size() || shape_features != other.shape_features
             || synthesis.bold != other.synthesis.bold || bit_cast<u32>(synthesis.oblique_angle) != bit_cast<u32>(other.synthesis.oblique_angle)
             || synthesis.small_caps != other.synthesis.small_caps || synthesis.case_language != other.synthesis.case_language
-            || synthesis.allows_small_caps != other.synthesis.allows_small_caps
-            || metric_overrides != other.metric_overrides || palette != other_palette)
+            || synthesis.allows_small_caps != other.synthesis.allows_small_caps || metrics_overrides != other.metrics_overrides || palette != other.palette)
             return false;
         for (size_t index = 0; index < axes.size(); ++index) {
             if (axes[index].tag != other.axes[index].tag || bit_cast<u32>(axes[index].value) != bit_cast<u32>(other.axes[index].value))
@@ -186,18 +142,15 @@ struct FontCacheKey {
 
     unsigned hash() const
     {
-        return hash_with_palette(palette);
-    }
-
-    unsigned hash_with_palette(FontPalette const& lookup_palette) const
-    {
         auto h = pair_int_hash(bit_cast<u32>(point_size), axes.size());
         for (auto const& axis : axes)
             h = pair_int_hash(h, pair_int_hash(axis.tag.to_u32(), bit_cast<u32>(axis.value)));
         h = pair_int_hash(h, Traits<Gfx::ShapeFeatures>::hash(shape_features));
         h = pair_int_hash(h, pair_int_hash(synthesis.bold | (to_underlying(synthesis.small_caps) << 1) | (synthesis.allows_small_caps << 3) | (to_underlying(synthesis.case_language) << 4), bit_cast<u32>(synthesis.oblique_angle)));
-        h = pair_int_hash(h, metric_overrides.hash());
-        return pair_int_hash(h, lookup_palette.hash());
+        for (auto override : { metrics_overrides.ascent, metrics_overrides.descent, metrics_overrides.line_gap })
+            h = pair_int_hash(h, override.has_value() ? (*override == 0 ? 0u : bit_cast<u32>(*override)) : 0xffffffffu);
+        h = pair_int_hash(h, palette.hash());
+        return h;
     }
 };
 
@@ -242,9 +195,19 @@ public:
     RefPtr<FontDataBacking> font_data_backing() const { return m_font_data; }
     u32 collection_index() const { return m_ttc_index; }
 
-    [[nodiscard]] NonnullRefPtr<Font> font(float point_size, FontVariationSettings const& variations = {}, Gfx::ShapeFeatures const& shape_features = {}, FontSynthesis synthesis = {}, FontMetricOverrides = {}, FontPalette const& = {}) const;
+    [[nodiscard]] NonnullRefPtr<Font> font(float point_size, FontVariationSettings const& variations = {}, Gfx::ShapeFeatures const& shape_features = {}, FontSynthesis synthesis = {}, FontMetricsOverrides const& metrics_overrides = {}, FontPalette palette = {}) const;
     // A font that measures and shapes text like font() but draws nothing. Each call makes a new font.
-    [[nodiscard]] NonnullRefPtr<Font> invisible_font(float point_size, FontVariationSettings const& variations = {}, Gfx::ShapeFeatures const& shape_features = {}, FontSynthesis synthesis = {}, FontMetricOverrides = {}) const;
+    [[nodiscard]] NonnullRefPtr<Font> invisible_font(float point_size, FontVariationSettings const& variations = {}, Gfx::ShapeFeatures const& shape_features = {}, FontSynthesis synthesis = {}, FontMetricsOverrides const& metrics_overrides = {}, FontPalette palette = {}) const;
+
+    // https://learn.microsoft.com/en-us/typography/opentype/spec/cpal
+    // How many palettes the face's CPAL table has, and the first of them that is usable with a light or a dark
+    // background, if any.
+    u16 color_palette_count() const;
+    enum class PaletteBackground : u8 {
+        Light,
+        Dark,
+    };
+    Optional<u16> color_palette_usable_with(PaletteBackground) const;
 
     void set_system_font_identifier(SystemFontIdentifier identifier) { m_system_font_identifier = identifier; }
     Optional<SystemFontIdentifier> system_font_identifier() const { return m_system_font_identifier; }

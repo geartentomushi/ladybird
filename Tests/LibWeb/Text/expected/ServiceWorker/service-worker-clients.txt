@@ -8,6 +8,8 @@ lookup: true
 workers: true
 controlled: true
 missing: true
+get() returns a new object: true
+clients is the same object each time: true
 reply source: true
 reply origin: true
 nested destination: nested reply

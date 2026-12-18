@@ -51,6 +51,8 @@
                         workers: !workers.some(client => client.id === parent.id),
                         controlled: controlled.some(client => client.id === child.id) && !controlled.some(client => client.id === parent.id),
                         missing: missing === undefined,
+                        "get() returns a new object": lookup !== event.source,
+                        "clients is the same object each time": self.clients === self.clients,
                     });
                     child.postMessage("nested reply");
                 })());

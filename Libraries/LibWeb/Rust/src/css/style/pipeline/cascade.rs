@@ -124,6 +124,9 @@ pub(super) struct Cascade {
     /// The scope the winning `animation-name` was declared in, where the `@keyframes` it names
     /// are looked for first.
     pub(super) animation_name_scope: DeclarationScope,
+    /// The tree scope of the style sheet the winning `position-try-fallbacks` was declared in, where the
+    /// `@position-try` rules it names are looked for first, or none where no style sheet declared it.
+    pub(super) position_try_fallbacks_scope: Option<TreeScopeID>,
     pub(super) statistics: CascadeCounters,
     /// The declarations a cascade of an element's own declarations alone takes in place of its
     /// node's.
@@ -131,6 +134,7 @@ pub(super) struct Cascade {
 }
 
 impl Cascade {
+    /// The scopes the winning `animation-name` and `position-try-fallbacks` were declared in.
     /// The best declaration of the longhand in `slot` offered so far, which `decided` says there is.
     fn best(&self, slot: usize) -> &Candidate {
         assert!(
@@ -156,6 +160,7 @@ impl Cascade {
             backed_kind: u8::MAX,
             pseudo_kind: u8::MAX,
             animation_name_scope: DeclarationScope::Unscoped,
+            position_try_fallbacks_scope: None,
             statistics: CascadeCounters::default(),
             declared_only: None,
         }
@@ -266,6 +271,7 @@ impl Cascade {
         self.reverting_names.clear();
         self.blocks.clear();
         self.animation_name_scope = DeclarationScope::Unscoped;
+        self.position_try_fallbacks_scope = None;
 
         // Matches are in index order, so a rule's entries for one target are adjacent among the
         // target's; its greatest specificity decides for the rule.
@@ -436,10 +442,15 @@ impl Cascade {
                 if declaration.property() == ANIMATION_NAME {
                     self.animation_name_scope = declaration_scope(entries, entry, scope);
                 }
+                if declaration.property() == POSITION_TRY_FALLBACKS {
+                    self.position_try_fallbacks_scope = style_sheet_scope(entries, entry, scope);
+                }
                 self.winners.push(Winner {
                     property: declaration.property(),
                     important: declaration.important(),
-                    position_try_scope: position_try_scope(declaration.property(), entry, scope, state, node),
+                    position_try_scope: (declaration.property() == POSITION_TRY_FALLBACKS)
+                        .then(|| style_sheet_scope(entries, entry, scope))
+                        .flatten(),
                     source,
                     index,
                 });
@@ -588,17 +599,26 @@ impl Cascade {
             let best = self.best(animation_name_slot);
             self.animation_name_scope = declaration_scope(&index.entries, best.entry, best.scope);
         }
+        let position_try_fallbacks_slot = usize::from(POSITION_TRY_FALLBACKS - FIRST_LONGHAND_PROPERTY_ID);
+        if self.decided[position_try_fallbacks_slot / 64] & (1_u64 << (position_try_fallbacks_slot % 64)) != 0 {
+            let best = self.best(position_try_fallbacks_slot);
+            self.position_try_fallbacks_scope = style_sheet_scope(&index.entries, best.entry, best.scope);
+        }
         let mut winners: SmallVec<[Candidate; 16]> =
             self.offered.iter().map(|&slot| *self.best(usize::from(slot))).collect();
         // Highest priority first, and a block's later declarations before its earlier ones, as the
         // ordered cascade has them.
         winners.sort_unstable_by(|a, b| b.priority.cmp(&a.priority).then(b.index.cmp(&a.index)));
-        self.winners.extend(winners.iter().map(|candidate| Winner {
-            property: candidate.property,
-            important: candidate.important,
-            position_try_scope: position_try_scope(candidate.property, candidate.entry, candidate.scope, state, node),
-            source: candidate.source,
-            index: candidate.index,
+        self.winners.extend(winners.iter().map(|candidate| {
+            Winner {
+                property: candidate.property,
+                important: candidate.important,
+                position_try_scope: (candidate.property == POSITION_TRY_FALLBACKS)
+                    .then(|| style_sheet_scope(&index.entries, candidate.entry, candidate.scope))
+                    .flatten(),
+                source: candidate.source,
+                index: candidate.index,
+            }
         }));
         self.statistics.winners += self.winners.len() as u64;
     }
@@ -637,7 +657,10 @@ impl Cascade {
                         Winner {
                             property: declarations[at].property(),
                             important,
-                            position_try_scope: position_try_scope(property, entry, scope, state, node),
+                            position_try_scope: (property == POSITION_TRY_FALLBACKS
+                                && entry != u32::MAX
+                                && priority.cascade_origin() == CascadeOrigin::Author)
+                                .then_some(scope),
                             source,
                             index: at,
                         },
@@ -776,17 +799,16 @@ pub(super) fn declaration_scope(
     }
 }
 
-fn position_try_scope(
-    property: u16,
+/// https://drafts.csswg.org/css-shadow-1/#tree-scoped-name
+/// The tree scope of the author style sheet the declaration of `entry` comes from, whose tree-scoped names it refers
+/// to, or none for a declaration of another origin or of the element itself.
+pub(super) fn style_sheet_scope(
+    entries: &super::rules::IndexEntries,
     entry: u32,
     scope: TreeScopeID,
-    state: &RetainedState,
-    node: StyleNodeID,
 ) -> Option<TreeScopeID> {
-    (property == POSITION_TRY_FALLBACKS).then(|| match entry {
-        u32::MAX => state.projection.tree_scope(node),
-        _ => scope,
-    })
+    let view = entries.try_view(entry as usize)?;
+    (entries.placement_of(view).origin == CascadeOrigin::Author).then_some(scope)
 }
 
 /// The last cascade of one element, which a winner of `revert` or `revert-layer`, declared or

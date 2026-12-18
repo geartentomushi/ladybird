@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use crate::css::color_resolution::EMPTY_INPUT;
 use crate::css::css_enums::{
     keyword, keyword_from_ascii_case_insensitive, keyword_to_counter_style_name_keyword,
     keyword_to_counter_style_system, keyword_to_page_size,
@@ -16,7 +17,7 @@ use crate::css::parser::arbitrary_substitution::{
 };
 use crate::css::parser::color_parser::parse_color_value;
 use crate::css::parser::component_value::{ComponentValue, consume_a_list_of_component_values};
-use crate::css::parser::fonts_parser::{parse_font_descriptor, parse_font_family, parse_font_style_descriptor};
+use crate::css::parser::fonts_parser::{parse_font_descriptor, parse_font_style_descriptor};
 use crate::css::parser::token_stream::TokenStream;
 use crate::css::parser::value_parser::{
     FfiValueParsingContext, FfiValueParsingContextKind, FontDescriptorKind, NumericRange, ParseContext, ParseOutcome,
@@ -27,9 +28,7 @@ use crate::css::property_metadata::property_id;
 use crate::css::style_compute::FfiLengthResolutionContext;
 use crate::css::style_value::CounterStyleSystemPayload;
 use crate::css::style_value::StyleValueBox;
-use crate::css::style_value::{
-    CssString, RetainedStyleValueData, StyleValueData, value_depends_on_color_scheme, value_depends_on_current_color,
-};
+use crate::css::style_value::{CssString, RetainedStyleValueData, StyleValueData};
 use crate::css::style_value_arc::StyleValueArc;
 use crate::css::value_codes::VALUE_TYPE_PERCENTAGE;
 use std::ffi::c_void;
@@ -147,33 +146,6 @@ fn parse_integer_symbol_pair(context: &ParseContext, values: &[ComponentValue]) 
         }
     }
     None
-}
-
-fn parse_palette_color_overrides(context: &ParseContext, values: &[ComponentValue]) -> Option<StyleValueData> {
-    fn contains_contrast_color(value: &StyleValueData) -> bool {
-        let mut found = matches!(value, StyleValueData::ContrastColor { .. });
-        value.for_each_child(&mut |child| found = found || contains_contrast_color(child));
-        found
-    }
-
-    let mut overrides = Vec::new();
-    for pair in values.split(ComponentValue::is_comma) {
-        let mut stream = TokenStream::new(pair);
-        stream.discard_whitespace();
-        let (_, index) =
-            parse_integer_component(context, stream.consume_a_token(), NumericRange::new(0.0, f64::INFINITY))?;
-        let color = parse_color_value(context, property_id::COLOR, &mut stream, false)?;
-        stream.discard_whitespace();
-        if !stream.is_empty()
-            || value_depends_on_color_scheme(&color)
-            || value_depends_on_current_color(&color)
-            || contains_contrast_color(&color)
-        {
-            return None;
-        }
-        overrides.push(value_list(vec![index, color], 0, false));
-    }
-    Some(value_list(overrides, 1, true))
 }
 
 fn parse_counter_style_system(context: &ParseContext, values: &[ComponentValue]) -> Option<StyleValueData> {
@@ -346,16 +318,51 @@ fn parse_value_type(
                 _ => None,
             }
         }
-        DescriptorValueType::FamilyNameList => parse_font_family(context, values, false),
-        DescriptorValueType::NonNegativeInteger => Some(
-            parse_integer_component(
-                context,
-                single_non_whitespace(values)?,
-                NumericRange::new(0.0, f64::INFINITY),
-            )?
-            .1,
-        ),
-        DescriptorValueType::PaletteColorOverrides => parse_palette_color_overrides(context, values),
+        DescriptorValueType::FamilyNames => {
+            let names = values
+                .split(ComponentValue::is_comma)
+                .map(
+                    |name| match parse_font_descriptor(context, FontDescriptorKind::FamilyName, name) {
+                        ParseOutcome::Parsed(value) => Some(StyleValueArc::unwrap_or_clone(value)),
+                        _ => None,
+                    },
+                )
+                .collect::<Option<Vec<_>>>()?;
+            (!names.is_empty()).then(|| value_list(names, 1, true))
+        }
+        DescriptorValueType::NonNegativeInteger => parse_integer_component(
+            context,
+            single_non_whitespace(values)?,
+            NumericRange::new(0.0, f64::INFINITY),
+        )
+        .map(|(_, value)| value),
+        // https://drafts.csswg.org/css-fonts-4/#descdef-font-palette-values-override-colors
+        DescriptorValueType::OverrideColors => {
+            let mut overrides = Vec::new();
+            for entry in values.split(ComponentValue::is_comma) {
+                let mut stream = TokenStream::new(entry);
+                stream.discard_whitespace();
+                let index = parse_integer_from_stream(
+                    context,
+                    property_id::CUSTOM,
+                    &mut stream,
+                    NumericRange::new(0.0, f64::INFINITY),
+                )?;
+                let color = parse_color_value(context, property_id::CUSTOM, &mut stream, false)?;
+                stream.discard_whitespace();
+                // NB: The grammar takes an <absolute-color-base>, which resolves without an element: no currentcolor, and
+                //     nothing that depends on the color scheme, such as a system color or light-dark().
+                if !stream.is_empty()
+                    || crate::css::style_value::value_depends_on_current_color(&color)
+                    || crate::css::style_value::value_depends_on_color_scheme(&color)
+                    || crate::css::color_resolution::to_color(&color, &EMPTY_INPUT).is_none()
+                {
+                    return None;
+                }
+                overrides.push(value_list(vec![index, color], 0, false));
+            }
+            (!overrides.is_empty()).then(|| value_list(overrides, 1, true))
+        }
         DescriptorValueType::FontSrcList => {
             match parse_font_descriptor(context, FontDescriptorKind::SourceList, values) {
                 ParseOutcome::Parsed(value) => Some(StyleValueArc::unwrap_or_clone(value)),
@@ -467,20 +474,15 @@ fn parse_value_type(
             }
         }
         DescriptorValueType::FontStyleRange => parse_font_style_descriptor(context, values),
-        DescriptorValueType::FontWeightAbsolutePair | DescriptorValueType::FontWidthPair => {
+        DescriptorValueType::FontWeightAbsolutePair => {
             let values = non_whitespace(values);
             if !(1..=2).contains(&values.len()) {
                 return None;
             }
-            let property = if value_type == DescriptorValueType::FontWidthPair {
-                property_id::FONT_WIDTH
-            } else {
-                property_id::FONT_WEIGHT
-            };
-            let mut parsed = values
+            let parsed = values
                 .iter()
                 .map(
-                    |value| match parse_css_value(context, property, std::slice::from_ref(value)) {
+                    |value| match parse_css_value(context, property_id::FONT_WEIGHT, std::slice::from_ref(value)) {
                         ParseOutcome::Parsed(value)
                             if !is_css_wide_keyword(&value)
                                 && !matches!(
@@ -496,8 +498,27 @@ fn parse_value_type(
                     },
                 )
                 .collect::<Option<Vec<_>>>()?;
-            if property == property_id::FONT_WIDTH && parsed.len() == 1 {
-                parsed.pop()
+            Some(value_list(parsed, 0, false))
+        }
+        DescriptorValueType::FontWidthPair => {
+            let values = non_whitespace(values);
+            if !(1..=2).contains(&values.len()) {
+                return None;
+            }
+            let parsed = values
+                .iter()
+                .map(
+                    |value| match parse_css_value(context, property_id::FONT_WIDTH, std::slice::from_ref(value)) {
+                        ParseOutcome::Parsed(value) if !is_css_wide_keyword(&value) => {
+                            Some(StyleValueArc::unwrap_or_clone(value))
+                        }
+                        _ => None,
+                    },
+                )
+                .collect::<Option<Vec<_>>>()?;
+            // NB: One width keeps the shape of the value the descriptor had before it took ranges.
+            if parsed.len() == 1 {
+                parsed.into_iter().next()
             } else {
                 Some(value_list(parsed, 0, false))
             }

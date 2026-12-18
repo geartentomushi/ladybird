@@ -12,10 +12,13 @@ use core::ptr::NonNull;
 use ak::Utf16String;
 use libjs_rust::api::{Gc, Realm, Trace, Vm};
 
+use crate::bindings::WebIdlResult;
+use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
+use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
 use crate::bindings::event_target::CppEvent;
 use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::lent_string::LentUtf16FlyString;
-use crate::bindings::{CallContext, WebIdlResult};
+use crate::bindings::world::BrandedCallContext;
 use crate::dom::event::EventInit;
 
 /// The dictionary ContentVisibilityAutoStateChangeEventInit of CSS/ContentVisibilityAutoStateChangeEvent.idl.
@@ -58,7 +61,7 @@ impl ContentVisibilityAutoStateChangeEvent {
     }
 
     pub(crate) fn construct(
-        cx: &mut CallContext,
+        cx: &BrandedCallContext<'_>,
         r#type: Utf16String,
         event_init_dict: ContentVisibilityAutoStateChangeEventInit,
     ) -> WebIdlResult<Ref<ContentVisibilityAutoStateChangeEvent>> {
@@ -76,7 +79,7 @@ impl ContentVisibilityAutoStateChangeEvent {
     }
 
     // https://drafts.csswg.org/css-contain-2/#dom-contentvisibilityautostatechangeevent-skipped
-    pub(crate) fn skipped(&self, _: &mut CallContext) -> WebIdlResult<bool> {
+    pub(crate) fn skipped(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<bool> {
         Ok(self.skipped)
     }
 }
@@ -84,8 +87,7 @@ impl ContentVisibilityAutoStateChangeEvent {
 /// The Event of a new trusted ContentVisibilityAutoStateChangeEvent in the realm, for the implementation to fire.
 #[unsafe(no_mangle)]
 pub extern "C" fn web_rust_content_visibility_auto_state_change_event_create(
-    vm: &Vm,
-    realm: Gc<Realm>,
+    settings: &LentCppCell<cpp_class::EnvironmentSettingsObject>,
     r#type: LentUtf16FlyString<'_>,
     bubbles: bool,
     cancelable: bool,
@@ -98,6 +100,8 @@ pub extern "C" fn web_rust_content_visibility_auto_state_change_event_create(
         composed,
     };
     let r#type: Utf16String = r#type.to_utf16_fly_string().into();
-    let event = ContentVisibilityAutoStateChangeEvent::create(vm, realm, &r#type, &event_init, skipped);
+    let realm = CppEnvironmentSettingsObject::from_lent(settings).realm();
+    let event =
+        ContentVisibilityAutoStateChangeEvent::create(Vm::of_this_thread(), realm, &r#type, &event_init, skipped);
     event.event().as_ptr()
 }

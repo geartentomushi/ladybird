@@ -16,6 +16,7 @@ use crate::utf16::Utf16View;
 
 use super::context::Generator;
 use super::stream::Exit;
+use super::stream::OpenIterator;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum YieldBehavior {
@@ -25,7 +26,7 @@ enum YieldBehavior {
 }
 
 /// Where code goes on after a yield: `resumed` with the completion still in the accumulator, and `received` once
-/// the completion registers hold it and its fields.
+/// the completion registers hold its fields.
 #[derive(Clone, Copy)]
 struct YieldContinuation {
     resumed: Label,
@@ -43,17 +44,16 @@ impl YieldContinuation {
     fn bind(self, generator: &mut Generator<'_>, received: CompletionRegisters) {
         // NB: Only a sync generator resumes at `resumed`. An async one reads the completion while unwrapping it.
         if !generator.is_in_async_generator_function() {
-            generator.bind_reachable_label(self.resumed);
+            generator.bind_label(self.resumed);
             received.receive(generator);
         }
-        generator.bind_reachable_label(self.received);
+        generator.bind_label(self.received);
     }
 }
 
 /// The registers that hold a completion that a suspended function was resumed with, and its fields.
 #[derive(Clone, Copy)]
 pub(super) struct CompletionRegisters {
-    pub(super) completion: Operand,
     pub(super) completion_type: Operand,
     pub(super) value: Operand,
 }
@@ -62,7 +62,6 @@ impl CompletionRegisters {
     /// The caller's held-register region owns these registers across suspension and resumption.
     pub(super) fn allocate(generator: &mut Generator<'_>) -> Self {
         Self {
-            completion: generator.held_register(),
             completion_type: generator.held_register(),
             value: generator.held_register(),
         }
@@ -88,15 +87,10 @@ impl CompletionRegisters {
 
     /// Takes the completion that the function was resumed with from the accumulator.
     fn receive(self, generator: &mut Generator<'_>) {
-        generator.emit_mov(self.completion, Operand::register(Register::ACCUMULATOR));
-        self.read_fields(generator);
-    }
-
-    fn read_fields(self, generator: &mut Generator<'_>) {
         generator.put(op::GetCompletionFields {
             type_dst: self.completion_type,
             value_dst: self.value,
-            completion: self.completion,
+            completion: Operand::register(Register::ACCUMULATOR),
         });
     }
 }
@@ -126,6 +120,10 @@ pub(super) fn generate_yield_of_value(
     is_yield_from: bool,
     received: CompletionRegisters,
 ) -> Operand {
+    // NB: Binding the labels that a yield goes on at would make the code after an unreachable one reachable.
+    if generator.is_stream_dead() {
+        return received.value;
+    }
     if is_yield_from {
         return generate_yield_from(generator, value, received);
     }
@@ -152,16 +150,16 @@ pub(super) fn generate_yield_of_value(
     let throw_value_block = generator.new_label();
     let return_value_block = generator.new_label();
 
-    generator.bind_reachable_label(throw_cont);
+    generator.bind_label(throw_cont);
     received.jump_if_type(generator, CompletionType::Throw, throw_value_block, return_value_block);
 
-    generator.bind_reachable_label(throw_value_block);
+    generator.bind_label(throw_value_block);
     generator.put(op::Throw { src: received.value });
 
-    generator.bind_reachable_label(return_value_block);
+    generator.bind_label(return_value_block);
     generator.emit_exit(Exit::Return, received.value);
 
-    generator.bind_reachable_label(normal_block);
+    generator.bind_label(normal_block);
     received.value
 }
 
@@ -172,7 +170,7 @@ fn generate_await_completion(generator: &mut Generator<'_>, argument: Operand, r
         continuation_label: continuation,
         argument,
     });
-    generator.bind_reachable_label(continuation);
+    generator.bind_label(continuation);
 
     received.receive(generator);
 }
@@ -183,16 +181,19 @@ pub(super) fn generate_await_with_completions(
     argument: Operand,
     received: CompletionRegisters,
 ) -> Operand {
+    if generator.is_stream_dead() {
+        return received.value;
+    }
     generate_await_completion(generator, argument, received);
 
     let normal_block = generator.new_label();
     let throw_block = generator.new_label();
     received.jump_if_type(generator, CompletionType::Normal, normal_block, throw_block);
 
-    generator.bind_reachable_label(throw_block);
+    generator.bind_label(throw_block);
     generator.put(op::Throw { src: received.value });
 
-    generator.bind_reachable_label(normal_block);
+    generator.bind_label(normal_block);
     received.value
 }
 
@@ -230,32 +231,21 @@ fn generate_yield_from(generator: &mut Generator<'_>, value: Operand, received: 
     });
 
     // 6. Let received be NormalCompletion(undefined).
-    let normal_const = generator.add_constant_number(f64::from(CompletionType::Normal as u8));
-    generator.emit_mov(received.completion_type, normal_const);
+    // NB: The first iteration of the loop is known to take the normal branch, so received.[[Type]] is only read once
+    //     the generator is resumed.
     let undef = generator.add_constant_undefined();
     generator.emit_mov(received.value, undef);
 
     // 7. Repeat,
-    let loop_block = generator.new_label();
     let continuation = YieldContinuation::new(generator);
     let loop_end_block = generator.new_label();
-    generator.put(op::Jump { target: loop_block });
-    generator.bind_reachable_label(loop_block);
-
-    // Branch on received.[[Type]].
     let type_is_normal_block = generator.new_label();
     let is_type_throw_block = generator.new_label();
-    received.jump_if_type(
-        generator,
-        CompletionType::Normal,
-        type_is_normal_block,
-        is_type_throw_block,
-    );
 
     // =========================================================================
     // a. If received.[[Type]] is normal, then
     // =========================================================================
-    generator.bind_reachable_label(type_is_normal_block);
+    generator.bind_label(type_is_normal_block);
     // NB: Each branch ends by yielding, throwing or leaving the loop, so the registers that it holds do not outlive it.
     let branch_registers = generator.hold_registers();
 
@@ -270,6 +260,9 @@ fn generate_yield_from(generator: &mut Generator<'_>, value: Operand, received: 
         arguments: &[received.value],
     });
 
+    let inner_result_received_block = generator.new_label();
+    generator.bind_label(inner_result_received_block);
+
     // ii. If _generatorKind_ is ~async~, set _innerResult_ to ? Await(_innerResult_).
     if is_async {
         let awaited = generate_await_with_completions(generator, inner_result, received);
@@ -283,17 +276,14 @@ fn generate_yield_from(generator: &mut Generator<'_>, value: Operand, received: 
     emit_get_by_known_name(generator, done, inner_result, utf16!("done").into());
 
     // v. If _done_ is *true*, then return ? IteratorValue(_innerResult_).
-    let type_is_normal_done_block = generator.new_label();
-    let type_is_normal_not_done_block = generator.new_label();
-    generator.emit_jump_if(done, type_is_normal_done_block, type_is_normal_not_done_block);
-
-    generator.bind_reachable_label(type_is_normal_done_block);
+    let inner_result_not_done_block = generator.new_label();
+    generator.jump_unless(done, inner_result_not_done_block);
     emit_get_by_known_name(generator, return_value, inner_result, utf16!("value").into());
-    generator.put(op::Jump { target: loop_end_block });
+    generator.jump(loop_end_block);
 
     // vi. If _generatorKind_ is ~async~, set _received_ to Completion(AsyncGeneratorYield(? IteratorValue(_innerResult_))).
     // vii. Else, set _received_ to Completion(GeneratorYield(_innerResult_)).
-    generator.bind_reachable_label(type_is_normal_not_done_block);
+    generator.bind_label(inner_result_not_done_block);
     {
         let (yield_value, yield_behavior) = if is_async {
             let current_value = generator.held_register();
@@ -310,6 +300,7 @@ fn generate_yield_from(generator: &mut Generator<'_>, value: Operand, received: 
     // =========================================================================
     // b. Else if received.[[Type]] is throw, then
     // =========================================================================
+    // NB: The end of the loop is what gets here.
     generator.bind_reachable_label(is_type_throw_block);
     let type_is_throw_block = generator.new_label();
     let type_is_return_block = generator.new_label();
@@ -320,7 +311,7 @@ fn generate_yield_from(generator: &mut Generator<'_>, value: Operand, received: 
         type_is_return_block,
     );
 
-    generator.bind_reachable_label(type_is_throw_block);
+    generator.bind_label(type_is_throw_block);
     let branch_registers = generator.hold_registers();
 
     // i. Let _throw_ be ? GetMethod(_iterator_, *"throw"*).
@@ -343,7 +334,7 @@ fn generate_yield_from(generator: &mut Generator<'_>, value: Operand, received: 
         false_target: throw_method_defined_block,
     });
 
-    generator.bind_reachable_label(throw_method_defined_block);
+    generator.bind_label(throw_method_defined_block);
 
     // 1. Let _innerResult_ be ? Call(_throw_, _iterator_, « _received_.[[Value]] »).
     let call_feedback = generator.next_call_feedback();
@@ -356,95 +347,23 @@ fn generate_yield_from(generator: &mut Generator<'_>, value: Operand, received: 
         arguments: &[received.value],
     });
 
-    // 2. If _generatorKind_ is ~async~, set _innerResult_ to ? Await(_innerResult_).
-    if is_async {
-        let awaited = generate_await_with_completions(generator, inner_result, received);
-        generator.emit_mov(inner_result, awaited);
-    }
-
-    // 4. If _innerResult_ is not an Object, throw a *TypeError* exception.
-    generator.put(op::ThrowIfNotObject { src: inner_result });
-
-    // 5. Let _done_ be ? IteratorComplete(_innerResult_).
-    emit_get_by_known_name(generator, done, inner_result, utf16!("done").into());
-
-    // 6. If _done_ is *true*, return ? IteratorValue(_innerResult_).
-    let type_is_throw_done_block = generator.new_label();
-    let type_is_throw_not_done_block = generator.new_label();
-    generator.emit_jump_if(done, type_is_throw_done_block, type_is_throw_not_done_block);
-
-    generator.bind_reachable_label(type_is_throw_done_block);
-    emit_get_by_known_name(generator, return_value, inner_result, utf16!("value").into());
-    generator.put(op::Jump { target: loop_end_block });
-
-    // 7. If _generatorKind_ is ~async~, set _received_ to Completion(AsyncGeneratorYield(? IteratorValue(_innerResult_))).
-    // 8. Else, set _received_ to Completion(GeneratorYield(_innerResult_)).
-    generator.bind_reachable_label(type_is_throw_not_done_block);
-    {
-        let (yield_value, yield_behavior) = if is_async {
-            let current_value = generator.held_register();
-            emit_get_by_known_name(generator, current_value, inner_result, utf16!("value").into());
-            (current_value, YieldBehavior::Normal)
-        } else {
-            (inner_result, YieldBehavior::IteratorResult)
-        };
-        generate_yield(generator, continuation, yield_value, received, yield_behavior);
-    }
+    // 3. NOTE: Exceptions from the inner iterator `throw` method are propagated. Normal completions from an inner `throw` method are processed similarly to an inner `next`.
+    // NB: Steps 2 and 4 to 8 are steps a.ii to a.vii.
+    generator.jump(inner_result_received_block);
 
     // throw is undefined: close iterator, throw TypeError.
-    generator.bind_reachable_label(throw_method_undefined_block);
+    generator.bind_label(throw_method_undefined_block);
 
-    if is_async {
-        // AsyncIteratorClose: get return method, call it, await, check object.
-        let return_method = generator.held_register();
-        let return_key = generator.intern_property_key_text(utf16!("return").into());
-        let cache = generator.next_property_lookup_cache();
-        generator.put(op::GetMethod {
-            dst: return_method,
-            object: iterator,
-            property: return_key,
-            cache,
-        });
-
-        let call_return_block = generator.new_label();
-        let after_close = generator.new_label();
-        generator.put(op::JumpUndefined {
-            condition: return_method,
-            true_target: after_close,
-            false_target: call_return_block,
-        });
-        generator.bind_reachable_label(call_return_block);
-
-        let close_result = generator.held_register();
-        let call_feedback = generator.next_call_feedback();
-        generator.put(op::Call {
-            call_feedback,
-            dst: close_result,
-            callee: return_method,
-            this_value: iterator,
-            argument_count: 0,
-            arguments: &[],
-        });
-
-        let awaited = generate_await_with_completions(generator, close_result, received);
-        generator.put(op::ThrowIfNotObject { src: awaited });
-
-        generator.put(op::Jump { target: after_close });
-        generator.bind_reachable_label(after_close);
-    } else {
-        // Sync: IteratorClose with Normal completion.
-        let undef = generator.add_constant_undefined();
-        let not_done = generator.add_constant_boolean(false);
-        let cache = generator.next_property_lookup_cache();
-        generator.put(op::IteratorClose {
-            iterator_object: iterator,
-            iterator_next: next_method,
-            iterator_done: not_done,
-            completion_type: CompletionType::Normal as u8,
-            completion_value: undef,
-            cache,
-        });
-    }
+    let outer_handler = generator.handler();
+    let iterator_record = OpenIterator {
+        object: iterator,
+        next: next_method,
+        outer_handler,
+        is_async,
+    };
+    let after_close = generator.new_label();
+    generator.put_iterator_close(iterator_record, None, after_close);
+    generator.bind_label(after_close);
 
     // Throw a TypeError: iterator does not have a throw method.
     let exception = generator.held_register();
@@ -460,7 +379,7 @@ fn generate_yield_from(generator: &mut Generator<'_>, value: Operand, received: 
     // =========================================================================
     // c. Else (received.[[Type]] is return)
     // =========================================================================
-    generator.bind_reachable_label(type_is_return_block);
+    generator.bind_label(type_is_return_block);
     let branch_registers = generator.hold_registers();
 
     // ii. Let _return_ be ? GetMethod(_iterator_, *"return"*).
@@ -483,7 +402,7 @@ fn generate_yield_from(generator: &mut Generator<'_>, value: Operand, received: 
         false_target: return_is_defined_block,
     });
 
-    generator.bind_reachable_label(return_is_undefined_block);
+    generator.bind_label(return_is_undefined_block);
     // 1. If _generatorKind_ is ~async~, set _received_.[[Value]] to ? Await(_received_.[[Value]]).
     if is_async {
         generate_await_with_completions(generator, received.value, received);
@@ -491,10 +410,10 @@ fn generate_yield_from(generator: &mut Generator<'_>, value: Operand, received: 
     // 2. Return _received_.
     generator.emit_exit(Exit::Return, received.value);
 
-    generator.bind_reachable_label(return_is_defined_block);
+    generator.bind_label(return_is_defined_block);
 
     // iv. Let _innerReturnResult_ be ? Call(_return_, _iterator_, « _received_.[[Value]] »).
-    let inner_return_result = generator.held_register();
+    let inner_return_result = inner_result;
     let call_feedback = generator.next_call_feedback();
     generator.put(op::Call {
         call_feedback,
@@ -520,11 +439,10 @@ fn generate_yield_from(generator: &mut Generator<'_>, value: Operand, received: 
     emit_get_by_known_name(generator, done, inner_return_result, utf16!("done").into());
 
     // viii. If _done_ is *true*, then
-    let type_is_return_done_block = generator.new_label();
-    let type_is_return_not_done_block = generator.new_label();
-    generator.emit_jump_if(done, type_is_return_done_block, type_is_return_not_done_block);
-
-    generator.bind_reachable_label(type_is_return_done_block);
+    // ix. If _generatorKind_ is ~async~, set _received_ to Completion(AsyncGeneratorYield(? IteratorValue(_innerReturnResult_))).
+    // x. Else, set _received_ to Completion(GeneratorYield(_innerReturnResult_)).
+    // NB: Steps ix and x are steps a.vi and a.vii.
+    generator.jump_unless(done, inner_result_not_done_block);
     let inner_return_result_value = generator.held_register();
     emit_get_by_known_name(
         generator,
@@ -533,30 +451,23 @@ fn generate_yield_from(generator: &mut Generator<'_>, value: Operand, received: 
         utf16!("value").into(),
     );
     generator.emit_exit(Exit::Return, inner_return_result_value);
-
-    // ix. If _generatorKind_ is ~async~, set _received_ to Completion(AsyncGeneratorYield(? IteratorValue(_innerReturnResult_))).
-    // x. Else, set _received_ to Completion(GeneratorYield(_innerReturnResult_)).
-    generator.bind_reachable_label(type_is_return_not_done_block);
-    let (yielded, yield_behavior) = if is_async {
-        let current_value = generator.held_register();
-        emit_get_by_known_name(generator, current_value, inner_return_result, utf16!("value").into());
-        (current_value, YieldBehavior::Normal)
-    } else {
-        (inner_return_result, YieldBehavior::IteratorResult)
-    };
-    generate_yield(generator, continuation, yielded, received, yield_behavior);
     generator.release_held_registers(branch_registers);
 
     // =========================================================================
-    // Continuation block: resume after any yield, extract completion, loop back.
+    // Continuation block: resume after any yield, extract completion, and branch on received.[[Type]].
     // =========================================================================
     continuation.bind(generator, received);
-    generator.put(op::Jump { target: loop_block });
+    received.jump_if_type(
+        generator,
+        CompletionType::Normal,
+        type_is_normal_block,
+        is_type_throw_block,
+    );
 
     // =========================================================================
     // Loop end: return the accumulated return_value.
     // =========================================================================
-    generator.bind_reachable_label(loop_end_block);
+    generator.bind_label(loop_end_block);
     return_value
 }
 
@@ -601,7 +512,7 @@ fn generate_yield(
         continuation_label: Some(unwrap_block),
         value: argument,
     });
-    generator.bind_reachable_label(unwrap_block);
+    generator.bind_label(unwrap_block);
 
     received.receive(generator);
 
@@ -610,7 +521,7 @@ fn generate_yield(
     received.jump_if_type(generator, CompletionType::Return, return_block, continuation.received);
 
     // Return path: Await(resumptionValue.[[Value]]).
-    generator.bind_reachable_label(return_block);
+    generator.bind_label(return_block);
     // NB: A rejection must reach the yield continuation so yield* can forward it to the delegated iterator.
     generate_await_completion(generator, received.value, received);
 
@@ -624,13 +535,9 @@ fn generate_yield(
     );
 
     // awaited.[[Type]] is normal: set type to Return and jump to continuation.
-    generator.bind_reachable_label(awaited_normal_block);
-    generator.put(op::SetCompletionType {
-        completion: received.completion,
-        completion_type: CompletionType::Return as u8,
-    });
-    // NB: SetCompletionType changes the completion itself, so its fields have to be read again.
-    received.read_fields(generator);
+    generator.bind_label(awaited_normal_block);
+    let return_type = generator.add_constant_number(f64::from(CompletionType::Return as u8));
+    generator.emit_mov(received.completion_type, return_type);
     generator.jump(continuation.received);
 }
 
@@ -670,12 +577,8 @@ pub(super) fn emit_dispose_resources(
             generator.emit_mov(awaited.value, undefined);
 
             let step_block = generator.new_label();
-            let await_block = generator.new_label();
-            let continuation_block = generator.new_label();
             let done_block = generator.new_label();
-            generator.put(op::Jump { target: step_block });
-
-            generator.bind_reachable_label(step_block);
+            generator.bind_label(step_block);
             generator.put(op::AsyncDisposeResourcesStep {
                 done,
                 awaited_value,
@@ -685,26 +588,11 @@ pub(super) fn emit_dispose_resources(
                 await_completion_type: awaited.completion_type,
                 await_completion_value: awaited.value,
             });
-            generator.emit_jump_if(done, done_block, await_block);
+            generator.jump_if(done, done_block);
+            generate_await_completion(generator, awaited_value, awaited);
+            generator.jump(step_block);
 
-            generator.bind_reachable_label(await_block);
-            generator.put(op::Await {
-                continuation_label: continuation_block,
-                argument: awaited_value,
-            });
-
-            generator.bind_reachable_label(continuation_block);
-            awaited.receive(generator);
-            generator.put(op::Jump { target: step_block });
-
-            generator.bind_reachable_label(done_block);
+            generator.bind_label(done_block);
         }
     }
 }
-
-// https://tc39.es/ecma262/#sec-let-and-const-declarations-runtime-semantics-evaluation
-// UsingDeclaration : `using` BindingList `;`
-// AwaitUsingDeclaration : CoverAwaitExpressionAndAwaitUsingDeclarationHead BindingList `;`
-
-// https://tc39.es/ecma262/#sec-bindingevaluation
-// LexicalBinding : BindingIdentifier Initializer

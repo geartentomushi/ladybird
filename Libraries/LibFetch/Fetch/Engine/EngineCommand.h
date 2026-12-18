@@ -55,17 +55,18 @@ struct PreloadResponseResolved {
     RefPtr<Infrastructure::Response> response;
 };
 
-// The response of the service worker that handled the fetch, or null for HTTP fetch to go on to the network.
-struct ServiceWorkerFetchResolved {
-    FetchId fetch_id;
-    RefPtr<Infrastructure::Response> response;
-};
-
 // The decision of the agent that started the fetch for a network interception the engine offered it.
 struct ResolveNetworkInterception {
     FetchId fetch_id;
     ContinuationId continuation_id;
     NetworkDecision decision;
+};
+
+// The response handle fetch returned for the request the engine offered the fetch's agent, or null.
+struct ResolveHandleFetch {
+    FetchId fetch_id;
+    ContinuationId continuation_id;
+    RefPtr<Infrastructure::Response> response;
 };
 
 struct TransportControl {
@@ -99,8 +100,8 @@ using EngineCommand = Variant<
     Command::Stop,
     Command::ResolveRedirect,
     Command::PreloadResponseResolved,
-    Command::ServiceWorkerFetchResolved,
     Command::ResolveNetworkInterception,
+    Command::ResolveHandleFetch,
     Command::TransportControl,
     Command::NavigationBodyAdopted,
     Command::AdoptNetworkTransport>;

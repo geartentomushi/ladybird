@@ -7,36 +7,35 @@
 #include <AK/Function.h>
 #include <LibGC/Function.h>
 #include <LibGC/Heap.h>
-#include <LibJS/HostClassBuilder.h>
 #include <LibWeb/Bindings/Wrappable.h>
+#include <LibWeb/DOM/Node.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/WebIDL/DOMException.h>
-#include <LibWeb/WebIDL/ExceptionOrUtils.h>
 #include <LibWeb/WebIDL/Promise.h>
 
 namespace Web::WebIDL {
 
 // NB: The Rust bindings perform the promise operations, in Libraries/LibWeb/Bindings/Rust/src/webidl/promise.rs.
 extern "C" {
-Promise* web_webidl_create_promise(JS::Realm&);
+Promise* web_webidl_create_promise(HTML::EnvironmentSettingsObject&);
+HTML::EnvironmentSettingsObject* web_webidl_promise_relevant_settings_object(Promise const&);
 Promise* web_webidl_create_promise_resolved_with_undefined(HTML::EnvironmentSettingsObject&);
 Promise* web_webidl_create_promise_rejected_with_dom_exception(HTML::EnvironmentSettingsObject&, GC::Cell* exception);
-void web_webidl_resolve_promise(Promise const&, JSValue value);
 void web_webidl_resolve_promise_with_undefined(Promise const&);
 void web_webidl_resolve_promise_with_boolean(Promise const&, bool value);
 void web_webidl_resolve_promise_with_null(Promise const&);
 void web_webidl_reject_promise_with_not_implemented_error(Promise const&, FlatPtr operation);
 void web_webidl_resolve_promise_with_rust_interface_objects(Promise const&, Bindings::InterfaceName, void* const* cells, size_t count);
-void web_webidl_reject_promise(Promise const&, JSValue reason);
 void web_webidl_resolve_promise_with_string(Promise const&, FlatPtr value);
 void web_webidl_reject_promise_with_string(Promise const&, FlatPtr reason);
 void web_webidl_mark_promise_as_handled(Promise const&);
+PromiseState web_webidl_promise_state(Promise const&);
 Promise* web_webidl_get_promise_for_wait_for_all(Promise const& promise_of_realm, Promise* const* promises, size_t promise_count);
 void web_webidl_wait_for_all(HTML::EnvironmentSettingsObject&, Promise* const* promises, size_t promise_count, GC::Function<void()>* success_steps, GC::Function<void()>* failure_steps);
 Promise* web_webidl_react_to_promise(Promise const&, ReactionSteps* on_fulfilled, ReactionSteps* on_rejected);
 void web_webidl_resolve_promise_with_promise(Promise const&, Promise const& value);
-void web_webidl_resolve_promise_with_wrappable(JS::Realm*, Promise const&, GC::Cell* wrappable);
+void web_webidl_resolve_promise_with_wrappable(Promise const&, GC::Cell* wrappable);
 void web_webidl_resolve_promise_with_rust_interface_object(Promise const&, Bindings::InterfaceName, Bindings::RustInterfaceCell*);
 Promise* web_webidl_create_promise_resolved_with_wrappable(HTML::EnvironmentSettingsObject&, GC::Cell* wrappable);
 void web_webidl_reject_promise_with_dom_exception(HTML::EnvironmentSettingsObject*, Promise const&, GC::Cell* exception);
@@ -48,7 +47,7 @@ void web_webidl_reject_promise_with_reason_of(Promise const&, Promise const& rej
 void web_webidl_reject_promise_with_pending_exception(Promise const&);
 
 // Called by Libraries/LibWeb/Bindings/Rust/src/webidl/promise.rs.
-bool web_webidl_run_reaction_steps(ReactionSteps&, JS::Realm&, JSValue value, JSValue* result);
+bool web_webidl_run_reaction_steps(ReactionSteps&, Promise** result, DOM::RustFFI::HookException* exception);
 
 // Called by Libraries/LibWeb/Bindings/Rust/src/webidl/promise.rs.
 void web_webidl_run_fulfillment_steps(GC::Function<void()>& steps);
@@ -58,14 +57,9 @@ void web_webidl_run_wait_for_all_steps(GC::Function<void()>& steps);
 }
 
 // https://webidl.spec.whatwg.org/#a-new-promise
-GC::Ref<Promise> create_promise(JS::Realm& realm)
-{
-    return *web_webidl_create_promise(realm);
-}
-
 GC::Ref<Promise> create_promise_for(HTML::EnvironmentSettingsObject& settings_object)
 {
-    return create_promise(settings_object.realm());
+    return *web_webidl_create_promise(settings_object);
 }
 
 GC::Ref<Promise> create_promise_for(DOM::Node const& node)
@@ -107,18 +101,13 @@ GC::Ref<Promise> create_rejected_promise_for(HTML::EnvironmentSettingsObject& se
 
 HTML::EnvironmentSettingsObject& promise_relevant_settings_object(Promise const& promise)
 {
-    return HTML::relevant_settings_object(*promise.promise());
+    return *web_webidl_promise_relevant_settings_object(promise);
 }
 
 // https://webidl.spec.whatwg.org/#resolve
 void resolve_promise(Promise const& promise)
 {
     web_webidl_resolve_promise_with_undefined(promise);
-}
-
-void resolve_promise(Promise const& promise, JS::Value value)
-{
-    web_webidl_resolve_promise(promise, JS::HostABI::value_to_abi(value));
 }
 
 void resolve_promise_with_boolean(Promise const& promise, bool value)
@@ -148,12 +137,7 @@ void resolve_promise(Promise const& promise, Promise const& value)
 
 void resolve_promise(Promise const& promise, GC::Ref<Bindings::Wrappable> wrappable)
 {
-    web_webidl_resolve_promise_with_wrappable(nullptr, promise, static_cast<GC::Cell*>(wrappable.ptr()));
-}
-
-void resolve_promise(JS::Realm& wrapper_realm, Promise const& promise, GC::Ref<Bindings::Wrappable> wrappable)
-{
-    web_webidl_resolve_promise_with_wrappable(&wrapper_realm, promise, static_cast<GC::Cell*>(wrappable.ptr()));
+    web_webidl_resolve_promise_with_wrappable(promise, static_cast<GC::Cell*>(wrappable.ptr()));
 }
 
 void resolve_promise(Promise const& promise, Bindings::InterfaceName interface_name, Bindings::RustInterfaceCell& object)
@@ -170,11 +154,6 @@ void resolve_promise(Promise const& promise, Bindings::InterfaceName interface_n
 void reject_promise(HTML::EnvironmentSettingsObject& settings_object, Promise const& promise, GC::Ref<DOMException> exception)
 {
     web_webidl_reject_promise_with_dom_exception(&settings_object, promise, static_cast<GC::Cell*>(exception.ptr()));
-}
-
-void reject_promise(Promise const& promise, JS::Value reason)
-{
-    web_webidl_reject_promise(promise, JS::HostABI::value_to_abi(reason));
 }
 
 void reject_promise(Promise const& promise, GC::Ref<DOMException> exception)
@@ -203,30 +182,18 @@ GC::Ref<Promise> react_to_promise(Promise const& promise, GC::Ptr<ReactionSteps>
     return *web_webidl_react_to_promise(promise, on_fulfilled_callback.ptr(), on_rejected_callback.ptr());
 }
 
-// Performs the reaction steps given the value, for the Rust bindings, which writes the result or the value that the
-// steps threw if this returns false.
-bool web_webidl_run_reaction_steps(ReactionSteps& steps, JS::Realm& realm, JSValue value, JSValue* result)
+// Performs the reaction steps, for the Rust bindings, which writes the promise that they return, or puts what the
+// steps threw into the slot of the exception and returns false.
+bool web_webidl_run_reaction_steps(ReactionSteps& steps, Promise** result, DOM::RustFFI::HookException* exception)
 {
-    auto completion = WebIDL::throw_dom_exception_if_needed(realm, [&] { return steps.function()(JS::HostABI::value_from_abi(value)); });
-    if (completion.is_error()) {
-        *result = JS::HostABI::value_to_abi(completion.release_error().value());
+    auto completion = steps.function()();
+    if (!DOM::completed_normally(*exception, completion))
         return false;
-    }
-    *result = JS::HostABI::value_to_abi(completion.release_value());
+    *result = completion.release_value().ptr();
     return true;
 }
 
 // https://webidl.spec.whatwg.org/#upon-fulfillment
-GC::Ref<Promise> upon_fulfillment(Promise const& promise, GC::Ref<ReactionSteps> steps)
-{
-    // 1. Return the result of reacting to promise:
-    return react_to_promise(promise,
-        // - If promise was fulfilled with value v, then:
-        // 1. Perform steps with v.
-        steps,
-        {});
-}
-
 GC::Ref<Promise> upon_fulfillment(Promise const& promise, GC::Ptr<GC::Function<void()>> steps)
 {
     return *web_webidl_upon_fulfillment_with_undefined(promise, steps.ptr());
@@ -247,20 +214,15 @@ void web_webidl_run_fulfillment_steps(GC::Function<void()>& steps)
     steps.function()();
 }
 
-// https://webidl.spec.whatwg.org/#upon-rejection
-GC::Ref<Promise> upon_rejection(Promise const& promise, GC::Ref<ReactionSteps> steps)
-{
-    // 1. Return the result of reacting to promise:
-    return react_to_promise(promise, {},
-        // - If promise was rejected with reason r, then:
-        // 1. Perform steps with r.
-        steps);
-}
-
 // https://webidl.spec.whatwg.org/#mark-a-promise-as-handled
 void mark_promise_as_handled(Promise const& promise)
 {
     web_webidl_mark_promise_as_handled(promise);
+}
+
+PromiseState promise_state(Promise const& promise)
+{
+    return web_webidl_promise_state(promise);
 }
 
 // https://webidl.spec.whatwg.org/#wait-for-all

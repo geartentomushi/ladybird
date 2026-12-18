@@ -28,7 +28,7 @@
 #include <LibHTTP/Header.h>
 #include <LibIPC/ConnectionToServer.h>
 #include <LibIPC/Transport.h>
-#include <LibMediaClient/Client.h>
+#include <LibMediaClient/MediaServerControllerClient.h>
 #include <LibRequests/CacheState.h>
 #include <LibRequests/NetworkError.h>
 #include <LibRequests/RequestTimingInfo.h>
@@ -99,6 +99,12 @@ public:
     virtual Messages::WebContentClient::DidAddBlobUrlEntryResponse did_add_blob_url_entry(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, Utf16String url, Web::FileAPI::SerializedBlobURLEntry entry) override;
     virtual void did_remove_blob_url_entries(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, Vector<Utf16String> urls) override;
     virtual void close_worker_agent(Web::PageId page_id, Web::HTML::WorkerAgentId agent_id, Web::HTML::WorkerAgentOwnerToken owner_token) override;
+    virtual void did_request_service_worker_registration(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, u64 request_id, URL::URL client_url) override;
+    virtual void did_request_service_worker_registrations(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, u64 request_id) override;
+    virtual void did_request_navigation_preload(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, u64 request_id, u64 registration_id, Web::ServiceWorker::ServiceWorkerNavigationPreloadOperation operation, ByteString header_value) override;
+    virtual void did_request_cache_storage_operation(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, u64 request_id, Web::ServiceWorker::CacheStorageRequest request) override;
+    virtual void did_provide_service_worker_client_snapshots(Web::PageId page_id, u64 gather_id, Vector<Web::ServiceWorker::ServiceWorkerClientSnapshot> snapshots) override;
+    virtual void did_navigate_service_worker_client(Web::PageId page_id, u64 navigation_id, Optional<Web::ServiceWorker::ServiceWorkerJobError> error, Optional<Web::ServiceWorker::ServiceWorkerClientSnapshot> client, Optional<Utf16String> started_navigation_id) override;
     virtual void did_retain_blob_url_token(Web::HTML::CrossProcessId navigable_id, URL::BlobURLEntry::Token token) override;
     virtual Messages::WebContentClient::DidRequestBlobUrlEntryResponse did_request_blob_url_entry(Utf16String url, Optional<URL::BlobURLEntry::Token> token) override;
 
@@ -107,7 +113,7 @@ public:
 
     IsPrivate is_private() const { return m_is_private; }
     BrowsingSession& session() const { return *m_session; }
-    void clear_site_data(URL::Origin const&, bool clear_storage, Optional<Utf16String> const& clear_cache_partition, Function<void()> on_complete);
+    void clear_site_data(URL::Origin const&, Utf16String const& clear_cache_partition, Function<void()> on_complete);
 
     RequestServerSiteBindings& request_server_site_bindings() { return m_request_server_site_bindings; }
     RequestServerSiteBindings const& request_server_site_bindings() const { return m_request_server_site_bindings; }
@@ -127,9 +133,6 @@ public:
     WebContentPage& open_page_for_new_top_level_traversable(Web::PageId, CanonicalTraversable&);
     void discard_page_of_undisplayed_top_level_traversable(Web::PageId);
     void close_page_of_closed_tab(Web::PageId page_id);
-
-    u64 handle_navigation_service_worker_fetch(URL::URL const& scope, Web::HTML::WorkerAgentOwnerToken, Web::Fetch::Infrastructure::Request const&, Web::HTML::EnvironmentId const&, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)>);
-    void abort_navigation_service_worker_fetch(u64 request_id);
 
     void set_compositor_connection_id(Badge<Application>, i32);
     Optional<i32> compositor_connection_id(Badge<Application>) const { return m_compositor_connection_id; }
@@ -155,8 +158,6 @@ public:
     void set_site_compatibility_data_for_testing(NonnullRefPtr<Web::SharedSiteCompatibilityData const> data) { m_site_compatibility_data_for_testing = move(data); }
     // Documents with no site, such as those of an opaque origin, come with whatever made them, so they do not count.
     void did_host_document_of_site(Utf16String site);
-    void did_host_document_of_origin(URL::Origin const& origin) { m_origins_of_hosted_documents.set(origin); }
-    bool has_hosted_a_document_of_origin(URL::Origin const& origin) const { return m_origins_of_hosted_documents.contains(origin); }
 
     // Connects a client to the ImageDecoder of this process, for its main thread or for a worker on a thread of it.
     Optional<IPC::TransportHandle> connect_new_image_decoder_client(Optional<u64>& client_generation);
@@ -164,18 +165,25 @@ public:
     // A process that has hosted local file content may read local files. Site isolation gives such content processes
     // of its own, which host nothing else.
     bool has_hosted_local_file_content() const { return m_has_hosted_local_file_content; }
-    Optional<Utf16String> const& site_of_hosted_documents() const { return m_site_of_hosted_documents; }
     void set_has_hosted_local_file_content() { m_has_hosted_local_file_content = true; }
     // The WebUI whose documents the process has hosted, whose channel the process may have. Site isolation gives such
     // documents processes of their own, which host nothing else.
     Optional<String> const& hosted_web_ui() const { return m_hosted_web_ui; }
     void set_hosted_web_ui(String host) { m_hosted_web_ui = move(host); }
+    // The UUID of the WebExtension whose pages the process has hosted. The process may load every file of that
+    // extension. Site isolation gives such pages processes of their own, which host nothing else.
+    Optional<String> const& hosted_extension_uuid() const { return m_hosted_extension_uuid; }
+    void set_hosted_extension_uuid(String uuid);
+    // The extension whose pages the process has hosted, while it is loaded. The process acts for the extension as it
+    // was when the process got its first page, so it acts for none once the extension unloads, even if it loads again.
+    RefPtr<Extension> hosted_extension() const;
+    // The process of the browsing session that hosts the pages of the extension with the UUID, if there is one.
+    static RefPtr<WebContentClient> process_hosting_extension(StringView extension_uuid, IsPrivate);
     // A process can take in a tab of an origin only if all it has ever hosted, and so may still hold, is tabs of that
     // origin with their same-site and data: URL iframes. An origin-keyed tab keeps apart from the other origins of
     // its site, so it only joins origin-keyed tabs of its origin, in a process that has not hosted iframes of those
     // other origins. The user may let the tabs of all origins of a site share processes, which then go by site.
     void note_hosted_document(CanonicalDocument const&);
-    bool has_hosted_document_of_origin(URL::Origin const& origin) const { return m_hosted_document_origins.contains(origin); }
     bool has_hosted_only_tabs_like(CanonicalDocument const&) const;
     bool has_hosted_only_tabs_unlike(CanonicalDocument const&) const;
     void register_embedded_page(Web::PageId page_id, CanonicalTraversable&);
@@ -268,6 +276,10 @@ private:
     virtual Messages::WebContentClient::DidRequestPermissionSnapshotResponse did_request_permission_snapshot(Web::PageId, URL::Origin top_level_origin) override;
     virtual Messages::WebContentClient::DidRequestNamedCookieResponse did_request_named_cookie(URL::URL, String) override;
     virtual Messages::WebContentClient::DidRequestNotificationsStateForTestingResponse did_request_notifications_state_for_testing(Web::PageId) override;
+    virtual void did_request_open_extension_popup_for_testing(Web::PageId, u64 request_id, String extension_id) override;
+    virtual Messages::WebContentClient::DidRequestExtensionPopupStateForTestingResponse did_request_extension_popup_state_for_testing(Web::PageId) override;
+    virtual void did_request_extension_popup_state_change_for_testing(Web::PageId, u64 request_id, String state) override;
+    virtual void did_request_extension_change_for_testing(Web::PageId, u64 request_id, String action, String argument) override;
     virtual Messages::WebContentClient::DidRequestIsUserVerifyingPlatformAuthenticatorAvailableResponse did_request_is_user_verifying_platform_authenticator_available(Web::PageId) override;
     virtual Messages::WebContentClient::DidRequestVirtualAuthenticatorCommandForTestingResponse did_request_virtual_authenticator_command_for_testing(Web::PageId, String command, String parameters) override;
     virtual Messages::WebContentClient::DidRequestCookieResponse did_request_cookie(Web::PageId page_id, Optional<Web::HTML::EnvironmentId>, URL::URL, HTTP::Cookie::Source) override;
@@ -280,9 +292,6 @@ private:
     virtual void remove_storage_item(Web::StorageAPI::StorageAreaId, Utf16String key, String url) override;
     virtual void clear_storage_area(Web::StorageAPI::StorageAreaId, String url) override;
     virtual void did_clear_site_data(u64 request_id) override;
-    virtual void did_handle_navigation_service_worker_fetch(u64 request_id, bool owns_registration, u8 response_type, Optional<Web::HTML::NavigationResponseDescriptor>) override;
-    virtual void set_navigation_service_worker_active(Web::HTML::WorkerAgentOwnerToken, bool) override;
-    virtual void set_navigation_service_worker_registration(URL::URL, bool) override;
 
     struct PendingSiteStorageClear {
         Function<void()> on_complete;
@@ -291,8 +300,6 @@ private:
     HashMap<u64, PendingSiteStorageClear> m_pending_site_storage_clears;
     u64 m_next_site_storage_clear_id { 0 };
 
-    HashMap<u64, Function<void(bool, u8, Optional<Web::HTML::NavigationResponseDescriptor>)>> m_navigation_service_worker_fetches;
-    u64 m_next_navigation_service_worker_fetch_id { 0 };
     virtual Messages::WebContentClient::ConnectToIndexedDbResponse connect_to_indexed_db(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) override;
     virtual void indexed_db_request(u64 client_id, ByteBuffer request) override;
     virtual void disconnect_from_indexed_db(u64 client_id) override;
@@ -331,18 +338,18 @@ private:
     IsPrivate m_is_private { IsPrivate::No };
     RefPtr<BrowsingSession> m_session;
     RequestServerSiteBindings m_request_server_site_bindings;
-    HashTable<URL::Origin> m_hosted_document_origins;
     bool m_requested_close { false };
     bool m_rejected_ipc { false };
     RefPtr<Web::SharedSiteCompatibilityData const> m_site_compatibility_data_for_testing;
     bool m_exceeded_memory_limit { false };
     // The site of the documents this process hosts, if it has only hosted those of one.
     Optional<Utf16String> m_site_of_hosted_documents;
-    HashTable<URL::Origin> m_origins_of_hosted_documents;
     Optional<u64> m_image_decoder_client_generation;
     bool m_has_hosted_documents_of_several_sites { false };
     bool m_has_hosted_local_file_content { false };
     Optional<String> m_hosted_web_ui;
+    Optional<String> m_hosted_extension_uuid;
+    RefPtr<Extension> m_hosted_extension;
     Optional<URL::Origin> m_origin_of_hosted_tabs;
     bool m_hosted_tabs_are_origin_keyed { false };
     bool m_has_hosted_more_than_tabs_of_one_origin { false };
@@ -413,7 +420,7 @@ private:
 
     // The controller connections to the MediaServer and AudioServer spawned for this process, from its first media use
     // until it exits. The AudioServer mixes for this process alone, so a compromised one hears only its own site.
-    RefPtr<MediaClient::Client> m_media_server_client;
+    RefPtr<MediaClient::MediaServerControllerClient> m_media_server_client;
     Optional<int> m_media_server_client_id;
     RefPtr<AudioServerControlClient> m_audio_server_client;
     u64 m_audio_tab_id { 0 };

@@ -64,7 +64,6 @@ public:
         URL::Origin const& resource_origin;
         Optional<URL::Origin> initiator_origin;
         bool is_navigation_error { false };
-        RefPtr<WebContentClient> required_host {};
     };
     enum class IsNavigationFailure : bool {
         No,
@@ -76,11 +75,13 @@ public:
     using PopulationCompletionSteps = Function<void(RefPtr<WebContentPage>)>;
 
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#attempt-to-populate-the-history-entry's-document
-    [[nodiscard]] bool attempt_to_populate_the_history_entrys_document(CanonicalSessionHistoryEntry&, CanonicalNavigable&, WebContentPage& population_page, Optional<WebContentPage::SourceOfNavigation> const& source, AllowPOST, MayReadLocalFile, PopulationCompletionSteps);
+    [[nodiscard]] bool attempt_to_populate_the_history_entrys_document(CanonicalSessionHistoryEntry&, CanonicalNavigable&, WebContentPage& population_page, Optional<WebContentPage::SourceOfNavigation> const& source, AllowPOST, MayReadLocalFile, StartedInBrowserUI, PopulationCompletionSteps);
     void choose_page_to_populate(WebContentPage&);
     RefPtr<NavigationParamsCreation> const& navigation_params_creation() const { return m_navigation_params_creation; }
     RefPtr<WebContentPage> const& page_to_populate() const { return m_page_to_populate; }
     RefPtr<CanonicalDocument> take_populated_document();
+    CanonicalDocument const* populated_document() const { return m_populated_document; }
+    CanonicalDocument* populated_document() { return m_populated_document; }
     // Whether the completed population left historyEntry's document null.
     bool creates_no_document() const { return !m_document_content.has_value(); }
     void cancel();
@@ -148,7 +149,6 @@ private:
     bool navigation_response_is_current() const;
     void process_navigation_response();
     void did_create_navigation_params(NavigationPopulationResult);
-    WeakPtr<WebContentClient> m_service_worker_response_host;
     void attempt_to_create_a_non_fetch_scheme_document(URL::URL const&, URL::Origin const& initiator_origin);
     void hand_off_to_external_software(URL::URL const&, URL::Origin const& initiator_origin);
     void report_navigation_failed(URL::URL const&);
@@ -157,6 +157,7 @@ private:
     void abandon_populated_document();
 
     Web::HTML::NavigationPopulationRequest m_request;
+    URL::URL m_requested_url;
     Optional<NavigationPopulationResult> m_result;
     Optional<Web::HTML::NavigationDocumentContent> m_document_content;
     Optional<NavigationParams> m_inline_document_params;

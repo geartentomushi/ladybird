@@ -32,18 +32,17 @@ pub(crate) fn object_bounding_box_content_units_transform(
     arena: &impl PaintRead,
     resource_box: NodeSlotId,
 ) -> AffineTransform {
-    let bounding_box = css_pixel_rect_of(
-        paintable_geometry::committed_object_bounding_box_of_svg_resource_target(arena, resource_box)
-            .unwrap_or_default(),
-    );
+    // NB: The bounding box keeps the precision of the geometry it is of, which objectBoundingBox units scale up.
+    let bounding_box = paintable_geometry::committed_object_bounding_box_of_svg_resource_target(arena, resource_box)
+        .unwrap_or_default();
     AffineTransform {
         values: [
-            bounding_box.width.to_float(),
+            bounding_box.width,
             0.0,
             0.0,
-            bounding_box.height.to_float(),
-            bounding_box.x.to_float(),
-            bounding_box.y.to_float(),
+            bounding_box.height,
+            bounding_box.x,
+            bounding_box.y,
         ],
     }
 }
@@ -228,10 +227,7 @@ pub(crate) fn clip_area(arena: &impl PaintRead, target: NodeSlotId) -> Option<Cs
 }
 
 fn css_box_clip_path_box(arena: &impl PaintRead, target: NodeSlotId) -> Option<(NodeSlotId, AffineTransform)> {
-    if arena
-        .node_kind_if_live(target)
-        .is_none_or(style_queries::kind_is_svg_element_box)
-    {
+    if !style_queries::is_clipped_as_css_box(arena, target) {
         return None;
     }
     let clip_box = first_child_paintable_of_kind(arena, target, NodeKind::SVGClipBox)?;

@@ -548,6 +548,10 @@ pub(super) fn glyph_run_origin(
     fragment_device_rect: IntRect,
     scale: f64,
 ) -> (FloatPoint, GlyphRunOrientation) {
+    let mut baseline_start = FloatPoint {
+        x: (fragment_absolute_rect.x.to_float() as f64 * scale) as f32,
+        y: ((fragment_absolute_rect.y.to_float() + fragment.baseline.to_float()) as f64 * scale) as f32,
+    };
     // https://drafts.csswg.org/css-writing-modes-4/#valdef-writing-mode-sideways-lr
     // "... and all text is typeset sideways, with the glyphs' tops facing left (the line-over side)."
     let orientation = match fragment.writing_mode {
@@ -555,35 +559,31 @@ pub(super) fn glyph_run_origin(
         crate::css::css_enums::writing_mode::SIDEWAYS_LR => GlyphRunOrientation::VerticalCounterclockwise,
         _ => GlyphRunOrientation::Vertical,
     };
-    let left = fragment_absolute_rect.x.to_double() * scale;
-    let top = fragment_absolute_rect.y.to_double() * scale;
-    let baseline = fragment.baseline.to_double() * scale;
-    let anchor = WideRect::of(fragment_device_rect);
-    // Snap the vertical run's inline start to the same device pixel as its box, then map the
-    // baseline back through the player's rotation around the enclosing device rect.
-    let (x, y) = match orientation {
-        GlyphRunOrientation::Horizontal => (
-            fragment_absolute_rect.x.to_float() as f64 * scale,
-            (fragment_absolute_rect.y.to_float() + fragment.baseline.to_float()) as f64 * scale,
-        ),
-        GlyphRunOrientation::Vertical => (
-            (anchor.x - anchor.y) as f64 + top.round(),
-            (anchor.x + anchor.y + anchor.width) as f64 - (left + fragment_absolute_rect.width.to_double() * scale)
-                + baseline,
-        ),
-        GlyphRunOrientation::VerticalCounterclockwise => (
-            (anchor.x + anchor.y + anchor.height) as f64
-                - (top + fragment_absolute_rect.height.to_double() * scale).round(),
-            (anchor.y - anchor.x) as f64 + left + baseline,
-        ),
-    };
-    (
-        FloatPoint {
-            x: x as f32,
-            y: y as f32,
-        },
-        orientation,
-    )
+    // Snap the shared inline origin, not individual glyph runs: splitting a run at a fragment boundary
+    // must preserve its fractional advance.
+    let exact = |value: CssPixels| (value.to_float() as f64 * scale) as f32;
+    let (exact_x, exact_y) = (exact(fragment_absolute_rect.x), exact(fragment_absolute_rect.y));
+    let inline_origin = exact(fragment_absolute_rect.y - text_fragment::rect_in_containing_block(fragment).y);
+    let snap_delta = inline_origin.round() - inline_origin;
+    let (exact_width, exact_height) = (
+        exact(fragment_absolute_rect.width),
+        exact(fragment_absolute_rect.height),
+    );
+    let (device_x, device_y) = (fragment_device_rect.x as f32, fragment_device_rect.y as f32);
+    let (device_width, device_height) = (fragment_device_rect.width as f32, fragment_device_rect.height as f32);
+    match orientation {
+        GlyphRunOrientation::Horizontal => {}
+        GlyphRunOrientation::Vertical => {
+            baseline_start.x += (exact_y + snap_delta - device_y) - (exact_x - device_x);
+            baseline_start.y += (device_x + device_width + device_y) - (exact_x + exact_width + exact_y);
+        }
+        GlyphRunOrientation::VerticalCounterclockwise => {
+            baseline_start.x += (device_y + device_height + device_x) - (exact_y + exact_height + snap_delta + exact_x);
+            baseline_start.y += (exact_x - device_x) - (exact_y - device_y);
+        }
+    }
+
+    (baseline_start, orientation)
 }
 
 pub(crate) fn glyph_run_emission(

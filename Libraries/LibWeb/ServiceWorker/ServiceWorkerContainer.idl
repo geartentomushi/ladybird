@@ -13,7 +13,7 @@ interface ServiceWorkerContainer : EventTarget {
 
     // events
     attribute EventHandler oncontrollerchange;
-    [ImplementedAs=set_onmessage] attribute EventHandler onmessage;
+    [ImplementedAs=set_onmessage] attribute EventHandler onmessage; // event.source of message events is ServiceWorker object
     attribute EventHandler onmessageerror;
 };
 

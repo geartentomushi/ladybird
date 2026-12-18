@@ -43,6 +43,10 @@ private:
     virtual void crash_reports_changed() override;
 
     static View* find_view(u64 view_id);
+    // The view, for input and actions of the user that reach its page. A view that does not accept input, such as an
+    // extension popup that the UI has not shown yet, gets none of them. Answers to dialogs and pickers that the page
+    // opened itself still arrive, as the page waits for them.
+    static View* find_view_accepting_input(u64 view_id);
 
     // The requests that the UI has asked us to make, as it has no network of its own.
     HashMap<u64, NonnullRefPtr<Requests::Request>> m_requests;
@@ -98,6 +102,7 @@ private:
     virtual Messages::HubServer::ViewUnloadByUserCheckResponse view_unload_by_user_check(u64 view_id) override;
     virtual void view_unload_by_user(u64 view_id) override;
     virtual void forget_state_of_discarded_tab(u64 discarded_tab_state_id) override;
+    virtual void release_held_source_of_navigation(Utf16String navigation_id) override;
     virtual Messages::HubServer::ViewHistoryStepAtDeltaResponse view_history_step_at_delta(u64 view_id, i32 delta) override;
     virtual Messages::HubServer::ViewLookUpSelectedTextAtResponse view_look_up_selected_text_at(u64 view_id, Gfx::IntPoint position) override;
     virtual Messages::HubServer::ViewPageDescriptionResponse view_page_description(u64 view_id) override;
@@ -126,6 +131,12 @@ private:
     virtual void finish_prepared_close(u64 close_id) override;
     virtual void pip_did_resize(u64 view_id, Gfx::IntSize size) override;
     virtual void pip_did_close(u64 view_id, bool video_keeps_playing) override;
+    virtual void extension_action_clicked(u64 owner_view_id, String extension_id) override;
+    virtual void set_extension_pinned(String extension_id, bool pinned) override;
+    virtual void extension_popup_did_show(u64 view_id) override;
+    virtual void extension_popup_dismissed(u64 view_id) override;
+    virtual void install_extension_from_file(ByteString path) override;
+    virtual void answer_extension_install(u64 request_id, bool accepted) override;
     virtual void notification_shown(u64 id) override;
     virtual void notification_failed(u64 id) override;
     virtual void notification_clicked(u64 id) override;
@@ -158,10 +169,13 @@ private:
     virtual void pause_active_downloads() override;
     virtual void cancel_unresumable_downloads() override;
     virtual void active_view_changed(Optional<u64> view_id) override;
+    virtual void window_did_report(WebView::WindowReport report) override;
+    virtual void window_request_done(u64 request_id, Optional<String> error, Optional<u64> window_key) override;
     virtual void answer_clipboard_text(u64 request_id, Utf16String text) override;
     virtual void answer_clipboard_item(u64 request_id, Web::Clipboard::SystemClipboardItem item) override;
     virtual void answer_download_path(u64 request_id, Optional<ByteString> path) override;
     virtual void update_settings(u64 change_id, ByteString changes_json) override;
+    virtual void set_private_force_dark_for_host(String host, Optional<bool> enabled) override;
     virtual void view_answer(u64 view_id, u64 answer_id, bool answer) override;
     virtual void view_answer_permission_request(u64 view_id, u64 answer_id, Web::Permissions::PromptOutcome outcome) override;
     virtual void view_answer_passkey_choice(u64 view_id, u64 answer_id, Optional<u32> index) override;
@@ -199,6 +213,7 @@ private:
     virtual void view_stop_loading(u64 view_id) override;
     virtual void view_undo(u64 view_id) override;
     virtual void view_redo(u64 view_id) override;
+    virtual void view_copy_selection(u64 view_id) override;
     virtual void view_cut_selection(u64 view_id) override;
     virtual void view_paste(u64 view_id, Web::Clipboard::PasteMode) override;
     virtual void view_select_all(u64 view_id) override;
@@ -215,6 +230,7 @@ private:
     virtual void view_learn_misspelling(u64 view_id, Utf16String word) override;
     virtual void view_do_context_menu_media_action(u64 view_id, WebView::ContextMenuMediaAction action) override;
     virtual void view_copy_context_menu_image(u64 view_id) override;
+    virtual void view_click_extension_menu_item(u64 view_id, u64 item_id) override;
     virtual void view_set_context_menu_media_playback_rate(u64 view_id, double playback_rate) override;
     virtual void view_debug_request(u64 view_id, ByteString request, ByteString argument) override;
     virtual void view_dump_gc_graph(u64 view_id) override;
@@ -241,7 +257,7 @@ private:
     virtual void view_prompt_closed(u64 view_id, Optional<Utf16String> response) override;
     virtual void view_color_picker_update(u64 view_id, Optional<Color> picked_color, Web::HTML::ColorPickerUpdateState state) override;
     virtual void view_date_picker_closed(u64 view_id, Optional<Utf16String> picked_value) override;
-    virtual void view_select_dropdown_closed(u64 view_id, Optional<u32> selected_item_id) override;
+    virtual void view_select_dropdown_closed(u64 view_id, u64 request_id, Optional<u32> selected_item_id) override;
     virtual void view_set_marked_text_from_input_method(u64 view_id, Utf16String text) override;
     virtual void view_commit_text_from_input_method(u64 view_id, Utf16String text, i32 replacement_start, i32 replacement_length) override;
     virtual void view_toggle_page_mute_state(u64 view_id) override;
@@ -249,6 +265,8 @@ private:
     virtual void view_request_close(u64 view_id) override;
     virtual void view_exit_fullscreen(u64 view_id) override;
     virtual void view_deny_fullscreen_window(u64 view_id) override;
+    virtual void view_exit_pointer_lock(u64 view_id) override;
+    virtual void view_did_capture_pointer(u64 view_id) override;
     virtual void view_set_is_fullscreen(u64 view_id, Web::ViewportIsFullscreen is_fullscreen) override;
     virtual void view_reset_site_permissions(u64 view_id, URL::Origin origin) override;
 };

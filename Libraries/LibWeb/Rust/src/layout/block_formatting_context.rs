@@ -3079,6 +3079,11 @@ impl<'pass> BlockFormattingContext<'pass> {
                 sizing_context::SizedBox::new(node, &self.metrics_of(sized_child)),
                 available_space,
             );
+        // https://www.w3.org/TR/CSS22/tables.html#model
+        // The margins of a table are used on its table wrapper box and not on the table box. The wrapper takes the
+        // size of the table box, so a table box whose specified inline size its contents outgrow is not
+        // over-constrained, and its margins do not take up the difference.
+        let is_table_box_in_wrapper = facts.is_table_box() && self.facts(containing_block).is_table_wrapper();
         let compute = |input: Option<CssPixels>,
                        margin_left: &mut CssPixels,
                        margin_right: &mut CssPixels,
@@ -3128,9 +3133,9 @@ impl<'pass> BlockFormattingContext<'pass> {
                     debug_assert!(matches!(available_space.inline_size, AvailableSize::Definite(_)));
                     inline_size = Some(underflow.max(CssPixels::default()));
                 } else if !*margin_left_is_auto && !*margin_right_is_auto {
-                    if containing_block_direction == direction::RTL {
+                    if containing_block_direction == direction::RTL && !is_table_box_in_wrapper {
                         *margin_left += underflow;
-                    } else if !is_content_sized_orthogonal_flow && !is_auto_sized_legend {
+                    } else if !is_content_sized_orthogonal_flow && !is_auto_sized_legend && !is_table_box_in_wrapper {
                         *margin_right += underflow;
                     }
                 } else if !*margin_left_is_auto && *margin_right_is_auto {
@@ -3179,13 +3184,18 @@ impl<'pass> BlockFormattingContext<'pass> {
                 self.keep_table_inline_layout_of(node, table_inline_layout);
             }
             Some(inline_size)
-        } else if facts.uses_button_layout() && style.width().is_auto() {
+        } else if (facts.uses_button_layout() || facts.is_select_box() || facts.is_form_control_sized_by_its_content())
+            && style.width().is_auto()
+        {
             // https://html.spec.whatwg.org/multipage/rendering.html#button-layout
             // If the computed value of 'inline-size' is 'auto', then the used value is the fit-content inline size.
+            // AD-HOC: The spec gives a select, a date and time input, or a text control with "field-sizing: content" no
+            //         such rule, but pages expect a block-level one to fit its content, rather than to stretch to the
+            //         width of its container.
             Some(sizing.calculate_fit_content_size(
                 sizing_context::SizedBox::new(node, &self.metrics_of(sized_child)),
                 SizingAxis::Inline,
-                available_space,
+                remaining_available_space,
                 constraints,
             ))
         } else if is_content_sized_orthogonal_flow {
@@ -4455,6 +4465,29 @@ impl<'pass> BlockFormattingContext<'pass> {
         })
     }
 
+    /// Whether a border box reaches past the space that the floats beside it leave in its containing block. Unlike
+    /// [`Self::border_box_overlaps_floats`], this also catches a border box with no inline size, which has no area to
+    /// overlap a float with, but still has to fit in the space between them.
+    fn border_box_crosses_float_intrusions(
+        &self,
+        border_rect: CssPixelRect,
+        containing_block_rect_in_root: CssPixelRect,
+    ) -> bool {
+        if border_rect.height <= CssPixels::default() {
+            return false;
+        }
+        let band_rect = CssPixelRect {
+            y: border_rect.y,
+            height: border_rect.height,
+            ..containing_block_rect_in_root
+        };
+        let space = self.intrusions_for_band_into_rect(self.merged_band(band_rect.y, band_rect.bottom()), band_rect);
+        let left = border_rect.x - containing_block_rect_in_root.x;
+        let right = left + border_rect.width;
+        (space.left > CssPixels::default() && left < space.left)
+            || (space.right > CssPixels::default() && right > containing_block_rect_in_root.width - space.right)
+    }
+
     /// The block size of the border box of `sized_child`, a box that avoids floats, which the floats beside it are
     /// measured over, and whether its contents may still grow it. A box that was laid out has the block size that gave
     /// it (see [`Self::laid_out_block_size_of_box_avoiding_floats`]).
@@ -5313,33 +5346,58 @@ impl<'pass> BlockFormattingContext<'pass> {
     fn prefixed_block_alignment(&self, node: Node) -> Option<box_alignment::SelfAlignment> {
         use box_alignment::{AxisDirections, OverflowSafety, SelfKeyword};
 
-        let container = self.style(self.containing_block(node));
+        let containing_block = self.containing_block(node);
+        let container = self.style(containing_block);
         let style = self.style(node);
+        let directions = || AxisDirections {
+            self_start_is_low: geometry::start_is_low_side_in_frame(
+                self.run.pass.frame,
+                style.writing_mode(),
+                style.direction(),
+                true,
+            ),
+            ..AxisDirections::of(container.direction() != direction::RTL, Some(true))
+        };
+        let margins_are_auto = style.margin_left().is_auto() || style.margin_right().is_auto();
+
+        // https://html.spec.whatwg.org/multipage/rendering.html#the-fieldset-and-legend-elements
+        // The element is expected to be positioned in the inline direction as is normal for blocks (e.g., taking into
+        // account margins and the 'justify-self' property).
+        if !margins_are_auto && self.facts(containing_block).rendered_legend() == node {
+            let (keyword, safety) = SelfKeyword::justify_self_of(*style, Some(*container));
+            if !matches!(
+                keyword,
+                SelfKeyword::Normal | SelfKeyword::Stretch | SelfKeyword::Baseline
+            ) {
+                return Some(keyword.resolve(safety, directions()));
+            }
+            // AD-HOC: A legend without a justify-self of its own aligns by its text-align, which it inherits from its
+            //         fieldset, as pages expect.
+            let legend_keyword = match style.text_align() {
+                text_align::LEFT => Some(SelfKeyword::Left),
+                text_align::CENTER => Some(SelfKeyword::Center),
+                text_align::RIGHT => Some(SelfKeyword::Right),
+                _ => None,
+            };
+            if let Some(legend_keyword) = legend_keyword {
+                return Some(legend_keyword.resolve(OverflowSafety::Safe, directions()));
+            }
+        }
+
         let legacy_keyword = match container.text_align() {
             text_align::_WEBKIT_LEFT => Some(SelfKeyword::Left),
             text_align::_WEBKIT_CENTER => Some(SelfKeyword::Center),
             text_align::_WEBKIT_RIGHT => Some(SelfKeyword::Right),
             _ => None,
         };
-        legacy_keyword
-            .filter(|_| !style.margin_left().is_auto() && !style.margin_right().is_auto())
-            .map(|legacy| {
-                let directions = AxisDirections {
-                    self_start_is_low: geometry::start_is_low_side_in_frame(
-                        self.run.pass.frame,
-                        style.writing_mode(),
-                        style.direction(),
-                        true,
-                    ),
-                    ..AxisDirections::of(container.direction() != direction::RTL, Some(true))
-                };
-                let (keyword, safety) = SelfKeyword::justify_self_of(*style, Some(*container));
-                if keyword == SelfKeyword::Normal {
-                    legacy.resolve(OverflowSafety::Safe, directions)
-                } else {
-                    keyword.resolve(safety, directions)
-                }
-            })
+        legacy_keyword.filter(|_| !margins_are_auto).map(|legacy| {
+            let (keyword, safety) = SelfKeyword::justify_self_of(*style, Some(*container));
+            if keyword == SelfKeyword::Normal {
+                legacy.resolve(OverflowSafety::Safe, directions())
+            } else {
+                keyword.resolve(safety, directions())
+            }
+        })
     }
 
     fn compute_normal_flow_inline_offset(
@@ -6166,6 +6224,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                     } else {
                         geometry::PackedOptionalCssPixels::from(None)
                     },
+                    table_ignores_specified_block_size: is_table_formatting_context
+                        && input.sizing.table_ignores_specified_block_size,
                     forced_table_box_border_box_inline_size: if is_table_formatting_context {
                         input.sizing.forced_table_box_border_box_inline_size
                     } else {
@@ -6393,15 +6453,18 @@ impl<'pass> BlockFormattingContext<'pass> {
                 .laid_out_block_size_of_box_avoiding_floats
                 .get()
                 .is_some_and(|(_, measured)| border_box_block_size <= measured);
+            let laid_out_border_rect = CssPixelRect {
+                x: containing_block_rect_in_root_now.x + placement.content_inline_offset
+                    - cells.border_box_left(collapses_borders),
+                y: containing_block_rect_in_root_now.y + placement.content_block_offset
+                    - cells.border_box_top(collapses_borders),
+                width: cells.border_box_inline_size(collapses_borders),
+                height: border_box_block_size,
+            };
             if is_measured_over_its_block_size
-                || !self.border_box_overlaps_floats(CssPixelRect {
-                    x: containing_block_rect_in_root_now.x + placement.content_inline_offset
-                        - cells.border_box_left(collapses_borders),
-                    y: containing_block_rect_in_root_now.y + placement.content_block_offset
-                        - cells.border_box_top(collapses_borders),
-                    width: cells.border_box_inline_size(collapses_borders),
-                    height: border_box_block_size,
-                })
+                || !(self.border_box_overlaps_floats(laid_out_border_rect)
+                    || self
+                        .border_box_crosses_float_intrusions(laid_out_border_rect, containing_block_rect_in_root_now))
             {
                 break (layout, pre_run_table_border_box, None);
             }
@@ -7773,6 +7836,10 @@ impl<'pass> BlockFormattingContext<'pass> {
     /// Checks that laying out and placing `child`, a child of `block_container`, again, which gave `fold` and put its
     /// content box at `content_offset`, left what placing it from its kept layout left, and kept the same layout
     /// again. The memos the store keeps of the child, and the trace, are as placing the child left them.
+    // NB: Kept out of the walk over the children of a block container, whose frame each nesting level of blocks
+    //     stacks once.
+    #[cold]
+    #[inline(never)]
     fn check_clean_child(
         &self,
         child: Node,
@@ -11796,7 +11863,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             // FIXME: Nothing re-runs layout here. The substituted size replaces the block size the contents produced,
             //        and size containment keeps those contents from depending on it, so a second pass has nothing to
             //        change today.
-            return facts.explicit_intrinsic_inner_block_size();
+            return facts.explicit_intrinsic_inner_block_size().unwrap_or_default();
         }
         if facts.creates_block_formatting_context()
             || style.display().is_flex_inside()
@@ -12242,7 +12309,7 @@ pub(crate) fn automatic_block_size_of_independent_root_ahead_of_its_contents(
     let style = StyleValues::for_node(&pass, node);
     let display = style.display();
     let automatic_content_block_size = if facts.node_has_size_containment() {
-        facts.explicit_intrinsic_inner_block_size()
+        facts.explicit_intrinsic_inner_block_size().unwrap_or_default()
     } else if facts.creates_block_formatting_context()
         || display.is_flex_inside()
         || display.is_grid_inside()

@@ -6,6 +6,7 @@
  */
 
 #include <AK/AllOf.h>
+#include <AK/Atomic.h>
 #include <AK/Debug.h>
 #include <AK/NeverDestroyed.h>
 #include <LibCore/Directory.h>
@@ -17,12 +18,14 @@
 #include <LibFetch/Fetch/Infrastructure/NetworkPartitionKey.h>
 #include <LibFetch/Loader/ContentBlocker.h>
 #include <LibFetch/Loader/GeneratedPagesLoader.h>
+#include <LibFetch/Loader/LoaderConfig.h>
 #include <LibFetch/Loader/LocalResources.h>
 #include <LibGC/Function.h>
 #include <LibHTTP/Cookie/Cookie.h>
 #include <LibHTTP/HSTSPreloadData.h>
 #include <LibRequests/Request.h>
 #include <LibRequests/RequestClient.h>
+#include <LibURL/ExtensionScheme.h>
 #include <LibURL/Parser.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
@@ -34,6 +37,12 @@
 #include <LibWebCommon/Loader/UserAgent.h>
 
 namespace Web {
+
+extern "C" {
+// Called by Bindings/Rust/src/html/html_link_element.rs.
+void web_loader_prefetch_dns(DOM::Document&, URL::FFI::RustUrl const*, URL::FFI::RustUrl const* source_url);
+void web_loader_preconnect(DOM::Document*, URL::FFI::RustUrl const*, URL::FFI::RustUrl const* source_url);
+}
 
 // The callbacks of a load that RequestServer does not serve, shared by each way the load can end.
 struct LocalLoadCallbacks : public RefCounted<LocalLoadCallbacks> {
@@ -54,6 +63,11 @@ struct LocalLoadCallbacks : public RefCounted<LocalLoadCallbacks> {
 GC_UNTRACED_CAPTURE_WITH_ROOTED_CALLBACKS(Web::LocalLoadCallbacks);
 
 namespace Web {
+
+extern "C" {
+// Defined in Bindings/Rust/src/html/navigator.rs.
+void web_html_set_source_text_syntaxes(bool indented_stack_frames_and_single_line_native_functions);
+}
 
 static RefPtr<ResourceLoader>& resource_loader()
 {
@@ -123,10 +137,7 @@ void ResourceLoader::set_navigator_compatibility_mode(NavigatorCompatibilityMode
 
     // A script reads two strings to tell engines apart that no navigator attribute covers: the frames of an error's
     // stack, and the source text of a built-in function. Both follow the engine the navigator claims.
-    if (mode == NavigatorCompatibilityMode::Chrome)
-        JS::VM::set_source_text_syntaxes(JS::VM::StackFrameSyntax::Indented, JS::VM::NativeFunctionSourceSyntax::SingleLine);
-    else
-        JS::VM::set_source_text_syntaxes(JS::VM::StackFrameSyntax::AtSign, JS::VM::NativeFunctionSourceSyntax::MultiLine);
+    web_html_set_source_text_syntaxes(mode == NavigatorCompatibilityMode::Chrome);
 }
 
 void ResourceLoader::set_client(Optional<Utf16String> const& top_level_site, NonnullRefPtr<Requests::RequestClient> request_client)
@@ -183,9 +194,24 @@ static Optional<HTTP::NetworkIsolationKey> speculative_network_isolation_key(GC:
     return Fetch::Fetching::determine_the_network_partition_key(document->relevant_settings_object());
 }
 
+static Atomic<u64> s_speculative_requests_for_testing = 0;
+
+bool ResourceLoader::may_make_speculative_request()
+{
+    if (!current_loader_config()->config.network_prediction_enabled)
+        return false;
+    ++s_speculative_requests_for_testing;
+    return true;
+}
+
+u64 ResourceLoader::speculative_requests_for_testing()
+{
+    return s_speculative_requests_for_testing.load();
+}
+
 void ResourceLoader::prefetch_dns(GC::Ptr<DOM::Document> document, URL::URL const& url, URL::URL const& source_url)
 {
-    if (url.scheme().is_one_of("file"sv, "data"sv))
+    if (url.scheme().is_one_of("file"sv, "data"sv) || URL::is_extension_scheme(url.scheme()))
         return;
 
     if (!document || document->content_blocking_enabled()) {
@@ -196,7 +222,7 @@ void ResourceLoader::prefetch_dns(GC::Ptr<DOM::Document> document, URL::URL cons
     }
 
     // Speculation would resolve and connect without the proxy that the PAC file would have picked.
-    if (proxy_autoconfig_url().has_value())
+    if (proxy_autoconfig_url().has_value() || !may_make_speculative_request())
         return;
 
     // FIXME: We could put this request in a queue until the client connection is re-established.
@@ -204,9 +230,31 @@ void ResourceLoader::prefetch_dns(GC::Ptr<DOM::Document> document, URL::URL cons
         request_client->ensure_connection(url, RequestServer::CacheLevel::ResolveOnly);
 }
 
+void web_loader_prefetch_dns(DOM::Document& document, URL::FFI::RustUrl const* rust_url, URL::FFI::RustUrl const* rust_source_url)
+{
+    if (!ResourceLoader::is_initialized())
+        return;
+    URL::URL url;
+    url.set_from_rust(*rust_url);
+    URL::URL source_url;
+    source_url.set_from_rust(*rust_source_url);
+    ResourceLoader::the().prefetch_dns(document, url, source_url);
+}
+
+void web_loader_preconnect(DOM::Document* document, URL::FFI::RustUrl const* rust_url, URL::FFI::RustUrl const* rust_source_url)
+{
+    if (!ResourceLoader::is_initialized())
+        return;
+    URL::URL url;
+    url.set_from_rust(*rust_url);
+    URL::URL source_url;
+    source_url.set_from_rust(*rust_source_url);
+    ResourceLoader::the().preconnect(document, url, source_url);
+}
+
 void ResourceLoader::preconnect(GC::Ptr<DOM::Document> document, URL::URL const& url, URL::URL const& source_url)
 {
-    if (url.scheme().is_one_of("file"sv, "data"sv))
+    if (url.scheme().is_one_of("file"sv, "data"sv) || URL::is_extension_scheme(url.scheme()))
         return;
 
     if (!document || document->content_blocking_enabled()) {
@@ -217,7 +265,7 @@ void ResourceLoader::preconnect(GC::Ptr<DOM::Document> document, URL::URL const&
     }
 
     // Speculation would resolve and connect without the proxy that the PAC file would have picked.
-    if (proxy_autoconfig_url().has_value())
+    if (proxy_autoconfig_url().has_value() || !may_make_speculative_request())
         return;
 
     // FIXME: We could put this request in a queue until the client connection is re-established.
@@ -516,6 +564,29 @@ RefPtr<Fetch::Engine::NetworkTransportHandle> ResourceLoader::load(Fetch::Engine
         return nullptr;
     }
 
+    // The Hub process serves the files of WebExtensions, and only those that this process may load.
+    if (URL::is_extension_scheme(url.scheme())) {
+        if (!page) {
+            on_complete(false, {}, "No page for an extension URL request"sv, {});
+            return nullptr;
+        }
+        auto callbacks = make_ref_counted<LocalLoadCallbacks>(move(on_headers_received), move(on_data_received), move(on_complete));
+        page->client().request_extension_resource(url, request.client_document_id(), request.url_that_redirected(), request.web_request_type(), [callbacks, request](Optional<ByteBuffer> data, Vector<HTTP::Header> response_headers) {
+            if (!data.has_value()) {
+                auto error = "The extension has no such file"sv;
+                log_failure(request, error);
+                callbacks->on_complete(false, {}, error, {});
+                return;
+            }
+            log_success(request);
+            auto headers = HTTP::HeaderList::create(move(response_headers));
+            callbacks->on_headers_received(nullptr, *headers, {}, {}, Requests::CacheState::NotCached);
+            callbacks->on_data_received(nullptr, Requests::ResponseData::from_bytes(*data));
+            callbacks->on_complete(true, {}, {}, {});
+        });
+        return nullptr;
+    }
+
     if (!url.scheme().is_one_of("http"sv, "https"sv)) {
         auto not_implemented_error = ByteString::formatted("Protocol not implemented: {}", url.scheme());
         log_failure(request, not_implemented_error);
@@ -592,7 +663,7 @@ RefPtr<Requests::Request> ResourceLoader::start_network_request(Fetch::Engine::N
         : Requests::RequestClient::CacheMissNotification::No;
     auto originating_page_id = request.originating_page_id().map([](auto page_id) { return page_id.value(); }).value_or(0);
     auto headers = request.headers().with_normalized_values();
-    auto protocol_request = request_client->start_request(request.method(), request.url().value(), request.same_site_context(), *headers, request.body(), request.cache_mode(), request.include_credentials(), transfer_lease, {}, cache_miss_notification, originating_page_id, request.network_isolation_key());
+    auto protocol_request = request_client->start_request(request.method(), request.url().value(), request.same_site_context(), *headers, request.body(), request.cache_mode(), request.include_credentials(), transfer_lease, {}, cache_miss_notification, originating_page_id, request.network_isolation_key(), request.web_request_type(), request.web_request_document_url(), request.client_document_id().map([](auto id) { return id.namespace_id; }), request.client_document_id().map([](auto id) { return id.local_id; }), request.redirect_chain_id());
     if (!protocol_request) {
         log_failure(request, "Failed to initiate load"sv);
         return nullptr;

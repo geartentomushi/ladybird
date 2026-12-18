@@ -32,13 +32,11 @@ endif()
 set(SOURCES
     Console.cpp
     CyclicModule.cpp
-    Debugger.cpp
     Heap/Cell.cpp
     Module.cpp
     ParserError.cpp
     Print.cpp
     Runtime/AbstractOperations.cpp
-    Runtime/Agent.cpp
     Runtime/Array.cpp
     Runtime/ArrayBuffer.cpp
     Runtime/BigInt.cpp
@@ -85,9 +83,7 @@ set(SOURCES
     Runtime/Value.cpp
     Runtime/VM.cpp
     Script.cpp
-    ScriptCompilation.cpp
     SourceCode.cpp
-    SyntaxHighlighter.cpp
     ToolEntryPoints.cpp
 )
 

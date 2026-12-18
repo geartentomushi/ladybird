@@ -153,6 +153,7 @@ fn advances_of_tabs(tab_stop: &PreparedTabStop, position: CssPixels) -> Vec<f32>
     advances
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reshaped_glyph_run(
     text: &[u16],
     range: std::ops::Range<usize>,
@@ -161,6 +162,7 @@ fn reshaped_glyph_run(
     letter_spacing: f32,
     word_spacing: f32,
     is_upright: bool,
+    language: libgfx_rust::text_layout::ShapingLanguage,
 ) -> OwnedGlyphRun {
     let shape = libgfx_rust::text_layout::shape_text_shared(
         font,
@@ -170,6 +172,7 @@ fn reshaped_glyph_run(
         word_spacing,
         text_chunker::joining_context(text, range),
         is_upright,
+        language,
     );
     OwnedGlyphRun {
         glyphs: shape.glyphs().clone(),
@@ -186,9 +189,19 @@ pub(crate) fn hyphen_glyph_run(
     text_type: u8,
     letter_spacing: f32,
     word_spacing: f32,
+    language: libgfx_rust::text_layout::ShapingLanguage,
 ) -> OwnedGlyphRun {
     let hyphen = [if font.contains_glyph(0x2010) { 0x2010 } else { 0x2d }];
-    reshaped_glyph_run(&hyphen, 0..1, font, text_type, letter_spacing, word_spacing, false)
+    reshaped_glyph_run(
+        &hyphen,
+        0..1,
+        font,
+        text_type,
+        letter_spacing,
+        word_spacing,
+        false,
+        language,
+    )
 }
 
 /// Whether a line that breaks after a soft hyphen in text of this style ends in a hyphen.
@@ -226,6 +239,7 @@ pub(crate) fn hyphen_inline_size_after(
         prepared_item.text_type(),
         style.letter_spacing().to_double() as f32,
         style.word_spacing().to_double() as f32,
+        prepared.language_of(prepared_item),
     );
     CssPixels::nearest_value_for_f32(run.width)
 }
@@ -427,11 +441,13 @@ impl Item {
         }
         let prepared_item = self.prepared_item(prepared);
         let font = prepared.font_of(prepared_item);
+        let language = prepared.language_of(prepared_item);
         let text_type = prepared_item.text_type();
         Some(match &self.owned_glyph_run {
             Some(owned) => line_box_fragment::ItemGlyphRun {
                 glyphs: std::borrow::Cow::Borrowed(&owned.glyphs),
                 font,
+                language,
                 text_type,
                 width: owned.width,
                 is_upright: owned.is_upright,
@@ -439,6 +455,7 @@ impl Item {
             None => line_box_fragment::ItemGlyphRun {
                 glyphs: std::borrow::Cow::Borrowed(prepared_item.shape().glyphs()),
                 font,
+                language,
                 text_type,
                 width: prepared_item.shape().width(),
                 is_upright: prepared_item.has(PreparedItem::UPRIGHT),
@@ -454,11 +471,13 @@ impl Item {
     ) -> line_box_fragment::ItemGlyphRun<'prepared> {
         let prepared_item = self.prepared_item(prepared);
         let font = prepared.font_of(prepared_item);
+        let language = prepared.language_of(prepared_item);
         let text_type = prepared_item.text_type();
         match self.owned_glyph_run.take() {
             Some(owned) => line_box_fragment::ItemGlyphRun {
                 glyphs: std::borrow::Cow::Owned(owned.glyphs),
                 font,
+                language,
                 text_type,
                 width: owned.width,
                 is_upright: owned.is_upright,
@@ -466,6 +485,7 @@ impl Item {
             None => line_box_fragment::ItemGlyphRun {
                 glyphs: std::borrow::Cow::Borrowed(prepared_item.shape().glyphs()),
                 font,
+                language,
                 text_type,
                 width: prepared_item.shape().width(),
                 is_upright: prepared_item.has(PreparedItem::UPRIGHT),
@@ -691,6 +711,7 @@ impl Item {
                     word_spacing,
                     text_chunker::joining_context(text, start..end),
                     item.has(PreparedItem::UPRIGHT),
+                    prepared.language_of(item),
                 );
                 // NB: A segment that ends in a soft hyphen ends its line in a hyphen, unless it ends the item and no break
                 //     follows the item.
@@ -700,7 +721,14 @@ impl Item {
                     && text_chunker::breaks_at_soft_hyphen(text, end)
                 {
                     width += *hyphen_width.get_or_insert_with(|| {
-                        hyphen_glyph_run(prepared.font_of(item), item.text_type(), letter_spacing, word_spacing).width
+                        hyphen_glyph_run(
+                            prepared.font_of(item),
+                            item.text_type(),
+                            letter_spacing,
+                            word_spacing,
+                            prepared.language_of(item),
+                        )
+                        .width
                     });
                 }
                 start = end;
@@ -726,6 +754,7 @@ impl Item {
             letter_spacing,
             word_spacing,
             item.has(PreparedItem::UPRIGHT),
+            prepared.language_of(item),
         )
     }
 
@@ -803,6 +832,7 @@ impl Item {
                         prepared_item.text_type(),
                         letter_spacing,
                         word_spacing,
+                        prepared.language_of(prepared_item),
                     );
                     CssPixels::nearest_value_for_f32(run.width)
                 })
@@ -842,6 +872,7 @@ impl Item {
                     letter_spacing,
                     word_spacing,
                     prepared_item.has(PreparedItem::UPRIGHT),
+                    prepared.language_of(prepared_item),
                 )
             });
         self.drop_prefix(split_offset_in_node, remainder_glyphs);
@@ -898,15 +929,35 @@ impl Item {
         prefix.entered_right_to_left_end_margin = self.entered_right_to_left_end_margin;
         prefix.can_break_before = self.can_break_before;
         prefix.owned_glyph_run = Some(Box::new(prefix_glyphs));
-        self.drop_prefix(split_offset_in_node, remainder_glyphs);
+        prefix.trailing_whitespace = self.drop_prefix(split_offset_in_node, remainder_glyphs);
         prefix
     }
 
-    fn drop_prefix(&mut self, split_offset_in_node: usize, remainder_glyphs: OwnedGlyphRun) {
+    /// Returns the part of the item's trailing whitespace that was in the prefix.
+    fn drop_prefix(
+        &mut self,
+        split_offset_in_node: usize,
+        remainder_glyphs: OwnedGlyphRun,
+    ) -> line_box_fragment::TrailingWhitespace {
         self.length_in_node -= split_offset_in_node - self.offset_in_node;
         self.offset_in_node = split_offset_in_node;
         self.inline_size = CssPixels::nearest_value_for_f32(remainder_glyphs.width);
         self.owned_glyph_run = Some(Box::new(remainder_glyphs));
+        // The trailing whitespace ends the remainder, and reaches back into the prefix only past all of the remainder.
+        let whitespace = self.trailing_whitespace;
+        let mut prefix_whitespace = line_box_fragment::TrailingWhitespace::default();
+        if whitespace.length_in_code_units > self.length_in_node {
+            self.trailing_whitespace = line_box_fragment::TrailingWhitespace {
+                length_in_code_units: self.length_in_node,
+                inline_size: self.inline_size,
+                ascii_inline_size: whitespace.ascii_inline_size.min(self.inline_size),
+            };
+            prefix_whitespace = line_box_fragment::TrailingWhitespace {
+                length_in_code_units: whitespace.length_in_code_units - self.length_in_node,
+                inline_size: (whitespace.inline_size - self.inline_size).max(CssPixels::default()),
+                ascii_inline_size: (whitespace.ascii_inline_size - self.inline_size).max(CssPixels::default()),
+            };
+        }
         self.margin_start = CssPixels::default();
         self.border_start = CssPixels::default();
         self.padding_start = CssPixels::default();
@@ -916,6 +967,7 @@ impl Item {
         }
         self.entered_right_to_left_end_margin = CssPixels::default();
         self.can_break_before = false;
+        prefix_whitespace
     }
 
     fn split_at_shaped_glyph(
@@ -1070,6 +1122,7 @@ impl Item {
         // NB: A right-to-left run splits at a grapheme boundary from its logical start too, so the part that fits is the
         //     run's logical beginning, which the line then draws at its right end.
         let font = prepared.font_of(prepared_item);
+        let language = prepared.language_of(prepared_item);
         let is_upright = prepared_item.has(PreparedItem::UPRIGHT);
         let start = self.offset_in_node;
         let end = start + self.length_in_node;
@@ -1088,7 +1141,16 @@ impl Item {
         }
 
         let shape = |range: std::ops::Range<usize>| {
-            reshaped_glyph_run(text, range, font, text_type, letter_spacing, word_spacing, is_upright)
+            reshaped_glyph_run(
+                text,
+                range,
+                font,
+                text_type,
+                letter_spacing,
+                word_spacing,
+                is_upright,
+                language,
+            )
         };
 
         let leading_edge_inline_size = self.margin_start + self.border_start + self.padding_start;
@@ -1101,6 +1163,7 @@ impl Item {
                 word_spacing,
                 text_chunker::joining_context(text, start..boundary),
                 is_upright,
+                language,
             );
             leading_edge_inline_size + CssPixels::nearest_value_for_f32(width) <= max_border_box_inline_size
         };
@@ -1157,6 +1220,7 @@ impl Item {
             word_spacing,
             text_chunker::joining_context(text, start..boundary),
             run.is_upright,
+            run.language,
         );
         Some(CssPixels::nearest_value_for_f32(width))
     }
@@ -1246,6 +1310,7 @@ struct TextNodeContext<'pass> {
     independent_chunks_until: usize,
     can_memoize_independent_chunks: bool,
     style: StyleValues<'pass>,
+    language: libgfx_rust::text_layout::ShapingLanguage,
     letter_spacing: f32,
     word_spacing: f32,
     writing_mode: u8,
@@ -1735,6 +1800,7 @@ impl<'pass> InlineContentPreparer<'pass> {
             style.white_space_collapse(),
             white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
         );
+        let language = text_chunker::shaping_language(&self.pass, text_node, &style);
         let chunks = text_chunker::text_chunks(
             &self.pass,
             text_node,
@@ -1742,6 +1808,7 @@ impl<'pass> InlineContentPreparer<'pass> {
             should_wrap_lines,
             should_respect_linebreaks,
             self.bidi.levels_for_node(text_node).as_deref(),
+            language,
         );
         let facts = self.facts(text_node);
         let letter_spacing = style.letter_spacing().to_double() as f32;
@@ -1762,6 +1829,7 @@ impl<'pass> InlineContentPreparer<'pass> {
             independent_chunks_until,
             can_memoize_independent_chunks,
             style,
+            language,
             letter_spacing,
             word_spacing,
             writing_mode: style.writing_mode(),
@@ -1964,6 +2032,7 @@ impl<'pass> InlineContentPreparer<'pass> {
             text_context.word_spacing,
             text_chunker::joining_context(full_text, shaped_range),
             is_set_upright(shaped_text),
+            text_context.language,
         );
         // Remember the decision only if every combined run is restored to its original chunks. Text, font, and break-rule
         // changes replace the chunk memo, while spacing is checked separately.
@@ -1989,6 +2058,7 @@ impl<'pass> InlineContentPreparer<'pass> {
                 text_context.word_spacing,
                 text_chunker::joining_context(full_text, chunk.start()..chunk.start() + chunk.length()),
                 is_set_upright(shaped_text),
+                text_context.language,
             );
         }
         let mut flags = if has_soft_wraps { PreparedItem::SOFT_WRAPS } else { 0 };
@@ -2112,6 +2182,7 @@ impl<'pass> InlineContentPreparer<'pass> {
                 .push(u32::try_from(self.buffers.items.len()).expect("prepared item indices fit in 32 bits"));
         }
         let font_index = self.buffers.index_of_font(font);
+        self.buffers.note_language(text_node, text_context.language);
         let item = PreparedItem::text(
             text_node,
             chunk.start()..chunk.start() + chunk.length(),

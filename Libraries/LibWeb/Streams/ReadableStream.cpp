@@ -6,20 +6,18 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <LibJS/HostClassBuilder.h>
 #include <LibWeb/Page/RenderingStats.h>
 #include <LibWeb/Streams/ReadableStream.h>
 #include <LibWeb/Streams/ReadableStreamDefaultReader.h>
 #include <LibWeb/WebIDL/DOMException.h>
-#include <LibWeb/WebIDL/ExceptionOrUtils.h>
 
 namespace Web::Streams {
 
 extern "C" {
-void web_rust_readable_stream_error_with_reason(ReadableStream*, JSValue);
-
 // Defined in Bindings/Rust/src/streams/exports.rs.
-void* web_rust_readable_stream_create(void* realm);
+void* web_rust_readable_stream_create(HTML::EnvironmentSettingsObject&);
+HTML::EnvironmentSettingsObject* web_rust_readable_stream_settings_object(void* stream);
+WebIDL::Promise* web_rust_readable_stream_create_promise(void* stream);
 void web_rust_readable_stream_set_up_with_byte_reading_support(void* stream, PullAlgorithm* pull_algorithm, double high_water_mark);
 u8 web_rust_readable_stream_state(void* stream);
 bool web_rust_readable_stream_is_locked(void* stream);
@@ -64,9 +62,19 @@ static WebIDL::ExceptionOr<void> exception_or_void(bool completed_normally)
     return {};
 }
 
-GC::Ref<ReadableStream> ReadableStream::create(JS::Realm& realm)
+GC::Ref<ReadableStream> ReadableStream::create(HTML::EnvironmentSettingsObject& settings_object)
 {
-    return GC::Ref { *static_cast<ReadableStream*>(web_rust_readable_stream_create(&realm)) };
+    return GC::Ref { *static_cast<ReadableStream*>(web_rust_readable_stream_create(settings_object)) };
+}
+
+HTML::EnvironmentSettingsObject& ReadableStream::settings_object() const
+{
+    return *web_rust_readable_stream_settings_object(const_cast<ReadableStream*>(this));
+}
+
+GC::Ref<WebIDL::Promise> ReadableStream::create_promise()
+{
+    return *web_rust_readable_stream_create_promise(this);
 }
 
 void ReadableStream::set_up_with_byte_reading_support(GC::Ptr<PullAlgorithm> pull_algorithm, double high_water_mark)
@@ -158,11 +166,6 @@ void ReadableStream::close()
 void ReadableStream::error(GC::Ref<WebIDL::DOMException> exception)
 {
     web_rust_readable_stream_error_with_dom_exception(this, exception.ptr());
-}
-
-void ReadableStream::error_with_reason(JS::Value reason)
-{
-    web_rust_readable_stream_error_with_reason(this, JS::HostABI::value_to_abi(reason));
 }
 
 void ReadableStream::error_with_type_error(Utf16String message)

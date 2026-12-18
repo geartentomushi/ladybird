@@ -111,7 +111,8 @@ pub(super) fn transform_uses_locale(transform: u8) -> bool {
 }
 
 /// Enrolls the text under `root` whose casing, small capitals, loose line breaking or emphasis depends on its language, and answers
-/// whether there was any. This only enrolls text; source views are requested after DOM language invalidation completes.
+/// whether there is any text under `root` at all, as the language of every text selects the OpenType language system it
+/// is shaped in. This only enrolls text; source views are requested after DOM language invalidation completes.
 pub(crate) fn enroll_text_after_language_change(arena: &mut LayoutNodeArena, root: NodeSlotId) -> bool {
     let depends_on_language = |arena: &LayoutNodeArena, node: NodeSlotId| {
         if !super::node_facts::kind_is_text(arena.data(node).kind.get()) {
@@ -131,9 +132,11 @@ pub(crate) fn enroll_text_after_language_change(arena: &mut LayoutNodeArena, roo
             })
     };
     let mut enrolled = Vec::new();
+    let has_text;
     {
         let arena: &LayoutNodeArena = arena;
         if super::node_facts::kind_is_text(arena.data(root).kind.get()) {
+            has_text = true;
             enrolled.extend(
                 arena
                     .text_fragments(root)
@@ -143,17 +146,22 @@ pub(crate) fn enroll_text_after_language_change(arena: &mut LayoutNodeArena, roo
                     .filter(|&node| depends_on_language(arena, node)),
             );
         } else {
+            let mut found_text = false;
             arena.for_each_node_in_layout_subtree_in_pre_order(root, |node| {
+                if super::node_facts::kind_is_text(arena.data(node).kind.get()) {
+                    found_text = true;
+                }
                 if depends_on_language(arena, node) {
                     enrolled.push(node);
                 }
             });
+            has_text = found_text;
         }
     }
     for &node in &enrolled {
         arena.enroll_text_node_for_content_sync(node);
     }
-    !enrolled.is_empty()
+    has_text
 }
 
 #[derive(Clone, PartialEq)]
@@ -174,6 +182,8 @@ pub(crate) struct TextChunkCacheKey {
     /// font of a chunk.
     pub(crate) frozen_font_list_fill_generation: u32,
     pub(crate) splits_at_orientation_changes: bool,
+    /// Whether shaping keeps chunks independent of each other depends on the language they're shaped in.
+    pub(crate) shaping_language: libgfx_rust::text_layout::ShapingLanguage,
 }
 
 pub(crate) struct CachedTextChunks {
@@ -300,6 +310,7 @@ impl TextContent {
 pub(crate) struct TextMemos {
     /// Written in place, while a fork of the arena reads them as they were when it was made.
     chunks: super::pass_column::ForkSharedRows<Option<ChunksOfText>>,
+    first_line_chunks: super::pass_column::ForkSharedRows<Option<ChunksOfText>>,
     grapheme_segmenters:
         super::pass_column::PassColumn<super::pass_column::ExclusiveRow<Option<GraphemeSegmenterOfText>>>,
 }
@@ -308,7 +319,7 @@ pub(crate) struct TextMemos {
 #[derive(Clone)]
 struct ChunksOfText {
     rendered: Arc<RenderedText>,
-    chunks: [Option<Arc<CachedTextChunks>>; 2],
+    chunks: Arc<CachedTextChunks>,
 }
 
 /// A grapheme segmenter and the rendered text it segments, which it points into, and so drops before.
@@ -321,6 +332,7 @@ impl Default for TextMemos {
     fn default() -> Self {
         Self {
             chunks: super::pass_column::ForkSharedRows::with_rows_of_no_slot(),
+            first_line_chunks: super::pass_column::ForkSharedRows::with_rows_of_no_slot(),
             grapheme_segmenters: super::pass_column::PassColumn::with_rows_of_no_slot(),
         }
     }
@@ -329,24 +341,25 @@ impl Default for TextMemos {
 impl TextMemos {
     /// The bytes of the rows and of the chunks they hold.
     pub(crate) fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
-        self.chunks.heap_size(|row| {
-            row.iter()
-                .flat_map(|row| row.chunks.iter().flatten())
-                .map(|entry| {
-                    let chunks = sizer.arc_shallow(entry);
-                    if chunks == 0 {
-                        return 0;
-                    }
-                    chunks + entry.chunks.heap_bytes()
-                })
-                .sum()
-        }) + self.grapheme_segmenters.heap_size(|_| 0)
+        let mut row_heap = |row: &Option<ChunksOfText>| {
+            row.as_ref().map_or(0, |row| {
+                let chunks = sizer.arc_shallow(&row.chunks);
+                if chunks == 0 {
+                    return 0;
+                }
+                chunks + row.chunks.chunks.heap_bytes()
+            })
+        };
+        self.chunks.heap_size(&mut row_heap)
+            + self.first_line_chunks.heap_size(row_heap)
+            + self.grapheme_segmenters.heap_size(|_| 0)
     }
 
     /// The memos of a fork of the arena, which keeps the chunks and makes grapheme segmenters anew.
     pub(crate) fn fork(&self) -> Self {
         Self {
             chunks: self.chunks.fork(),
+            first_line_chunks: self.first_line_chunks.fork(),
             grapheme_segmenters: super::pass_column::PassColumn::with_rows_of_no_slot(),
         }
     }
@@ -362,16 +375,17 @@ impl TextMemos {
         compute: impl FnOnce() -> super::text_chunker::ChunkedText,
     ) -> Arc<CachedTextChunks> {
         let index = text_state as usize;
-        let slot = usize::from(key.first_line);
-        let memoized = self.chunks.with_row(index, |memo| {
+        let rows = if key.first_line {
+            &self.first_line_chunks
+        } else {
+            &self.chunks
+        };
+        let memoized = rows.with_row(index, |memo| {
             let memo = memo?.as_ref()?;
-            if !Arc::ptr_eq(&memo.rendered, rendered) {
-                return None;
-            }
-            memo.chunks[slot]
-                .as_ref()
-                .filter(|entry| entry.key == *key && entry.chunks.bidi_levels() == bidi_levels)
-                .cloned()
+            (Arc::ptr_eq(&memo.rendered, rendered)
+                && memo.chunks.key == *key
+                && memo.chunks.chunks.bidi_levels() == bidi_levels)
+                .then(|| memo.chunks.clone())
         });
         if let Some(memoized) = memoized {
             return memoized;
@@ -392,14 +406,11 @@ impl TextMemos {
             },
             independent_chunks_for_spacing: std::sync::atomic::AtomicU64::new(CachedTextChunks::NO_SPACING_NOTED),
         });
-        self.chunks.with_row_mut(index, |memo| {
-            if memo.as_ref().is_none_or(|memo| !Arc::ptr_eq(&memo.rendered, rendered)) {
-                *memo = Some(ChunksOfText {
-                    rendered: rendered.clone(),
-                    chunks: [None, None],
-                });
-            }
-            memo.as_mut().unwrap().chunks[slot] = Some(entry.clone());
+        rows.with_row_mut(index, |memo| {
+            *memo = Some(ChunksOfText {
+                rendered: rendered.clone(),
+                chunks: entry.clone(),
+            });
         });
         entry
     }
@@ -425,6 +436,7 @@ impl TextMemos {
 
     pub(super) fn cover_text_states(&mut self, text_state_count: usize) {
         self.chunks.cover_slots(text_state_count);
+        self.first_line_chunks.cover_slots(text_state_count);
         self.grapheme_segmenters.cover_slots(text_state_count);
     }
 
@@ -432,6 +444,7 @@ impl TextMemos {
     pub(crate) fn forget(&mut self, text_state: u32) {
         let index = text_state as usize;
         self.chunks.reset_row_where(index, Option::is_some);
+        self.first_line_chunks.reset_row_where(index, Option::is_some);
         if let Some(segmenter) = self.grapheme_segmenters.row_mut(index) {
             *segmenter.get_mut() = None;
         }
@@ -723,6 +736,7 @@ mod tests {
             frozen_font_list: crate::css::style::pointer_key::PointerLookup::new(&frozen_font_list, ()),
             frozen_font_list_fill_generation: 0,
             splits_at_orientation_changes: false,
+            shaping_language: Default::default(),
         };
         let mut memos = TextMemos::default();
         memos.cover_text_states(1);
@@ -742,6 +756,39 @@ mod tests {
             assert!(std::sync::Arc::ptr_eq(&chunks, &hit));
             previous = chunks;
         }
+    }
+
+    #[test]
+    fn text_chunk_cache_keeps_independent_chunks_apart_by_shaping_language() {
+        use crate::layout::text_chunker::{ChunkedText, LineBreakLanguage};
+        use libgfx_rust::text_layout::ShapingLanguage;
+        let content = content("fi", 0, 2, Vec::new());
+        let frozen_font_list =
+            libgfx_rust::font::FrozenFontListRef::new(std::sync::Arc::new(libgfx_rust::font::FrozenFontList::empty()));
+        let mut key = TextChunkCacheKey {
+            first_line: false,
+            should_wrap_lines: true,
+            should_respect_linebreaks: false,
+            white_space_collapse: 0,
+            word_break: 0,
+            line_break: crate::css::css_enums::line_break::AUTO,
+            line_break_language: LineBreakLanguage::Other,
+            case_language: libgfx_rust::font::CaseLanguage::Default,
+            breaks_after_soft_hyphen: true,
+            font_variant_emoji: 0,
+            frozen_font_list: crate::css::style::pointer_key::PointerLookup::new(&frozen_font_list, ()),
+            frozen_font_list_fill_generation: 0,
+            splits_at_orientation_changes: false,
+            shaping_language: ShapingLanguage::from_tag(&"tr".encode_utf16().collect::<Vec<_>>()),
+        };
+        let mut memos = TextMemos::default();
+        memos.cover_text_states(1);
+        let turkish = memos.text_chunks(0, content.rendered(), &key, None, ChunkedText::default);
+        turkish.note_independent_chunks_for_spacing(0.0, 0.0);
+        key.shaping_language = ShapingLanguage::from_tag(&"en".encode_utf16().collect::<Vec<_>>());
+        let english = memos.text_chunks(0, content.rendered(), &key, None, ChunkedText::default);
+        assert!(!std::sync::Arc::ptr_eq(&turkish, &english));
+        assert!(!english.has_independent_chunks_for_spacing(0.0, 0.0));
     }
 
     #[test]
@@ -784,6 +831,7 @@ mod tests {
             frozen_font_list: crate::css::style::pointer_key::PointerLookup::new(&frozen_font_list, ()),
             frozen_font_list_fill_generation: 0,
             splits_at_orientation_changes: false,
+            shaping_language: Default::default(),
         };
         let chunk = TextChunk {
             start: 0,

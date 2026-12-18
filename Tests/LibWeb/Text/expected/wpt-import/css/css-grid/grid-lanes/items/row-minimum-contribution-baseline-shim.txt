@@ -2,9 +2,8 @@ Harness status: OK
 
 Found 6 tests
 
-5 Pass
-1 Fail
-Fail	.grid-lanes 1
+6 Pass
+Pass	.grid-lanes 1
 Pass	.grid-lanes 2
 Pass	.grid-lanes 3
 Pass	.grid-lanes 4

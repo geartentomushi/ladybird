@@ -11,8 +11,9 @@
 
 use ak::Utf16StringUnits;
 use core::cell::UnsafeCell;
+use core::marker::PhantomData;
 
-super::trace::fields_without_cells!(FlyStringField, OptionalFlyStringField, StringField);
+super::trace::fields_without_cells!(FlyStringField, OptionalFlyStringField, OptionalStringField, StringField);
 
 /// A field that holds an interned string, laid out as C++'s AK::Utf16FlyString, which is what C++ sees it as. Two
 /// interned strings are equal exactly when their raw identities are.
@@ -202,20 +203,93 @@ impl StringField {
     }
 }
 
-/// A string C++ lends for a call, named by its raw word, as AK::Utf16String::raw_identity() and
+/// A field that holds a string or none, laid out as C++'s AK::Optional<AK::Utf16String>, which is what C++ sees it as:
+/// the string's raw word, or 0 for none.
+#[repr(transparent)]
+pub struct OptionalStringField(UnsafeCell<usize>);
+
+impl OptionalStringField {
+    #[inline(always)]
+    pub(super) const fn none() -> Self {
+        Self(UnsafeCell::new(0))
+    }
+
+    #[inline(always)]
+    pub fn get(&self) -> Option<&StringField> {
+        // SAFETY: C++ does not write the field while Rust borrows it.
+        let raw = unsafe { *self.0.get() };
+        // SAFETY: A field that holds a string has the layout of a StringField.
+        (raw != 0).then(|| unsafe { &*(self as *const Self).cast::<StringField>() })
+    }
+
+    /// Puts the string `value`, or none, in the field, and answers what it held.
+    ///
+    /// # Safety
+    ///
+    /// The field must be one that holds a live AK::Optional<AK::Utf16String>, and nothing may borrow its code units.
+    #[inline(always)]
+    pub(super) unsafe fn replace(&self, value: Option<ak::Utf16String>) -> Option<ak::Utf16String> {
+        let raw = value.map_or(0, ak::Utf16String::into_raw);
+        // SAFETY: Guaranteed by the caller: the field holds a reference to a live string or none, which passes to the
+        //         caller, and takes over the reference of `value`.
+        let old_raw = unsafe { core::ptr::replace(self.0.get(), raw) };
+        // SAFETY: As above.
+        (old_raw != 0).then(|| unsafe { ak::Utf16String::from_raw_owned(old_raw) })
+    }
+}
+
+/// A string lent for `'a`, named by its raw word, as AK::Utf16String::raw_identity() and
 /// AK::Utf16FlyString::raw_identity() name theirs alike.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-pub struct BorrowedString(usize);
+pub struct BorrowedString<'a>(usize, PhantomData<&'a ()>);
 
-impl BorrowedString {
+/// A string whose raw word names it for as long as it is borrowed.
+///
+/// # Safety
+///
+/// `raw_identity()` must give the raw word of a live string, which stays live for as long as the value is borrowed.
+pub unsafe trait RawString {
+    fn raw_identity(&self) -> usize;
+}
+
+// SAFETY: The value holds a reference to the string its raw word names.
+unsafe impl RawString for ak::Utf16String {
+    #[inline(always)]
+    fn raw_identity(&self) -> usize {
+        ak::Utf16String::raw_identity(self)
+    }
+}
+
+// SAFETY: The value holds a reference to the string its raw word names.
+unsafe impl RawString for ak::Utf16FlyString {
+    #[inline(always)]
+    fn raw_identity(&self) -> usize {
+        ak::Utf16FlyString::raw_identity(self)
+    }
+}
+
+// SAFETY: The value holds a reference to the string its raw word names.
+unsafe impl RawString for FlyStringField {
+    #[inline(always)]
+    fn raw_identity(&self) -> usize {
+        FlyStringField::raw_identity(self)
+    }
+}
+
+impl<'a> BorrowedString<'a> {
     /// # Safety
     ///
-    /// `raw` must be the raw word of a live AK::Utf16String or AK::Utf16FlyString, which lives for as long as the
-    /// borrowed string is used.
+    /// `raw` must be the raw word of a live AK::Utf16String or AK::Utf16FlyString, which lives for `'a`.
     #[inline(always)]
     pub unsafe fn from_raw(raw: usize) -> Self {
-        Self(raw)
+        Self(raw, PhantomData)
+    }
+
+    /// The string `string` lends for as long as it is borrowed.
+    #[inline(always)]
+    pub fn of(string: &'a impl RawString) -> Self {
+        Self(string.raw_identity(), PhantomData)
     }
 
     #[inline(always)]
@@ -402,6 +476,17 @@ pub fn units_hash(units: &Utf16StringUnits<'_>) -> u32 {
     hash = hash.wrapping_add(hash << 3);
     hash ^= hash >> 11;
     hash.wrapping_add(hash << 15)
+}
+
+/// Appends `units` to `output`.
+#[inline(always)]
+pub(crate) fn push_units(output: &mut Vec<u16>, units: Utf16StringUnits<'_>) {
+    match units {
+        Utf16StringUnits::Ascii(units) | Utf16StringUnits::Latin1(units) => {
+            output.extend(units.iter().map(|&unit| u16::from(unit)));
+        }
+        Utf16StringUnits::Utf16(units) => output.extend_from_slice(units),
+    }
 }
 
 /// The number of code units of a string, and the code units.

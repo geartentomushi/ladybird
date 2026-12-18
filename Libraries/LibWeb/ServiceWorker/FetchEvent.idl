@@ -1,5 +1,5 @@
 // https://w3c.github.io/ServiceWorker/#fetchevent-interface
-[Exposed=ServiceWorker, RustBindings]
+[Exposed=ServiceWorker, ImplementedIn=Rust]
 interface FetchEvent : ExtendableEvent {
     constructor(DOMString type, FetchEventInit eventInitDict);
     [SameObject] readonly attribute Request request;
@@ -12,12 +12,11 @@ interface FetchEvent : ExtendableEvent {
     undefined respondWith(Promise<Response> r);
 };
 
-// https://w3c.github.io/ServiceWorker/#dictdef-fetcheventinit
 dictionary FetchEventInit : ExtendableEventInit {
     required Request request;
-    // FIXME: Promise<any> preloadResponse;
+    Promise<any> preloadResponse;
     DOMString clientId = "";
     DOMString resultingClientId = "";
     DOMString replacesClientId = "";
-    // FIXME: Promise<undefined> handled;
+    Promise<undefined> handled;
 };

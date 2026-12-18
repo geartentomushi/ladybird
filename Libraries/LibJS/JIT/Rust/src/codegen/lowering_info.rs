@@ -22,6 +22,7 @@ use crate::debug_text::DebugText;
 use crate::ir::BinaryOp;
 use crate::ir::BlockId;
 use crate::ir::BranchCondition;
+use crate::ir::ElementsKind;
 use crate::ir::Float64UnaryOp;
 use crate::ir::Node;
 use crate::ir::NodeId;
@@ -236,6 +237,25 @@ impl LoweringInfo {
         self
     }
 
+    /// When input `address_input` supplies the object's CellAddress, code generation reads
+    /// that address instead of decoding the tagged object in input 0 (see Codegen::cell_address_of()).
+    /// Keep the object live without loading it into another register.
+    fn with_object_address(mut self, address_input: usize) -> Self {
+        if self.inputs.len() > address_input {
+            self.inputs.set(0, InputConstraint::Anywhere);
+        }
+        self
+    }
+
+    /// An element access of `kind`, whose last input is the typed array it accesses if it accesses one: no code reads
+    /// it, so it stays wherever it is, where the garbage collector finds it up to the access (see `Op::LoadElementAt`).
+    fn keeping_typed_array_alive(mut self, kind: ElementsKind) -> Self {
+        if let ElementsKind::TypedArray(_) = kind {
+            self.inputs.set(self.inputs.len() - 1, InputConstraint::Anywhere);
+        }
+        self
+    }
+
     /// Shifts by input `index`, which it takes as an immediate if it is a constant.
     fn with_shift_amount(mut self, index: usize) -> Self {
         self.inputs.set(index, InputConstraint::ShiftAmount);
@@ -393,10 +413,10 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::CheckTypedArrayStorage => plain,
         Op::CheckBounds => plain.with_immediate(0).with_immediate(1),
         // The elements or the element address.
-        Op::LoadElementAt { .. } => plain.with_immediate(1).with_temps(1),
+        Op::LoadElementAt { kind } => plain.with_immediate(1).with_temps(1).keeping_typed_array_alive(*kind),
         // The elements or the element address. Stores of integer and tagged constants store immediates.
         Op::StoreElementAt { kind } => {
-            let info = plain.with_immediate(1).with_temps(1);
+            let info = plain.with_immediate(1).with_temps(1).keeping_typed_array_alive(*kind);
             if kind.stored_repr() == Repr::Float64 {
                 info
             } else {
@@ -428,20 +448,21 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::CheckClosure { .. } => plain.with_temps(1),
         Op::LoadFunctionEnvironment { .. } | Op::CheckValue { .. } => plain,
         Op::EmptyToUndefined | Op::Typeof | Op::TypeofIs { .. } => plain,
-        Op::CheckShape { .. } | Op::CheckPrototypeChainValid { .. } => plain,
+        Op::CheckShape { .. } | Op::ShapeSwitch { .. } => plain.with_object_address(1),
+        Op::CheckPrototypeChainValid { .. } => plain,
         // The object whose prototype comes next.
         Op::HasInPrototypeChain => plain.with_temps(1),
         Op::AssumeValid | Op::CheckInterrupt | Op::LoadGlobalBinding { .. } => plain,
         // The environment's binding values.
         Op::StoreGlobalBinding { .. } => plain.with_temps(1),
         // The object's property storage, then the accessor.
-        Op::CheckAccessorFunction { .. } => plain.with_temps(1),
-        Op::LoadAccessorFunction { .. } | Op::LoadNamed { .. } => plain,
+        Op::CheckAccessorFunction { .. } => plain.with_object_address(1).with_temps(1),
+        Op::LoadAccessorFunction { .. } | Op::LoadNamed { .. } => plain.with_object_address(1),
         // The object's property storage.
-        Op::AddNamed { .. } | Op::StoreNamed { .. } => plain.with_temps(1),
+        Op::AddNamed { .. } | Op::StoreNamed { .. } => plain.with_object_address(2).with_temps(1),
         Op::Jump { .. } => plain,
         Op::Branch { condition, .. } => branch_lowering_info(*condition, plain),
-        Op::BranchTruthy { .. } | Op::BranchOnPc { .. } | Op::ShapeSwitch { .. } => plain,
+        Op::BranchTruthy { .. } | Op::BranchOnPc { .. } => plain,
         Op::Return => LoweringInfo {
             inputs: InputConstraints::all(InputConstraint::Fixed(FixedRegister::Return), 1),
             ..plain
@@ -500,8 +521,10 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::Uint32ShiftRight => plain.with_shift_amount(1),
         Op::Uint32ToFloat64 | Op::StringAddress | Op::StringLength | Op::LoadStringCodeUnit => plain,
         Op::SingleCharacterString => plain,
-        // The first string's address, then its length or its storage word.
-        Op::StringsEqual => plain.with_temps(1),
+        // Both string addresses, then their storage words.
+        Op::StringsEqual => plain.with_temps(2),
+        Op::SameValue => plain.saving_registers(),
+        Op::StringEqualsValue => plain.with_temps(2).saving_registers(),
         // The new rope string, its length and a temp.
         Op::ConcatenateStrings { .. } => plain.with_temps(3).saving_registers(),
         Op::IntegerToString => plain,
@@ -510,7 +533,9 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::LoadElementsLength => plain,
         // The object's elements.
         Op::LoadElementsCapacity | Op::AppendElement => plain.with_temps(1),
-        Op::CallArrayPush | Op::CallStoreHoleyElement | Op::OpenArrayIteration => plain.saving_registers(),
+        Op::CallArrayPush | Op::CallStoreHoleyElement | Op::OpenArrayIteration | Op::OpenPropertyIteration => {
+            plain.saving_registers()
+        }
         Op::LoadArrayIteratorArray | Op::LoadArrayIteratorIndex => plain,
         Op::StoreArrayIteratorIndex | Op::FinishArrayIterator => plain,
         Op::LoadGeneratorCompletionType | Op::LoadGeneratorCompletionValue => plain,
@@ -565,6 +590,7 @@ fn branch_lowering_info(condition: BranchCondition, plain: LoweringInfo) -> Lowe
         | BranchCondition::Int32OrBoolean
         | BranchCondition::Double
         | BranchCondition::String
+        | BranchCondition::HtmlDdaObject
         | BranchCondition::ResolvedString => plain,
         // NB: Comparisons take a constant right-hand side as an immediate.
         BranchCondition::Int32(_) | BranchCondition::TaggedEquals { .. } => plain.with_immediate(1),
@@ -572,6 +598,8 @@ fn branch_lowering_info(condition: BranchCondition, plain: LoweringInfo) -> Lowe
         BranchCondition::ElementsKind(_) => plain.with_temps(1),
         // The array's prototypes.
         BranchCondition::HoleFillableArray => plain.with_temps(1),
+        // The tag of an operand, with a bit set.
+        BranchCondition::IdentityComparable => plain.with_temps(1),
         // The object's prototypes.
         BranchCondition::PlainArrayPrototypeChain => plain.with_temps(1),
         // The object's shape.
@@ -583,7 +611,7 @@ fn branch_lowering_info(condition: BranchCondition, plain: LoweringInfo) -> Lowe
         // The environment's shape and the binding's index.
         BranchCondition::NextBindingOfShape { .. } => plain.with_temps(2),
         // The object, the property iterator cache, and a temp.
-        BranchCondition::PropertyIteratorCacheValid => plain.with_temps(3),
+        BranchCondition::PropertyIteratorCacheValid => plain.with_temps(2),
     }
 }
 

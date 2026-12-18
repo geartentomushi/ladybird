@@ -13,8 +13,10 @@ use core::ptr::NonNull;
 
 use libgc_api::Trace;
 
+use crate::css::style::bridge::FfiStateFact;
+use crate::css::style::dom_inputs::record_element_state_changed;
 use crate::dom::attributes::set_an_attribute_value;
-use crate::dom::element::Element;
+use crate::dom::element::{Element, as_element};
 use crate::dom::element_objects::PayloadClass;
 use crate::dom::element_objects::RustPayload;
 use crate::dom::element_objects::payload_class;
@@ -107,15 +109,6 @@ fn meter_core(meter: &NodeRef) -> &MeterCore {
     assert!(meter.class_id() == NodeClassId::HTMLMeterElement);
     // SAFETY: The payload of a meter element is a MeterCore.
     unsafe { meter.payload::<MeterCore>() }
-}
-
-/// `element`, a progress or meter element, as an element, to read its attributes, for as long as `main_thread` is
-/// borrowed.
-fn as_element<'a>(main_thread: &'a MainThread<'_>, element: NodeRef) -> Element<'a> {
-    element
-        .read(main_thread)
-        .as_element()
-        .expect("a progress or meter element is an element")
 }
 
 /// AK::clamp(), which the values of the progress and meter elements keep the behavior of.
@@ -355,7 +348,21 @@ fn update_meter_value_element(main_thread: &mut MainThread<'_>, meter: NodeRef) 
 
     // NB: The state is decided here, and the element published the facts it arrived with before this ever ran, so the
     //     style engine hears of it from here or not at all.
-    hooks::meter_value_state_changed(main_thread, meter);
+    for (fact, holds) in [
+        (FfiStateFact::OptimalValue, value_state == MeterValueState::Optimal),
+        (
+            FfiStateFact::SuboptimalValue,
+            value_state == MeterValueState::Suboptimal,
+        ),
+        (
+            FfiStateFact::EvenLessGoodValue,
+            value_state == MeterValueState::EvenLessGood,
+        ),
+        (FfiStateFact::HighValue, value > high),
+        (FfiStateFact::LowValue, value < low),
+    ] {
+        record_element_state_changed(meter, fact, holds);
+    }
 
     // SAFETY: The element keeps the elements of its shadow tree alive.
     let Some(fill) = (unsafe { NodeRef::from_member(&meter_core(&meter).fill) }) else {
@@ -391,10 +398,13 @@ pub struct MeterValues {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_html_meter_values(meter: &NodeCell) -> MeterValues {
     // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The element is live.
-    let meter = unsafe { NodeRef::from_cell(meter, &main_thread) };
-    let element = as_element(&main_thread, meter);
+    let (main_thread, meter) = unsafe { main_thread_and_node(meter) };
+    meter_values(&main_thread, meter)
+}
+
+/// The values of `meter`, a meter element.
+pub(crate) fn meter_values(main_thread: &MainThread<'_>, meter: NodeRef) -> MeterValues {
+    let element = as_element(main_thread, meter);
     MeterValues {
         actual: actual_value(element),
         minimum: minimum_value(element),
@@ -588,9 +598,7 @@ pub struct ProgressValues {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_html_progress_values(progress: &NodeCell) -> ProgressValues {
     // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The element is live.
-    let progress = unsafe { NodeRef::from_cell(progress, &main_thread) };
+    let (main_thread, progress) = unsafe { main_thread_and_node(progress) };
     let element = as_element(&main_thread, progress);
     ProgressValues {
         value: progress_value(element),
@@ -607,9 +615,7 @@ pub unsafe extern "C" fn rust_html_progress_values(progress: &NodeCell) -> Progr
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_html_slider_track(element: &NodeCell) -> Option<NonNull<NodeCell>> {
     // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The element is live.
-    let element = unsafe { NodeRef::from_cell(element, &main_thread) };
+    let (_, element) = unsafe { main_thread_and_node(element) };
     let bar = match element.class_id() {
         NodeClassId::HTMLMeterElement => &meter_core(&element).bar,
         NodeClassId::HTMLProgressElement => &progress_core(&element).bar,

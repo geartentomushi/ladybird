@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #scroller { position: relative; width: 200px; height: 200px; overflow: auto; }
+    #before, #after { height: 300px; overflow-anchor: none; }
+    #target { position: relative; height: 100px; }
+</style>
+<div id="scroller">
+    <div id="before"></div>
+    <div id="target"></div>
+    <div id="after"></div>
+</div>
+<script>
+    test(() => {
+        for (const metric of ["offsetTop", "offsetLeft"]) {
+            target.style.top = "0px";
+            before.style.height = "300px";
+            scroller.scrollTop = 0;
+            scroller.scrollTop = 300;
+            before.style.height = "400px";
+            println(`${metric}: ${target[metric]}`);
+            target.style.top = "10px";
+            println(`Scroll top: ${scroller.scrollTop}`);
+        }
+    });
+</script>

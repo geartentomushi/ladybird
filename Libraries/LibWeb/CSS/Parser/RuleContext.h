@@ -34,6 +34,5 @@ enum class RuleContext : u8 {
     AtFontPaletteValues,
     AtViewTransition,
 };
-RuleContext rule_context_type_for_rule(CSSRule::Type);
 
 }
