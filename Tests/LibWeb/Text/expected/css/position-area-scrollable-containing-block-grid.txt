@@ -1,0 +1,2 @@
+Explicit grid edges: 80
+Automatic grid edges: 180

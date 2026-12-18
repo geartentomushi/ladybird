@@ -5753,10 +5753,11 @@ impl<'pass> GridFormattingContext<'pass> {
         start: ComputedGridPlacement,
         end: ComputedGridPlacement,
         placement_names: &[usize],
-    ) -> (CssPixels, CssPixels) {
+    ) -> (CssPixels, CssPixels, (bool, bool)) {
         let is_line = |placement: ComputedGridPlacement| is_positioned(placement);
         if !is_line(start) && !is_line(end) {
-            return self.axis_grid_area(axis, None);
+            let (offset, size) = self.axis_grid_area(axis, None);
+            return (offset, size, (false, false));
         }
         let resolved = resolve_placement_position(start, end, placement_names, self.explicit_grid_lines(axis), None);
         // https://drafts.csswg.org/css-grid-2/#abspos-items
@@ -5784,7 +5785,8 @@ impl<'pass> GridFormattingContext<'pass> {
             && start_line < self.axis_tracks(axis).len() as i32
             && subgrid_edge_extra_margins.is_none()
         {
-            return self.axis_grid_area(axis, Some((start_line, (end_line - start_line) as usize)));
+            let (offset, size) = self.axis_grid_area(axis, Some((start_line, (end_line - start_line) as usize)));
+            return (offset, size, (true, true));
         }
 
         // Instead of auto-placement, an auto value for a grid-placement property contributes a special line to the placement whose position
@@ -5826,7 +5828,12 @@ impl<'pass> GridFormattingContext<'pass> {
         };
         let start_offset = start_line.map_or_else(|| augmented_edge(true), |line| explicit_line_position(line, false));
         let end_offset = end_line.map_or_else(|| augmented_edge(false), |line| explicit_line_position(line, true));
-        (start_offset, end_offset - start_offset)
+        let explicit_edges = if self.tracks_are_reversed(axis) {
+            (end_line.is_some(), start_line.is_some())
+        } else {
+            (start_line.is_some(), end_line.is_some())
+        };
+        (start_offset, end_offset - start_offset, explicit_edges)
     }
 
     // https://drafts.csswg.org/css-grid-2/#grid-item-sizing
@@ -7503,10 +7510,13 @@ impl<'pass> GridFormattingContext<'pass> {
         let rows = (grid_style.row_start, grid_style.row_end);
         let (row_start, row_end) = self.select_grid_axis(Axis::Row, columns, rows);
         let (column_start, column_end) = self.select_grid_axis(Axis::Column, columns, rows);
-        let (block_offset, block_size) = self.absolute_axis_grid_area(Axis::Row, row_start, row_end, name_raws);
-        let (inline_offset, inline_size) =
+        let (block_offset, block_size, grid_explicit_block_edges) =
+            self.absolute_axis_grid_area(Axis::Row, row_start, row_end, name_raws);
+        let (inline_offset, inline_size, grid_explicit_inline_edges) =
             self.absolute_axis_grid_area(Axis::Column, column_start, column_end, name_raws);
         abspos_inputs::AbsposContainingBlockInfo {
+            grid_explicit_inline_edges,
+            grid_explicit_block_edges,
             rect: geometry::LogicalRect {
                 offset: geometry::LogicalOffset {
                     inline_offset: self.physical_offset(Axis::Column, inline_offset, inline_size),

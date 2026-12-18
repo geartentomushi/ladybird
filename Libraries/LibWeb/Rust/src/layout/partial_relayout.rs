@@ -641,6 +641,8 @@ impl LayoutNodeArena {
                 block_safe_fallback: None,
             },
             containing_block_info: AbsposContainingBlockInfo {
+                grid_explicit_inline_edges: (false, false),
+                grid_explicit_block_edges: (false, false),
                 rect: LogicalRect {
                     offset: LogicalOffset {
                         inline_offset: -padding.left,

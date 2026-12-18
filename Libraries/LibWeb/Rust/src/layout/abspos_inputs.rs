@@ -147,6 +147,8 @@ impl AxisPlacement {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AbsposContainingBlockInfo {
     pub(crate) rect: geometry::LogicalRect,
+    pub(crate) grid_explicit_inline_edges: (bool, bool),
+    pub(crate) grid_explicit_block_edges: (bool, bool),
     pub(crate) inline_placement: AxisPlacement,
     pub(crate) block_placement: AxisPlacement,
     /// The original containing block of the box, if a position area made `rect` its containing block.
@@ -158,6 +160,8 @@ impl AbsposContainingBlockInfo {
     pub(crate) fn of_own_insets(rect: geometry::LogicalRect, style: StyleValues<'_>) -> Self {
         Self {
             rect,
+            grid_explicit_inline_edges: (false, false),
+            grid_explicit_block_edges: (false, false),
             inline_placement: AxisPlacement::of_own_insets(style.inset_left(), style.inset_right()),
             block_placement: AxisPlacement::of_own_insets(style.inset_top(), style.inset_bottom()),
             position_area_original_rect: None,

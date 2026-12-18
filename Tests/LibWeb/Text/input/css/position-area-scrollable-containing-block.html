@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #scroller { position: relative; overflow: hidden; width: 150px; height: 50px; }
+    #anchor { anchor-name: --anchor; width: 50px; height: 50px; }
+    #spacer { height: 80px; }
+    #target {
+        position: absolute;
+        position-anchor: --anchor;
+        position-area: bottom right;
+        position-visibility: anchor-visible;
+        inset: 0;
+        width: 50px;
+        height: 50px;
+    }
+</style>
+<div id="scroller">
+    <div id="anchor"></div>
+    <div id="spacer"></div>
+    <div id="target"></div>
+</div>
+<script>
+    test(() => {
+        const top = () => target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        println(`Before scrolling: ${top()}`);
+        scroller.scrollTop = 50;
+        println(`After scrolling: ${top()}`);
+    });
+</script>
