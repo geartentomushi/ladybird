@@ -1344,6 +1344,7 @@ struct InlineContentPreparer<'pass> {
     /// The text of the text node before the current one, when nothing but inline box boundaries and out-of-flow
     /// boxes lies between them.
     previous_text: Option<&'pass [u16]>,
+    preceding_script: libgfx_rust::text_layout::ShapingScript,
     /// The text node that `previous_text` comes from, or the atomic inline that it stands for.
     previous_node: Option<Node>,
     /// Whether the previous text wraps with `word-break: break-all`.
@@ -1476,6 +1477,7 @@ impl<'pass> InlineContentPreparer<'pass> {
             walks_within_item: false,
             previous_chunk_can_break_after: false,
             previous_text: None,
+            preceding_script: Default::default(),
             previous_node: None,
             previous_text_breaks_all: false,
             previous_text_regional_indicators: 0,
@@ -1802,7 +1804,7 @@ impl<'pass> InlineContentPreparer<'pass> {
         );
         let base_language = text_chunker::shaping_language(&self.pass, text_node, &style);
         let text = &self.pass.text_content(text_node).text;
-        let language = base_language.with_script_from_preceding_text(text, self.previous_text.unwrap_or_default());
+        let language = base_language.with_script_from_preceding_text(text, self.preceding_script);
         let chunks = text_chunker::text_chunks(
             &self.pass,
             text_node,
@@ -1908,6 +1910,7 @@ impl<'pass> InlineContentPreparer<'pass> {
                 };
                 self.code_unit_before_previous_text = self.code_unit_before_text;
                 self.previous_text = Some(text_context.text);
+                self.preceding_script = self.preceding_script.after_text(text_context.text);
                 self.previous_node = Some(text_node);
                 self.previous_text_breaks_all =
                     text_context.should_wrap_lines && text_context.style.word_break() == word_break::BREAK_ALL;
@@ -2223,6 +2226,7 @@ impl<'pass> InlineContentPreparer<'pass> {
             }
             if facts.is_break_node() {
                 self.previous_text = None;
+                self.preceding_script = Default::default();
                 self.previous_node = None;
                 self.skip_to_next_within_item();
                 return Some(PreparedItem::new(ItemType::ForcedBreak, node, 0));
@@ -2260,6 +2264,7 @@ impl<'pass> InlineContentPreparer<'pass> {
             }
             if facts.is_inline_flow_interrupting_block() {
                 self.previous_text = None;
+                self.preceding_script = Default::default();
                 self.previous_node = None;
                 self.skip_to_next_within_item();
                 return Some(PreparedItem::new(ItemType::BlockLevelBox, node, 0));
@@ -2336,6 +2341,8 @@ impl<'pass> InlineContentPreparer<'pass> {
                 .then(|| self.ruby_base_edge_text(node, true, true))
                 .flatten();
             self.previous_text = trailing_base_text.or(Some(&OBJECT_REPLACEMENT_CHARACTER));
+            self.preceding_script =
+                libgfx_rust::text_layout::ShapingScript::default().after_text(trailing_base_text.unwrap_or_default());
             self.previous_node = Some(node);
             self.previous_text_breaks_all =
                 trailing_base_text.is_some() && self.style(node).word_break() == word_break::BREAK_ALL;

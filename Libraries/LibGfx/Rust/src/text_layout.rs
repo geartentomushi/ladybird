@@ -54,9 +54,42 @@ pub struct JoiningContext {
 pub struct LanguageTag(usize);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ShapingScript(u32);
+
+impl ShapingScript {
+    fn of(code_point: u32) -> Self {
+        // SAFETY: The default Unicode functions are immutable and may be called by any thread.
+        let script = unsafe { harfbuzz::hb_unicode_script(harfbuzz::hb_unicode_funcs_get_default(), code_point) };
+        match script {
+            harfbuzz::SCRIPT_COMMON | harfbuzz::SCRIPT_INHERITED | harfbuzz::SCRIPT_UNKNOWN => Self::default(),
+            _ => Self(script),
+        }
+    }
+
+    fn is_boundary(code_point: u32) -> bool {
+        matches!(code_point, 0x0a | 0x0d | 0x2028 | 0x2029 | 0xfffc)
+    }
+
+    pub fn after_text(self, text: &[u16]) -> Self {
+        let mut end = text.len();
+        while end != 0 {
+            let code_point = ak::unicode_utils::previous_code_point_at(text, &mut end);
+            if Self::is_boundary(code_point) {
+                return Self::default();
+            }
+            let script = Self::of(code_point);
+            if script != Self::default() {
+                return script;
+            }
+        }
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ShapingLanguage {
     language: LanguageTag,
-    fallback_script: u32,
+    fallback_script: ShapingScript,
 }
 
 impl ShapingLanguage {
@@ -98,39 +131,19 @@ impl ShapingLanguage {
     }
 
     /// Keep a language-specific OpenType substitution available to script-neutral text split off by an inline boundary.
-    pub fn with_script_from_preceding_text(self, text: &[u16], preceding_text: &[u16]) -> Self {
-        if self.language == LanguageTag::default() || preceding_text.is_empty() {
-            return self;
-        }
-        let script_of = |code_point| {
-            // SAFETY: The default Unicode functions are immutable and may be called by any thread.
-            unsafe { harfbuzz::hb_unicode_script(harfbuzz::hb_unicode_funcs_get_default(), code_point) }
-        };
-        let is_neutral = |script| {
-            matches!(
-                script,
-                0 | harfbuzz::SCRIPT_COMMON | harfbuzz::SCRIPT_INHERITED | harfbuzz::SCRIPT_UNKNOWN
-            )
-        };
-        let is_break = |code_point| matches!(code_point, 0x0a | 0x0d | 0x2028 | 0x2029 | 0xfffc);
-        if !char::decode_utf16(text.iter().copied())
-            .all(|character| character.is_ok_and(|ch| !is_break(ch as u32) && is_neutral(script_of(ch as u32))))
+    pub fn with_script_from_preceding_text(self, text: &[u16], script: ShapingScript) -> Self {
+        if self.language != LanguageTag::default()
+            && script != ShapingScript::default()
+            && char::decode_utf16(text.iter().copied()).all(|character| {
+                character.is_ok_and(|ch| {
+                    !ShapingScript::is_boundary(ch as u32) && ShapingScript::of(ch as u32) == ShapingScript::default()
+                })
+            })
         {
-            return self;
-        }
-        let mut end = preceding_text.len();
-        while end != 0 {
-            let code_point = ak::unicode_utils::previous_code_point_at(preceding_text, &mut end);
-            if is_break(code_point) {
-                break;
-            }
-            let script = script_of(code_point);
-            if !is_neutral(script) {
-                return Self {
-                    fallback_script: script,
-                    ..self
-                };
-            }
+            return Self {
+                fallback_script: script,
+                ..self
+            };
         }
         self
     }
@@ -151,7 +164,7 @@ impl ShapingLanguage {
     }
 
     pub(crate) fn fallback_script(self) -> u32 {
-        self.fallback_script
+        self.fallback_script.0
     }
 }
 
