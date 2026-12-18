@@ -3870,6 +3870,8 @@ fn lay_out_run_root_and_contents<'pass>(
             body_run,
             root_in_own_frame_left_by_run,
             own_frame,
+            root_line_data.clone(),
+            &root_payload,
             input.sizing.defer_own_column_abspos
                 || matches!(
                     &input.participation,
@@ -3997,6 +3999,8 @@ fn lay_out_abspos_contained_by_run_root(
     body_run: &FormattingContextRun,
     root_in_own_frame: used_values::RootInputCells,
     own_frame: geometry::Frame,
+    line_data: Option<std::sync::Arc<inline_content::InlineContent>>,
+    payload: &fragment_tree::PendingPayload,
     defer_column_abspos: bool,
 ) -> bool {
     let Some(fragments) = body_run.fragments else {
@@ -4013,6 +4017,14 @@ fn lay_out_abspos_contained_by_run_root(
         cells: root_in_own_frame,
         frame: own_frame,
     });
+    fragments.prepare_root_scrollable_containing_block(
+        &body_run.pass,
+        fragment_tree::FragmentGeometry {
+            cells: root_in_own_frame,
+            line_data,
+        },
+        payload.clone(),
+    );
     // NB: Laying out an absolutely positioned box can hand the root more, such as a fixed-position descendant of one
     //     whose containing block is the root. The boxes are laid out one at a time in tree order with those, so that
     //     each finds the boxes before it placed, which its anchor functions may refer to. A box in the top layer comes

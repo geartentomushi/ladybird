@@ -1,0 +1,2 @@
+Centered horizontally: true
+Centered vertically: true

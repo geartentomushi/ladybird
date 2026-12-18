@@ -1797,6 +1797,39 @@ fn snapshot_fragment(
     payload: PendingPayload,
     awaits_containing_block_size: bool,
 ) -> std::sync::Arc<Fragment> {
+    let mut fragment = assemble_fragment(
+        pass,
+        node,
+        children,
+        geometry,
+        breaks,
+        payload,
+        awaits_containing_block_size,
+    );
+    fragment.scrollable_overflow = fragment_overflow::scrollable_overflow_of(
+        pass.arena(),
+        &fragment,
+        fragment_overflow::contained_links(&fragment),
+    );
+    if let Some(previous) = previously_committed_fragment_like(pass, &fragment) {
+        if previous.scrollable_overflow == fragment.scrollable_overflow {
+            return previous;
+        }
+        return std::sync::Arc::new(previous.with_scrollable_overflow(fragment.scrollable_overflow));
+    }
+    fragment.identity = next_unique_identity(pass.worker_scratch());
+    std::sync::Arc::new(fragment)
+}
+
+fn assemble_fragment(
+    pass: &LayoutPass<'_>,
+    node: NodeSlotId,
+    children: Vec<FragmentLink>,
+    geometry: FragmentGeometry,
+    breaks: BreakFacts,
+    payload: PendingPayload,
+    awaits_containing_block_size: bool,
+) -> Fragment {
     let sides = geometry.cells.physical_box_sides(pass.frame);
     let gutters = geometry.scrollbar_gutters(pass, node);
     let FragmentGeometry { line_data, .. } = geometry;
@@ -1827,7 +1860,7 @@ fn snapshot_fragment(
     } else {
         OuterLinks::Placed
     };
-    let mut fragment = Fragment {
+    Fragment {
         identity: 0,
         node,
         sides,
@@ -1838,20 +1871,7 @@ fn snapshot_fragment(
         scrollable_overflow: Default::default(),
         outer_links,
         children,
-    };
-    fragment.scrollable_overflow = fragment_overflow::scrollable_overflow_of(
-        pass.arena(),
-        &fragment,
-        fragment_overflow::contained_links(&fragment),
-    );
-    if let Some(previous) = previously_committed_fragment_like(pass, &fragment) {
-        if previous.scrollable_overflow == fragment.scrollable_overflow {
-            return previous;
-        }
-        return std::sync::Arc::new(previous.with_scrollable_overflow(fragment.scrollable_overflow));
     }
-    fragment.identity = next_unique_identity(pass.worker_scratch());
-    std::sync::Arc::new(fragment)
 }
 
 /// A fragment like `fragment` that holds `children` in place of its own: the committed fragment of the box where that
@@ -2255,6 +2275,7 @@ pub(crate) struct RunFragmentBuilder {
 #[derive(Default)]
 struct RunFragmentBuilderInner {
     pending_fragments: HashMap<u32, PendingFragment>,
+    root_scrollable_containing_block: Option<CssPixelRect>,
     pending_abspos_at_root: Vec<abspos_inputs::PendingAbsposChild>,
     anchor_candidates_at_root: Vec<AnchorCandidate>,
     inline_containing_block_rects_at_root: Vec<InlineContainingBlockRect>,
@@ -2476,6 +2497,61 @@ impl RunFragmentBuilder {
             .cells_of_abspos_containing_blocks
             .get(&containing_block.slot_index())?;
         Some(kept.cells.in_frame(kept.frame, reader))
+    }
+
+    pub(crate) fn scrollable_containing_block(&self, pass: &LayoutPass<'_>, node: NodeSlotId) -> Option<CssPixelRect> {
+        let inner = self.inner.borrow();
+        if node == self.root_node {
+            return inner.root_scrollable_containing_block;
+        }
+        let facts = super::node_facts::NodeFacts::new(pass, node);
+        if !facts.is_scroll_container() || facts.is_viewport() {
+            return None;
+        }
+        let fragment = inner.pending_fragments.get(&node.slot_index())?.arrived.as_ref()?;
+        fragment_overflow::scrollable_overflow_and_containing_block_of(
+            pass.arena(),
+            fragment,
+            fragment_overflow::contained_links(fragment),
+        )
+        .1
+    }
+
+    pub(crate) fn prepare_root_scrollable_containing_block(
+        &self,
+        pass: &LayoutPass<'_>,
+        geometry: FragmentGeometry,
+        payload: PendingPayload,
+    ) {
+        let node = self.root_node;
+        let facts = super::node_facts::NodeFacts::new(pass, node);
+        if !facts.is_scroll_container() || facts.is_viewport() {
+            return;
+        }
+        let mut inner = self.inner.borrow_mut();
+        let size = geometry.cells.physical_box_sides(pass.frame).content_size;
+        let children = inner
+            .top_scope_links
+            .iter()
+            .filter(|link| {
+                effective_containing_block(pass, link) == node || link.fragment.outer_links != OuterLinks::None
+            })
+            .map(|link| {
+                PendingLink {
+                    fragment: link.fragment.clone(),
+                    placement: link.placement.clone(),
+                    ..*link
+                }
+                .into_link(link.containing_block_size.unwrap_or(size))
+            })
+            .collect();
+        let fragment = assemble_fragment(pass, node, children, geometry, BreakFacts::default(), payload, false);
+        inner.root_scrollable_containing_block = fragment_overflow::scrollable_overflow_and_containing_block_of(
+            pass.arena(),
+            &fragment,
+            fragment_overflow::contained_links(&fragment),
+        )
+        .1;
     }
 
     /// Where the run placed `node`, if it placed the box.

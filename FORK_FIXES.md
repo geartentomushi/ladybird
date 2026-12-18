@@ -1124,6 +1124,26 @@ Status tags:
 - **Fix**: Recheck position options against the scrolled anchor geometry and keep the current option when it still fits.
 - **Sync regression coverage**: `anchor-fallback-scroll-order-and-visible-overflow.html` verifies that a successful fallback remains in use while it still fits, even when `position-try-order` would now prefer another option.
 
+### PR: TBD — Keep intermediate anchor fallbacks from sticking *(Active)*
+- **Issue**: A transient fallback could persist after sequential scroll offsets or an anchor size change.
+- **Why it existed**: Forced intermediate layouts overrode the option recorded at resize observation. A geometry read in the next animation frame could also consume a previous frame's layout before it recorded its option.
+- **Fix**: Prefer the last recorded option. Keep layout in step with resize observation for documents already using position options, and record options when a flown layout completes at the rendering boundary.
+
+### PR: TBD — Align anchor-positioned boxes with their scrolled anchors *(Active)*
+- **Issue**: A centered popup could shift away from a scrolled anchor, including when that anchor was itself anchor-positioned.
+- **Why it existed**: Layout clamped the popup using the anchor's unscrolled position and did not account for scroll adjustments inherited through an anchor chain.
+- **Fix**: Include chained scroll adjustments when correcting anchor geometry, and clamp anchor-centered placement before painting applies the scroll adjustment.
+
+### PR: TBD — Honor position-area inset and overflow alignment *(Active)*
+- **Issue**: An auto inset could make normal alignment act like explicit anchor centering, and `unsafe normal` could incorrectly shift overflowing boxes.
+- **Why it existed**: The upstream alignment code treated implicit and explicit anchor centering alike, and discarded the explicit overflow modifier for normal alignment.
+- **Fix**: Keep the one-auto-inset exception for explicit anchor centering and honor unsafe alignment on a position area.
+
+### PR: TBD — Use the scrollable containing block for position areas *(Active)*
+- **Issue**: An anchored box inside a positioned scroller could be moved above the viewport of the scroller even when there was space below the anchor.
+- **Why it existed**: Position-area layout used the local padding box rather than the extent of the scrollable content.
+- **Fix**: Use the scrollable containing block derived from the normal-flow content and padding before laying out anchored descendants.
+
 ### [PR #217](https://github.com/geartentomushi/ladybird/pull/217) — Keep anchors available inside columns *(Active)*
 - **Issue**: An absolutely positioned box inside a column could lose its anchor's position and size.
 - **Why it existed**: Column continuation delayed laying out the positioned box that contained the anchor until after the other box looked it up.

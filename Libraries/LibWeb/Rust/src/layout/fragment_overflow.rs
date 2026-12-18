@@ -278,23 +278,37 @@ pub(crate) fn scrollable_overflow_of<'link>(
     fragment: &Fragment,
     contained_links: impl Iterator<Item = &'link FragmentLink>,
 ) -> FragmentScrollableOverflow {
+    scrollable_overflow_and_containing_block_of(arena, fragment, contained_links).0
+}
+
+pub(crate) fn scrollable_overflow_and_containing_block_of<'link>(
+    arena: &LayoutNodeArena,
+    fragment: &Fragment,
+    contained_links: impl Iterator<Item = &'link FragmentLink>,
+) -> (FragmentScrollableOverflow, Option<CssPixelRect>) {
     let node = fragment.node;
     let own = BoxesRelativeToOwnPaddingBox::of(fragment);
     let Some(row) = GeometryRead::node(arena, node) else {
-        return FragmentScrollableOverflow {
-            rect_relative_to_padding_box: own.padding_box,
-            has_scrollable_overflow: false,
-        };
+        return (
+            FragmentScrollableOverflow {
+                rect_relative_to_padding_box: own.padding_box,
+                has_scrollable_overflow: false,
+            },
+            None,
+        );
     };
     let kind = row.kind();
     let style = row.style();
 
     // Replaced SVG viewports clip their content
     if kind == NodeKind::SVGSVGBox {
-        return FragmentScrollableOverflow {
-            rect_relative_to_padding_box: own.padding_box,
-            has_scrollable_overflow: false,
-        };
+        return (
+            FragmentScrollableOverflow {
+                rect_relative_to_padding_box: own.padding_box,
+                has_scrollable_overflow: false,
+            },
+            None,
+        );
     }
 
     let box_is_scroll_container = node_facts::kind_and_style_make_scroll_container(kind, style);
@@ -626,13 +640,30 @@ pub(crate) fn scrollable_overflow_of<'link>(
     //       except in a few cases--such as when an out-of-flow positioned element, or the visible overflow of a
     //       descendent, has already increased the size of the scrollable overflow rectangle outside the conceptual
     //       “content edge” of the scroll container’s content.
+    let mut scrollable_containing_block = None;
     if include_in_flow_content_bounds {
         // NB: The box's own padding surrounds its in-flow and floated content. Whatever of it falls inside the padding
         //     box, or in the unreachable scrollable overflow region, adds nothing. This matches Blink.
-        scrollable_overflow_rect.unite(inflated_by(
+        let padded_content = inflated_by(
             clip_in_flow(in_flow_and_floated_content_bounds),
             fragment.padding_without_gutters(),
-        ));
+        );
+        scrollable_overflow_rect.unite(padded_content);
+        if box_is_scroll_container && !own.padding_box.contains_rect(padded_content) {
+            let mut rect = own.padding_box;
+            rect.unite(padded_content);
+            if overflow_directions.horizontal_axis_is_positive {
+                rect.set_left(own.padding_box.left());
+            } else {
+                rect.set_right(own.padding_box.right());
+            }
+            if overflow_directions.vertical_axis_is_positive {
+                rect.set_top(own.padding_box.top());
+            } else {
+                rect.set_bottom(own.padding_box.bottom());
+            }
+            scrollable_containing_block = (rect != own.padding_box).then_some(rect);
+        }
     }
 
     let mut has_scrollable_overflow =
@@ -685,10 +716,13 @@ pub(crate) fn scrollable_overflow_of<'link>(
         has_scrollable_overflow = !own.padding_box.contains_rect(scrollable_overflow_rect);
     }
 
-    FragmentScrollableOverflow {
-        rect_relative_to_padding_box: scrollable_overflow_rect,
-        has_scrollable_overflow,
-    }
+    (
+        FragmentScrollableOverflow {
+            rect_relative_to_padding_box: scrollable_overflow_rect,
+            has_scrollable_overflow,
+        },
+        scrollable_containing_block,
+    )
 }
 
 /// `overflow` with each edge that passes `scrollport` by too little to change the scroll size, once both are unzoomed
