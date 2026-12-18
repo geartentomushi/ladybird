@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<script src="include.js"></script>
+<style>
+    input {
+        width: 200px;
+        font: 30px sans-serif;
+        overflow-x: auto;
+    }
+</style>
+<input id="plaintext" style="unicode-bidi: plaintext" value="اسماء.شبكة/%20/test/">
+<input id="auto" dir="auto" value="اسماء.شبكة/%20/test/">
+<script>
+    test(() => {
+        const plaintext = document.getElementById("plaintext");
+        const auto = document.getElementById("auto");
+        println(`plaintext direction: ${getComputedStyle(plaintext).direction}`);
+        println(`plaintext content can't overflow to the right: ${plaintext.scrollWidth === plaintext.clientWidth}`);
+        plaintext.scrollLeft = 100000;
+        println(`plaintext maximum scrollLeft: ${plaintext.scrollLeft}`);
+        plaintext.scrollLeft = -100000;
+        println(`plaintext minimum scrollLeft: ${plaintext.scrollLeft}`);
+
+        println(`auto direction: ${getComputedStyle(auto).direction}`);
+        const overflow = auto.scrollWidth - auto.clientWidth;
+        println(`auto content overflows: ${overflow > 0}`);
+        auto.scrollLeft = 100000;
+        println(`auto maximum scrollLeft: ${auto.scrollLeft}`);
+        auto.scrollLeft = -100000;
+        println(`auto can scroll to the inline end: ${auto.scrollLeft < 0 && Math.abs(auto.scrollLeft + overflow) <= 1}`);
+    });
+</script>
