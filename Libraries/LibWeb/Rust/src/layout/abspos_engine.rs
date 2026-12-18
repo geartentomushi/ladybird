@@ -1868,6 +1868,42 @@ impl AbsposEngine<'_> {
     /// The sum of the scroll offsets of the scroll container ancestors of `anchor_box`, up to but not including the
     /// containing block of `positioned_box`, in the axes of the frame.
     fn anchor_scroll_offset(&self, anchor_box: Node, positioned_box: Node) -> CssPixelPoint {
+        let mut anchor = anchor_box;
+        let mut positioned = positioned_box;
+        let mut inline = true;
+        let mut block = true;
+        let mut offset = CssPixelPoint::default();
+        let mut visited = Vec::new();
+        while !visited.contains(&anchor) && visited.len() < 32 {
+            visited.push(anchor);
+            let shift = self.direct_anchor_scroll_offset(anchor, positioned);
+            if inline {
+                offset.x += shift.x;
+            }
+            if block {
+                offset.y += shift.y;
+            }
+            let Some(shift) = self
+                .fragments
+                .and_then(|fragments| fragments.find_anchor_candidate(anchor))
+                .and_then(|candidate| candidate.default_scroll_shift)
+                .filter(|shift| !shift.anchor.is_invalid())
+            else {
+                break;
+            };
+            let (compensates_inline, compensates_block) = self.scroll_compensated_axes(shift);
+            inline &= compensates_inline;
+            block &= compensates_block;
+            if !inline && !block {
+                break;
+            }
+            positioned = anchor;
+            anchor = shift.anchor;
+        }
+        offset
+    }
+
+    fn direct_anchor_scroll_offset(&self, anchor_box: Node, positioned_box: Node) -> CssPixelPoint {
         let arena = self.pass.arena();
         let containing_block = self.placement_containing_block(positioned_box);
         let mut offset = CssPixelPoint::default();
@@ -2373,11 +2409,13 @@ impl AbsposEngine<'_> {
         );
         // NB: The containing block rect is relative to the containing block's content box, while anchor_rect() is
         //     relative to its padding box.
-        let anchor_centered = |anchor_start: CssPixels, anchor_size| abspos_inputs::AxisPlacement {
+        let scroll_offset = self.anchor_scroll_offset(anchor_box, positioned_box);
+        let anchor_centered = |anchor_start: CssPixels, anchor_size, scroll_offset| abspos_inputs::AxisPlacement {
             mode: abspos_inputs::AbsposAxisMode::InsetFromRect,
             alignment: Some(AbsposAxisAlignment::AnchorCenter {
                 anchor_start,
                 anchor_size,
+                scroll_offset,
             }),
         };
         let rect = containing_block_info.rect;
@@ -2385,12 +2423,14 @@ impl AbsposEngine<'_> {
             containing_block_info.inline_placement = anchor_centered(
                 anchor_rect.left() - containing_block_geometry.padding_left - rect.offset.inline_offset,
                 anchor_rect.width,
+                scroll_offset.x,
             );
         }
         if centers_block {
             containing_block_info.block_placement = anchor_centered(
                 anchor_rect.top() - containing_block_geometry.padding_top - rect.offset.block_offset,
                 anchor_rect.height,
+                scroll_offset.y,
             );
         }
         // NB: Scrolling is physical, while the axes the box is centered in are those of the frame.
@@ -2632,6 +2672,7 @@ impl AbsposEngine<'_> {
             AbsposAxisAlignment::AnchorCenter {
                 anchor_start: anchor_inline_offset - inline_offset,
                 anchor_size: anchor_rect.width,
+                scroll_offset: CssPixels::default(),
             },
         );
         let block_alignment = self_alignment_for_position_area(
@@ -2641,6 +2682,7 @@ impl AbsposEngine<'_> {
             AbsposAxisAlignment::AnchorCenter {
                 anchor_start: anchor_block_offset - block_offset,
                 anchor_size: anchor_rect.height,
+                scroll_offset: CssPixels::default(),
             },
         );
         let stretches = (
@@ -4492,12 +4534,14 @@ impl<'pass> AbsposEngine<'pass> {
                     Some(AbsposAxisAlignment::AnchorCenter {
                         anchor_start,
                         anchor_size,
+                        scroll_offset,
                     }) => Some(
                         start_inset
                             + shift_into_containing_block(
-                                anchor_start + (anchor_size - margin_box_size) / 2 - start_inset,
+                                anchor_start + (anchor_size - margin_box_size) / 2 - start_inset - scroll_offset,
                                 available,
-                            ),
+                            )
+                            + scroll_offset,
                     ),
                     // NB: An overflowing box with a position area aligns as its own self-alignment's explicit
                     //     overflow alignment says, or else minimizes its overflow, aligning with the start of its
