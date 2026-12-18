@@ -2233,6 +2233,20 @@ void RustFFI::web_dom_with_element_geometry_layout(Node const* node, RustFFI::Ge
             return UpdateLayoutReason::ElementClientWidth;
         case RustFFI::GeometryRead::ClientHeight:
             return UpdateLayoutReason::ElementClientHeight;
+        case RustFFI::GeometryRead::OffsetTop:
+            return UpdateLayoutReason::HTMLElementOffsetTop;
+        case RustFFI::GeometryRead::OffsetLeft:
+            return UpdateLayoutReason::HTMLElementOffsetLeft;
+        case RustFFI::GeometryRead::OffsetWidth:
+            return UpdateLayoutReason::HTMLElementOffsetWidth;
+        case RustFFI::GeometryRead::OffsetHeight:
+            return UpdateLayoutReason::HTMLElementOffsetHeight;
+        case RustFFI::GeometryRead::OffsetParent:
+            return UpdateLayoutReason::HTMLElementOffsetParent;
+        case RustFFI::GeometryRead::HTMLImageElementX:
+            return UpdateLayoutReason::HTMLImageElementX;
+        case RustFFI::GeometryRead::HTMLImageElementY:
+            return UpdateLayoutReason::HTMLImageElementY;
         case RustFFI::GeometryRead::ScrollTop:
             return UpdateLayoutReason::ElementScrollTop;
         case RustFFI::GeometryRead::ScrollLeft:

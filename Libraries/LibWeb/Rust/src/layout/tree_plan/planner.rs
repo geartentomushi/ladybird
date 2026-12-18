@@ -4085,14 +4085,13 @@ impl<'a> Planner<'a> {
                 let svg_group_needs_initial_bounds =
                     inputs.construction_facts & element_construction_fact::IS_SVG_GROUP_ELEMENT != 0
                         && self.arena.auto_svg_group_bounds(current).is_none();
-                let content_visibility_skips_contents = !content_visibility_force_layout
-                    && (crate::layout::tree_builder::skips_contents(facts)
-                        || (crate::css::computed_value_views::containment_applies_to_principal_box(facts.display)
-                            && !svg_group_needs_initial_bounds
-                            && content_visibility == crate::css::css_enums::content_visibility::AUTO
-                            && inputs.construction_facts
-                                & element_construction_fact::CONTENT_VISIBILITY_AUTO_IS_RELEVANT
-                                == 0));
+                let content_visibility_skips_contents = crate::layout::tree_builder::skips_contents(facts)
+                    || (!content_visibility_force_layout
+                        && crate::css::computed_value_views::containment_applies_to_principal_box(facts.display)
+                        && !svg_group_needs_initial_bounds
+                        && content_visibility == crate::css::css_enums::content_visibility::AUTO
+                        && inputs.construction_facts & element_construction_fact::CONTENT_VISIBILITY_AUTO_IS_RELEVANT
+                            == 0);
                 if content_visibility_skips_contents {
                     return true;
                 }
