@@ -290,6 +290,10 @@ pub(crate) fn content_plans_same_foreground(
         return false;
     }
     previous.has_same_item_order(content)
+        && block_level_boxes_on_lines(previous)
+            .map(|(_, fragment)| previous.fragments[fragment as usize].layout_node)
+            .eq(block_level_boxes_on_lines(content)
+                .map(|(_, fragment)| content.fragments[fragment as usize].layout_node))
 }
 
 pub(crate) fn text_fragments_are_producers(rows: &impl PaintRead, root: NodeSlotId) -> bool {
@@ -334,6 +338,7 @@ enum PaintOrderFlag {
     HiddenFromDisplay,
     HasZIndex,
     AtomicInlineContent,
+    BlockLevelBoxOnLine,
     FormsContainingBlockForChildren,
     HasResizer,
 }
@@ -349,6 +354,10 @@ impl PaintOrderInputs {
 
     pub(crate) fn is_atomic_inline_content(self) -> bool {
         self.has(PaintOrderFlag::AtomicInlineContent)
+    }
+
+    pub(crate) fn is_block_level_box_on_line(self) -> bool {
+        self.has(PaintOrderFlag::BlockLevelBoxOnLine)
     }
 
     pub(crate) fn forms_containing_block_for_children(self) -> bool {
@@ -411,6 +420,9 @@ impl PaintOrderInputs {
         let atomic_inline_content = !fragmented_inline
             && display.is_inline_outside()
             && is_an_atomic_inline_fragment_of(arena, row, containing_block);
+        let block_level_box_on_line = !fragmented_inline
+            && !display.is_inline_outside()
+            && is_a_block_level_fragment_of(arena, row, containing_block);
         use PaintOrderFlag::*;
         let decisions = [
             (
@@ -439,6 +451,7 @@ impl PaintOrderInputs {
             (HiddenFromDisplay, hidden_from_display),
             (HasZIndex, z_index.is_some()),
             (AtomicInlineContent, atomic_inline_content),
+            (BlockLevelBoxOnLine, block_level_box_on_line),
             (
                 FormsContainingBlockForChildren,
                 arena
@@ -467,6 +480,31 @@ fn is_an_atomic_inline_fragment_of(arena: &impl PaintRead, row: NodeSlotId, line
         .any(|&index| side.fragments()[index as usize].is_atomic_inline)
 }
 
+/// Whether `row` takes up a line of `line_root` as a block-level box inside an inline box.
+fn is_a_block_level_fragment_of(arena: &impl PaintRead, row: NodeSlotId, line_root: NodeSlotId) -> bool {
+    if line_root.is_invalid() || !arena.paintable_row_is_populated(line_root) {
+        return false;
+    }
+    let side = arena.committed_side_data(line_root);
+    side.fragment_indices_of(row).iter().any(|&index| {
+        side.lines()
+            .get(side.fragments()[index as usize].line_index as usize)
+            .is_some_and(|line| line.has_block_level_box)
+    })
+}
+
+/// The block-level boxes that take up lines of `content`, with the index of each one's line.
+fn block_level_boxes_on_lines(
+    content: &crate::layout::inline_content::InlineContent,
+) -> impl Iterator<Item = (u32, u32)> + '_ {
+    content
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.has_block_level_box && line.fragment_count != 0)
+        .map(|(line_index, line)| (line_index as u32, line.first_fragment))
+}
+
 impl PaintScopePlan {
     /// Planning reads the snapshots kept on the rows, and gathers style and layout facts only
     /// for a row that has none.
@@ -487,6 +525,7 @@ impl PaintScopePlan {
             last_inputs: std::cell::Cell::new(None),
             leaves_out,
             last_line_left_out: None,
+            next_block_level_line: None,
         };
         let establishes_stacking_context =
             scope.kind == PaintScopeKind::PaintedAsStackingContext && builder.has_stacking_context(scope.owner);
@@ -540,6 +579,7 @@ struct PaintOrderBuilder<'a, R: PaintRead, LeavesOut: PlanLeavesOut> {
     last_inputs: std::cell::Cell<Option<(NodeSlotId, PaintOrderInputs)>>,
     leaves_out: &'a mut LeavesOut,
     last_line_left_out: Option<(NodeSlotId, u32, bool)>,
+    next_block_level_line: Option<(NodeSlotId, u32)>,
 }
 
 impl<R: PaintRead, LeavesOut: PlanLeavesOut> PaintOrderBuilder<'_, R, LeavesOut> {
@@ -572,6 +612,7 @@ impl<R: PaintRead, LeavesOut: PlanLeavesOut> PaintOrderBuilder<'_, R, LeavesOut>
 
     fn append_foreground(&mut self, paintable: NodeSlotId) {
         let arena = self.layout_arena;
+        self.next_block_level_line = None;
         let root = if node_painting::has_lines(arena, paintable) {
             paintable
         } else if crate::painting::fragment_ownership::is_self_painting_inline(arena, paintable) {
@@ -590,6 +631,7 @@ impl<R: PaintRead, LeavesOut: PlanLeavesOut> PaintOrderBuilder<'_, R, LeavesOut>
         }
         if !text_fragments_are_producers(arena, root) {
             self.append_box_phase(PaintPhase::Foreground);
+            self.append_block_level_boxes_on_lines(paintable, root, u32::MAX);
             return;
         }
         let side = arena.committed_side_data(root);
@@ -603,6 +645,7 @@ impl<R: PaintRead, LeavesOut: PlanLeavesOut> PaintOrderBuilder<'_, R, LeavesOut>
         let filter = crate::painting::fragment_ownership::effective_filter(arena, paintable);
         if content.items.is_empty() {
             for index in 0..content.fragments.len() as u32 {
+                self.append_block_level_boxes_on_lines(paintable, root, content.fragments[index as usize].line_index);
                 if filter.owns_fragment(index)
                     && !self.leaves_out_line(root, content.fragments[index as usize].line_index)
                 {
@@ -621,6 +664,7 @@ impl<R: PaintRead, LeavesOut: PlanLeavesOut> PaintOrderBuilder<'_, R, LeavesOut>
                     content.fragments[index as usize].line_index
                 }
             };
+            self.append_block_level_boxes_on_lines(paintable, root, line_index);
             if self.leaves_out_line(root, line_index) {
                 continue;
             }
@@ -658,9 +702,54 @@ impl<R: PaintRead, LeavesOut: PlanLeavesOut> PaintOrderBuilder<'_, R, LeavesOut>
                 _ => {}
             }
         }
+        self.append_block_level_boxes_on_lines(paintable, root, u32::MAX);
         // The caret is painted over the line's content.
         self.items
             .push(PaintOrderItem::Producer(PaintProducer::ForegroundCommands));
+    }
+
+    /// CSS 2.2 §9.2.1.1 breaks an inline box around a block-level box inside it, so the parts of the inline box on
+    /// the lines after the block-level box come after it in the tree, and paint over it, as an anonymous block box
+    /// following it would. https://drafts.csswg.org/css2/#anonymous-block-level
+    /// Paints the foreground of each block-level box `paintable` owns on the lines of `root` before `before_line`
+    /// that has not been painted yet. A line's plan is never left out for one: the block-level box reaches past it.
+    fn append_block_level_boxes_on_lines(&mut self, paintable: NodeSlotId, root: NodeSlotId, before_line: u32) {
+        let arena = self.layout_arena;
+        let side = arena.committed_side_data(root);
+        let Some(content) = side.inline_content.as_ref() else {
+            return;
+        };
+        let start = self
+            .next_block_level_line
+            .filter(|(line_root, _)| *line_root == root)
+            .map_or(0, |(_, line)| line);
+        if start >= before_line || start as usize >= content.lines.len() {
+            return;
+        }
+        let end = before_line.min(content.lines.len() as u32);
+        self.next_block_level_line = Some((root, end));
+        for (_, fragment) in block_level_boxes_on_lines(content)
+            .skip_while(|&(line_index, _)| line_index < start)
+            .take_while(|&(line_index, _)| line_index < end)
+        {
+            let node = content.fragments[fragment as usize].layout_node;
+            if !arena.paintable_row_is_populated(node)
+                || !self.inputs(node).is_block_level_box_on_line()
+                || self.has_stacking_context(node)
+                || self.inputs(node).has(PaintOrderFlag::Positioned)
+                || self.inputs(node).has(PaintOrderFlag::Floating)
+            {
+                continue;
+            }
+            let owner =
+                crate::painting::fragment_ownership::nearest_self_painting_inline_box(arena, node).unwrap_or(root);
+            if owner == paintable {
+                self.append_child_scope(PaintScope {
+                    owner: node,
+                    kind: PaintScopeKind::Descendants(StackingContextPaintPhase::Foreground),
+                });
+            }
+        }
     }
 
     fn leaves_out_line(&mut self, line_root: NodeSlotId, line_index: u32) -> bool {
@@ -968,6 +1057,14 @@ impl<R: PaintRead, LeavesOut: PlanLeavesOut> PaintOrderBuilder<'_, R, LeavesOut>
 
     fn descendant_phase_is_empty(&self, child: NodeSlotId, phase: StackingContextPaintPhase) -> bool {
         if self.is_painted_at_its_place_on_a_line(child) {
+            return true;
+        }
+        // The line a block-level box takes up inside an inline box paints its foreground.
+        if phase == StackingContextPaintPhase::Foreground
+            && self.inputs(child).is_block_level_box_on_line()
+            && !self.inputs(child).has(PaintOrderFlag::Floating)
+            && !self.inputs(child).has(PaintOrderFlag::Positioned)
+        {
             return true;
         }
         // Inline-blocks and inline-tables paint their backgrounds and internal floats
