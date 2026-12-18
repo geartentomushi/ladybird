@@ -1800,7 +1800,9 @@ impl<'pass> InlineContentPreparer<'pass> {
             style.white_space_collapse(),
             white_space_collapse::COLLAPSE | white_space_collapse::PRESERVE_BREAKS
         );
-        let language = text_chunker::shaping_language(&self.pass, text_node, &style);
+        let base_language = text_chunker::shaping_language(&self.pass, text_node, &style);
+        let text = &self.pass.text_content(text_node).text;
+        let language = base_language.with_script_from_preceding_text(text, self.previous_text.unwrap_or_default());
         let chunks = text_chunker::text_chunks(
             &self.pass,
             text_node,
@@ -1808,13 +1810,14 @@ impl<'pass> InlineContentPreparer<'pass> {
             should_wrap_lines,
             should_respect_linebreaks,
             self.bidi.levels_for_node(text_node).as_deref(),
-            language,
+            base_language,
         );
         let facts = self.facts(text_node);
         let letter_spacing = style.letter_spacing().to_double() as f32;
         let word_spacing = style.word_spacing().to_double() as f32;
-        let can_memoize_independent_chunks =
-            self.is_unidirectional_left_to_right && style.writing_mode() == writing_mode::HORIZONTAL_TB;
+        let can_memoize_independent_chunks = language == base_language
+            && self.is_unidirectional_left_to_right
+            && style.writing_mode() == writing_mode::HORIZONTAL_TB;
         let independent_chunks_until = if can_memoize_independent_chunks
             && chunks.has_independent_chunks_for_spacing(letter_spacing, word_spacing)
         {
@@ -1824,7 +1827,7 @@ impl<'pass> InlineContentPreparer<'pass> {
         };
         self.text_node_context = Some(TextNodeContext {
             chunks,
-            text: &self.pass.text_content(text_node).text,
+            text,
             next_chunk_index: 0,
             independent_chunks_until,
             can_memoize_independent_chunks,

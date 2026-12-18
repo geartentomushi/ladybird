@@ -8,7 +8,7 @@ use super::fc_run_cache::{FcRunCacheValidity, run_root_validity};
 use super::inline_level_iterator::ItemType;
 use super::*;
 use libgfx_rust::font::FontHandle;
-use libgfx_rust::text_layout::{ShapingLanguage, SharedShape};
+use libgfx_rust::text_layout::{LanguageTag, ShapingLanguage, SharedShape};
 use std::sync::Arc;
 
 pub(crate) struct PreparedInlineContent {
@@ -17,7 +17,7 @@ pub(crate) struct PreparedInlineContent {
     pub(super) box_events: Box<[InlineBoxEvent]>,
     pub(super) fonts: Box<[FontHandle]>,
     /// The language the text is shaped in, other than in the text nodes of [`Self::other_languages`].
-    pub(super) language: ShapingLanguage,
+    pub(super) language: LanguageTag,
     pub(super) other_languages: Option<Box<HashMap<Node, ShapingLanguage>>>,
     pub(super) tab_stops: Box<[PreparedTabStop]>,
     /// The prepared item index of each tab stop, in the same order.
@@ -258,8 +258,13 @@ impl InlineContentPreparationBuffers {
         let language = self
             .languages
             .first()
-            .map_or_else(ShapingLanguage::default, |&(_, language)| language);
-        let other_languages: HashMap<_, _> = self.languages.drain(..).filter(|&(_, kept)| kept != language).collect();
+            .map_or_else(LanguageTag::default, |&(_, language)| language.tag());
+        let default_language = ShapingLanguage::from_language_tag(language);
+        let other_languages: HashMap<_, _> = self
+            .languages
+            .drain(..)
+            .filter(|&(_, kept)| kept != default_language)
+            .collect();
         let other_languages = (!other_languages.is_empty()).then(|| Box::new(other_languages));
         PreparedInlineContent {
             validity,
@@ -307,7 +312,7 @@ impl PreparedInlineContent {
         self.other_languages
             .as_ref()
             .and_then(|languages| languages.get(&item.node()).copied())
-            .unwrap_or(self.language)
+            .unwrap_or_else(|| ShapingLanguage::from_language_tag(self.language))
     }
 
     pub(crate) fn for_block_container(

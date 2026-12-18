@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<link rel="match" href="../../expected/css/localized-punctuation-across-inline-boundaries-ref.html">
+<style>
+    @font-face { font-family: CJK; src: url(../wpt-import/fonts/noto/cjk/NotoSansCJKjp-Regular-subset-chws.otf); }
+    div { font: 20px/1.5 CJK; }
+    .vertical { writing-mode: vertical-rl; }
+</style>
+<div lang="zh-Hans">国国<span>“</span><br><span>“</span></div>
+<div lang="zh-Hans" class="vertical">国国<span>“</span><br><span>“</span></div>

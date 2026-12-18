@@ -1805,7 +1805,7 @@ pub(crate) fn text_chunks(
             parent_style.writing_mode(),
             writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR
         ) && parent_style.text_orientation() == text_orientation::MIXED,
-        shaping_language,
+        shaping_language: shaping_language.tag(),
     };
     let text = &pass.text_content(node).text;
     let make_chunks = || ChunkedText {

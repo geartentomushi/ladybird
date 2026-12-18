@@ -1286,6 +1286,11 @@ Status tags:
 - **Why it existed**: Inline layout and text painting did not use the computed emphasis style, color, or position.
 - **Fix**: Center the selected filled, open, or string mark over or under each eligible grapheme, resolve its color against the text's style, and reserve space on the chosen side of the line. Vertical text and interactions with ruby annotations remain out of scope.
 
+### PR: TBD — Preserve localized punctuation across inline boundaries *(Active)*
+- **Issue**: A Chinese opening quote could change shape when wrapped in an inline element, causing horizontal and vertical `text-spacing-trim-start-001.html` reftests to disagree.
+- **Why it existed**: Upstream language-aware shaping enabled the Chinese form in a run of Han characters, but HarfBuzz could not infer the script from a quote in a separate run.
+- **Fix**: When a language-tagged run has no script of its own, let it use the preceding inline text's script without joining the runs or carrying the script across a hard break.
+
 ### [PR #173](https://github.com/geartentomushi/ladybird/pull/173) — Accept `auto` for `text-emphasis-position` *(Active)*
 - **Issue**: The position longhand rejected `auto`, including in Typed OM.
 - **Why it existed**: The parser accepted only explicit sides.
