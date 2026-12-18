@@ -3463,13 +3463,14 @@ impl<'pass> TableFormattingContext<'pass> {
         height.is_length().then(|| height.to_px(CssPixels::default()))
     }
 
-    /// Makes the rows of each row group with a length block size at least as tall as that size together, growing their
-    /// reference block sizes in proportion to them.
+    /// Makes the rows of each row group with a length block size at least as tall as that size together, handing the
+    /// missing size out to them as the table's extra block size is (see grow_rows).
     // INTEROP: CSS 2.1 leaves the effect of a block size of a row group undefined, and css-tables-3 does not define it
     //          yet. Like Chrome, a length block size of a row group is a minimum for the rows it holds, including the
     //          border spacing between them.
     fn grow_rows_to_row_group_block_sizes(&mut self) {
         let spacing = self.border_spacing_block();
+        let cells_by_row = self.cells_by_row();
         let mut start = 0;
         while start < self.rows.len() {
             let group = self.parent(self.rows[start].box_);
@@ -3491,9 +3492,14 @@ impl<'pass> TableFormattingContext<'pass> {
                 sum + self.rows[index].reference_block_size
             });
             if group_block_size > rows_block_size {
-                self.grow_rows_proportionally(&rows, group_block_size - rows_block_size, |row| {
-                    &mut row.reference_block_size
-                });
+                self.grow_rows(
+                    &rows,
+                    &rows,
+                    &cells_by_row,
+                    group_block_size - rows_block_size,
+                    self.table_percentage_basis,
+                    |row| &mut row.reference_block_size,
+                );
             }
         }
     }
@@ -3628,15 +3634,55 @@ impl<'pass> TableFormattingContext<'pass> {
         let acts_as_auto = |size: &ComputedSize| {
             size.is_auto() || (size.contains_percentage() && size.percentage_fraction().is_none())
         };
-        // NB: A row in a row group with a length block size has had its share of that size (see
-        //     grow_rows_to_row_group_block_sizes), so it is not auto either.
         acts_as_auto(self.style(self.rows[row_index].box_).height())
-            && self
-                .row_group_length_block_size(self.parent(self.rows[row_index].box_))
-                .is_none()
             && cells_of_row
                 .iter()
                 .all(|&cell_index| acts_as_auto(self.style(self.cells[cell_index].box_).height()))
+    }
+
+    fn cells_by_row(&self) -> Vec<Vec<usize>> {
+        let mut cells_by_row = vec![Vec::new(); self.rows.len()];
+        for (cell_index, cell) in self.cells.iter().enumerate() {
+            cells_by_row[cell.row_index].push(cell_index);
+        }
+        cells_by_row
+    }
+
+    /// Adds `amount` to the `block_size` of `rows`: first to the rows with a percentage block size, up to that size,
+    /// then to the auto rows among `proportional_rows` in proportion to their sizes, or to all of them if none is auto.
+    fn grow_rows(
+        &mut self,
+        rows: &[usize],
+        proportional_rows: &[usize],
+        cells_by_row: &[Vec<usize>],
+        mut amount: CssPixels,
+        percentage_basis: CssPixels,
+        block_size: fn(&mut Row) -> &mut CssPixels,
+    ) {
+        for &index in rows {
+            if amount <= CssPixels::default() {
+                return;
+            }
+            if let Some(size) = self.row_percentage_block_size(index, &cells_by_row[index], percentage_basis) {
+                let row_block_size = block_size(&mut self.rows[index]);
+                let growth = (size - *row_block_size).max(CssPixels::default()).min(amount);
+                *row_block_size += growth;
+                amount -= growth;
+            }
+        }
+        if amount <= CssPixels::default() {
+            return;
+        }
+        let auto_rows = proportional_rows
+            .iter()
+            .copied()
+            .filter(|&index| self.row_is_auto(index, &cells_by_row[index]))
+            .collect::<Vec<_>>();
+        if auto_rows.is_empty() {
+            self.grow_rows_proportionally(proportional_rows, amount, block_size);
+        } else {
+            self.grow_rows_proportionally(&auto_rows, amount, block_size);
+        }
     }
 
     /// Adds `amount` to the `block_size` of `rows`, in proportion to their current `block_size`, or in equal shares if
@@ -3699,11 +3745,8 @@ impl<'pass> TableFormattingContext<'pass> {
         if self.table_block_size <= sum {
             self.table_block_size = sum;
         } else {
-            let mut excess = self.table_block_size - sum;
-            let mut cells_by_row = vec![Vec::new(); self.rows.len()];
-            for (cell_index, cell) in self.cells.iter().enumerate() {
-                cells_by_row[cell.row_index].push(cell_index);
-            }
+            let excess = self.table_block_size - sum;
+            let cells_by_row = self.cells_by_row();
             // NB: Only the first header group and the first footer group are rendered as such, and the rows are in
             //     layout order, which puts them first and last (see row_containers_in_layout_order). Any other header
             //     or footer group acts as an ordinary row group.
@@ -3733,30 +3776,29 @@ impl<'pass> TableFormattingContext<'pass> {
                 });
                 (body_rows, body_sum + excess)
             };
-            for &index in &growing_rows {
-                if excess <= CssPixels::default() {
-                    break;
-                }
-                if let Some(size) = self.row_percentage_block_size(index, &cells_by_row[index], percentage_basis) {
-                    let growth = (size - self.rows[index].final_block_size)
-                        .max(CssPixels::default())
-                        .min(excess);
-                    self.rows[index].final_block_size += growth;
-                    excess -= growth;
-                }
-            }
-            if excess > CssPixels::default() {
-                let auto_rows = growing_rows
-                    .iter()
-                    .copied()
-                    .filter(|&index| self.row_is_auto(index, &cells_by_row[index]))
-                    .collect::<Vec<_>>();
-                if auto_rows.is_empty() {
-                    self.grow_rows_proportionally(&growing_rows, excess, |row| &mut row.final_block_size);
-                } else {
-                    self.grow_rows_proportionally(&auto_rows, excess, |row| &mut row.final_block_size);
-                }
-            }
+            // INTEROP: Like Chrome, rows in row groups with a length block size, which already hold that size (see
+            //          grow_rows_to_row_group_block_sizes), only grow further when every growing row is in one.
+            let rows_outside_sized_groups = growing_rows
+                .iter()
+                .copied()
+                .filter(|&index| {
+                    self.row_group_length_block_size(self.parent(self.rows[index].box_))
+                        .is_none()
+                })
+                .collect::<Vec<_>>();
+            let proportional_rows = if rows_outside_sized_groups.is_empty() {
+                &growing_rows
+            } else {
+                &rows_outside_sized_groups
+            };
+            self.grow_rows(
+                &growing_rows,
+                proportional_rows,
+                &cells_by_row,
+                excess,
+                percentage_basis,
+                |row| &mut row.final_block_size,
+            );
         }
         // Add undistributable space due to border spacing: https://www.w3.org/TR/css-tables-3/#computing-undistributable-space.
         let spacing = self.border_spacing_block();

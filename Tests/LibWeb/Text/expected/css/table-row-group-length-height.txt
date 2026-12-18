@@ -1,0 +1,8 @@
+auto-table: table 100, groups 100, rows 100
+fixed-head: table 100, groups 20 / 80, rows 20 / 80
+spacing: table 120, groups 100, rows 30 / 60
+fixed-and-auto-bodies: table 100, groups 40 / 60, rows 40 / 60
+fixed-bodies: table 100, groups 60 / 40, rows 60 / 40
+fixed-and-auto-rows: table 100, groups 100, rows 20 / 80
+percentage-row: table 100, groups 100, rows 50 / 50
+auto-body-with-fixed-row: table 100, groups 30 / 70, rows 30 / 70

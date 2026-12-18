@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    table {
+        width: 100px;
+        border-spacing: 0;
+    }
+    td {
+        padding: 0;
+        font: 16px/20px serif;
+    }
+</style>
+<table id="auto-table"><tbody style="height: 100px"><tr><td>x</td></tr></tbody></table>
+<table id="fixed-head" style="height: 100px">
+    <thead style="height: 20px"><tr><td>x</td></tr></thead>
+    <tbody style="height: 30px"><tr><td>x</td></tr></tbody>
+</table>
+<table id="spacing" style="border-spacing: 0 10px"><tbody style="height: 100px"><tr><td>x</td></tr><tr><td>x<br>x</td></tr></tbody></table>
+<table id="fixed-and-auto-bodies" style="height: 100px">
+    <tbody style="height: 40px"><tr><td>x</td></tr></tbody>
+    <tbody><tr><td>x</td></tr></tbody>
+</table>
+<table id="fixed-bodies" style="height: 100px">
+    <tbody style="height: 30px"><tr><td>x</td></tr></tbody>
+    <tbody style="height: 20px"><tr><td>x</td></tr></tbody>
+</table>
+<table id="fixed-and-auto-rows">
+    <tbody style="height: 100px"><tr style="height: 20px"><td>x</td></tr><tr><td>x</td></tr></tbody>
+</table>
+<table id="percentage-row" style="height: 100px">
+    <tbody style="height: 100px"><tr style="height: 50%"><td>x</td></tr><tr><td>x</td></tr></tbody>
+</table>
+<table id="auto-body-with-fixed-row" style="height: 100px">
+    <tbody style="height: 30px"><tr><td>x</td></tr></tbody>
+    <tbody><tr style="height: 20px"><td>x</td></tr></tbody>
+</table>
+<script>
+    test(() => {
+        const height = element => element.getBoundingClientRect().height;
+        for (const table of document.querySelectorAll("table")) {
+            const groups = [...table.querySelectorAll("thead, tbody")].map(height).join(" / ");
+            const rows = [...table.querySelectorAll("tr")].map(height).join(" / ");
+            println(`${table.id}: table ${height(table)}, groups ${groups}, rows ${rows}`);
+        }
+    });
+</script>
