@@ -264,7 +264,7 @@ Status tags:
 - **Issue**: When a block sits inside an inline such as a bordered `<span>`, the part of the span after the block could paint underneath the block's text instead of on top of it. Four CSS2 tests (`block-in-inline-empty-001/004`, `emptyspan-1/4`) started failing after the upstream sync, which moved the empty span 1px into the text.
 - **Why it existed**: Ladybird painted every line's inline borders and text first, then painted the content of blocks nested inside inlines afterwards. CSS 2 splits the inline around the block, so the parts after the block come after it in painting order ([CSS 2 §9.2.1.1](https://drafts.csswg.org/css2/#anonymous-block-level)).
 - **Fix**: Paint the content of a block inside an inline at its own line, between the lines before and after it, and skip it in the later nested-content pass.
-- **PR**: pending
+- **PR**: [#330](https://github.com/geartentomushi/ladybird/pull/330)
 
 ### Paint CSS backgrounds inside the border area *(Active)*
 - **Issue**: Background colors and images could not be clipped to the painted border, alone or together with text.
