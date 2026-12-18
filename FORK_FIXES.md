@@ -1124,7 +1124,7 @@ Status tags:
 - **Fix**: Recheck position options against the scrolled anchor geometry and keep the current option when it still fits.
 - **Sync regression coverage**: `anchor-fallback-scroll-order-and-visible-overflow.html` verifies that a successful fallback remains in use while it still fits, even when `position-try-order` would now prefer another option.
 
-### PR: TBD — Keep intermediate anchor fallbacks from sticking *(Active)*
+### [PR #334](https://github.com/geartentomushi/ladybird/pull/334) — Keep intermediate anchor fallbacks from sticking *(Active)*
 - **Issue**: A transient fallback could persist after sequential scroll offsets or an anchor size change.
 - **Why it existed**: Forced intermediate layouts overrode the option recorded at resize observation. A geometry read in the next animation frame could also consume a previous frame's layout before it recorded its option.
 - **Fix**: Prefer the last recorded option. Keep layout in step with resize observation for documents already using position options, and record options when a flown layout completes at the rendering boundary.
