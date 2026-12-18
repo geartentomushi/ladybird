@@ -1,0 +1,2 @@
+Item widths: 50, 50
+Item offsets: 0, 0

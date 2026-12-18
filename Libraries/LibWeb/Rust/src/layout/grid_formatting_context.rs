@@ -4591,7 +4591,15 @@ impl<'pass> GridFormattingContext<'pass> {
         if tracks.peek().is_some() && tracks.all(|track| track.max_sizing.is_min_content()) {
             return self.min_content_contribution(item, Axis::Row);
         }
-        self.max_content_contribution(item, Axis::Row)
+        let maximum = self.max_content_contribution(item, Axis::Row);
+        if self.item_establishes_orthogonal_flow(item)
+            && let AvailableSize::Definite(available) = self.axis_available(Axis::Row)
+        {
+            return maximum
+                .min(available)
+                .max(self.min_content_contribution(item, Axis::Row));
+        }
+        maximum
     }
 
     fn fork_candidates(&self) -> Vec<usize> {
