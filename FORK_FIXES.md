@@ -75,6 +75,11 @@ Status tags:
 
 ## WebCodecs & Video Playback
 
+### [PR #345](https://github.com/geartentomushi/ladybird/pull/345) — Accept overlapping partial responses when loading media *(Active)*
+- **Issue**: Media could fail to start if a server returned a byte range that started before the requested byte but included it.
+- **Why it existed**: Upstream commit `eb64074c826` made media requests always use a range, exposing a check that rejected responses whose start did not match exactly.
+- **Fix**: Skip the bytes before the requested offset and use the rest of the response, while still rejecting invalid ranges and responses that do not cover the requested byte.
+
 ### [PR #298](https://github.com/geartentomushi/ladybird/pull/298) — End MediaStream playback immediately when the stream becomes inactive *(Active)*
 - **Issue**: Removing the last audio track from an audio+video `MediaStream` did not immediately mark `<audio>` elements as `ended` or fire the `ended` event, regressing WPT `/mediacapture-streams/MediaStream-removetrack.https.html`.
 - **Why it existed**: Upstream commit `b10626380f8` tied `HTMLMediaElement` MediaStream ended state to `PlaybackManager::state() == Ended`, which waits for `LiveDemuxer::PLAYBACK_DELAY` (~150 ms) before transitioning to `Ended`.

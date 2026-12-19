@@ -3,9 +3,8 @@
 <script>
     // Once a media element has its metadata, a failed response to a range request is a fatal network error: The element
     // gets a MEDIA_ERR_NETWORK error and fires error at itself, rather than failing over to its next <source> candidate.
-    // The echo answers every request with 206 and the entire resource, whatever range was requested: The initial
-    // request asks for the range from the start, so its response passes verification. But the range request that a
-    // seek far past the buffered data makes fails verification, since the response doesn't begin at the requested byte.
+    // The initial request receives the resource. After its metadata arrives, the echo is replaced with a response
+    // that does not cover the byte needed by a seek past the buffered data.
     asyncTest(async done => {
         const server = httpTestServer();
 
@@ -21,7 +20,8 @@
         for (let i = 0; i < mediaBytes.length; i += 0x8000)
             binary += String.fromCharCode(...mediaBytes.subarray(i, i + 0x8000));
 
-        const mediaURL = await server.createEcho("GET", `/echo/failed-range-response-${crypto.randomUUID()}.mp3`, {
+        const path = `/echo/failed-range-response-${crypto.randomUUID()}.mp3`;
+        const mediaURL = await server.createEcho("GET", path, {
             status: 206,
             headers: {
                 "Content-Type": "audio/mpeg",
@@ -54,8 +54,20 @@
         });
         audio.addEventListener(
             "loadedmetadata",
-            () => {
+            async () => {
                 println("loadedmetadata fired");
+                await server.createEcho("GET", path, {
+                    replace: true,
+                    status: 206,
+                    headers: {
+                        "Content-Type": "audio/mpeg",
+                        "Content-Length": "1",
+                        "Content-Range": `bytes 0-0/${mediaBytes.length}`,
+                        "Accept-Ranges": "bytes",
+                        "Cache-Control": "no-store",
+                    },
+                    body: binary[0],
+                });
                 audio.currentTime = audio.duration - 1;
             },
             { once: true }
