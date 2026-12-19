@@ -4311,8 +4311,8 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         .automatic_content_block_size
     }
 
-    /// Buttons and text inputs center their content within their content box, which therefore has to be definite
-    /// before the content is laid out, also where a min or max block size decides an automatic block size.
+    /// Buttons, selects, and text and date/time inputs center their content in their content box. Make the box
+    /// definite before laying out its content when a minimum or maximum decides its automatic block size.
     pub(crate) fn make_form_control_content_box_definite(
         &self,
         sized_cells: SizedCells<'_>,
@@ -4325,11 +4325,12 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         let facts = self.facts(node);
         // https://drafts.csswg.org/css-ui-4/#input-rules
         // The content is vertically centered
-        // NB: A text input that lays out its content as an ordinary box centers its content too, including content
-        //     that overflows a content box made shorter by a max-height.
-        let text_input_content_is_ordinary_box = facts.lays_out_text_input_content_as_ordinary_box();
+        // NB: Inputs laid out from their contents, including date and time fields, center even when max-height
+        //     makes their content box shorter than their content.
+        let centers_input_content = facts.lays_out_text_input_content_as_ordinary_box()
+            || (facts.is_html_input_element() && facts.is_form_control_sized_by_its_content());
         // NB: A select centers its label within the box its shadow tree's percentage-height wrapper fills.
-        if !facts.uses_button_layout() && !text_input_content_is_ordinary_box && !facts.is_select_box() {
+        if !facts.uses_button_layout() && !centers_input_content && !facts.is_select_box() {
             return;
         }
         // Flex/grid-inside controls are their own flex/grid container, which aligns their content itself, so there is
@@ -4339,11 +4340,10 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
             return;
         }
         // With auto height and no min-height the content box already exactly wraps the content, so there is
-        // no extra space to center within and no need to force a definite content box. A text input's max-height can
+        // no extra space to center within and no need to force a definite content box. An input's max-height can
         // still make its content box shorter than its content.
-        let max_height_can_clamp_text_input_content =
-            text_input_content_is_ordinary_box && !style.max_height().is_auto();
-        if style.height().is_auto() && is_plain_auto(style.min_height()) && !max_height_can_clamp_text_input_content {
+        let max_height_can_clamp_input_content = centers_input_content && !style.max_height().is_auto();
+        if style.height().is_auto() && is_plain_auto(style.min_height()) && !max_height_can_clamp_input_content {
             return;
         }
         if sized.metrics().has_definite_block_size() {
@@ -4372,10 +4372,10 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         let used_block_size =
             self.clamp_block_size_to_min_max(sized, preferred_block_size, available_space, constraints);
         // Only force a definite content box when a button's used block size exceeds its content block size, so a larger
-        // preferred or minimum size has room to center within, or when a text input's differs from it in either
+        // preferred or minimum size has room to center within, or when an input's differs from it in either
         // direction. A content-sized box stays indefinite, so an intrinsic keyword does not resolve percentage-sized
         // descendants.
-        let content_box_needs_to_be_definite = if text_input_content_is_ordinary_box {
+        let content_box_needs_to_be_definite = if centers_input_content {
             used_block_size != natural
         } else {
             used_block_size > natural
