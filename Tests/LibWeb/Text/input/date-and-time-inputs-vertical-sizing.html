@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<script>
+    test(() => {
+        for (const [type, value] of [["date", "275760-09-13"], ["time", "23:59"]]) {
+            const input = document.body.appendChild(document.createElement("input"));
+            input.type = type;
+            const style = getComputedStyle(input);
+            const horizontalInlineSize = style.inlineSize;
+            const horizontalBlockSize = style.blockSize;
+
+            for (const mode of ["vertical-lr", "vertical-rl", "sideways-lr", "sideways-rl"]) {
+                input.style.writingMode = mode;
+                input.value = "";
+                const fitsEmptyFields = style.height === horizontalInlineSize && style.width === horizontalBlockSize;
+                input.value = value;
+                const fitsFilledFields = style.height === horizontalInlineSize && style.width === horizontalBlockSize;
+                println(`${type} ${mode} fits empty and filled fields: ${fitsEmptyFields && fitsFilledFields}`);
+            }
+            input.remove();
+        }
+    });
+</script>
