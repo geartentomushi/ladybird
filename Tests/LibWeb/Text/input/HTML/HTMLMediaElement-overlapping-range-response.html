@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(done => {
+        const audio = document.createElement("audio");
+        audio.muted = true;
+        audio.addEventListener("playing", () => {
+            println("Playback started with an overlapping range response");
+            done();
+        });
+        audio.addEventListener("error", () => {
+            println(`Playback failed: ${audio.error.message}`);
+            done();
+        });
+        audio.src = httpTestServer().getStaticURL("Text/input/HTML/resources/overlapping-range-response.py");
+        document.body.append(audio);
+        audio.play().catch(() => {});
+    });
+</script>
