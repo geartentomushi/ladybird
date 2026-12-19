@@ -248,6 +248,11 @@ Status tags:
 - **Why it existed**: The number input's internal text wrapper only allowed itself to shrink horizontally (`min-width: 0`), so in vertical writing modes it grew with the text past the input instead of letting the text scroll inside it. Upstream's newer cursor reveal then scrolled the page to follow the cursor out of the input.
 - **Fix**: Use the logical `min-inline-size: 0` so the wrapper stays inside the input in every writing mode, and the input scrolls the text itself.
 
+### Fork sync follow-up — Keep selected options inside selectedcontent from copying themselves *(Active)*
+- **Issue**: Malformed markup that nested a selected option inside a select's own selectedcontent could duplicate that content and lose a declarative shadow root, failing the selectedcontent strict-dynamic WPT after the upstream sync.
+- **Why it existed**: The parser now runs an option's end-of-children steps when the adoption agency algorithm removes it, as the spec requires. Our nearest-ancestor-select lookup still treated an option inside selectedcontent as belonging to the select, so the option copied itself into the selectedcontent that contained it.
+- **Fix**: Stop the nearest-ancestor-select lookup at a selectedcontent element, matching the current HTML spec. Options cloned into selectedcontent are no longer associated with the select. Chrome and Firefox already pass the test.
+
 ### [#329](https://github.com/geartentomushi/ladybird/pull/329) — Respect plaintext direction when measuring text input overflow *(Active)*
 - **Issue**: A left-to-right text input with `unicode-bidi: plaintext` reported horizontal overflow for right-to-left text that should not be scrollable.
 - **Why it existed**: After the input began measuring its inner scrolling box, that box used the default bidirectional text behavior instead of the setting on the input.

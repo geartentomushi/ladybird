@@ -182,8 +182,13 @@ pub(crate) fn nearest_ancestor_select(element: NodeRef) -> Option<NodeRef> {
     let mut ancestor = element.parent();
     while let Some(current) = ancestor {
         match current.class_id() {
-            // 1. If ancestor is a datalist, hr, or option element, then return null.
-            NodeClassId::HTMLDataListElement | NodeClassId::HTMLHRElement | NodeClassId::HTMLOptionElement => {
+            // 1. If ancestor is a datalist, hr, option, or selectedcontent element, then return null.
+            //    NOTE: The option elements cloned into a selectedcontent element are not associated with the select
+            //          element.
+            NodeClassId::HTMLDataListElement
+            | NodeClassId::HTMLHRElement
+            | NodeClassId::HTMLOptionElement
+            | NodeClassId::HTMLSelectedContentElement => {
                 return None;
             }
             // 2. If ancestor is an optgroup element:
