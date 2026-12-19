@@ -242,6 +242,20 @@ class NightlyRegressionsTest(unittest.TestCase):
         candidates, _ = wpt_candidates(previous, current, "", {})
         self.assertEqual({entry["test"] for entry in candidates}, {sibling})
 
+    def test_boundary_reappend_excludes_only_the_known_subtest_failure(self):
+        path = "/uievents/mouse/mouse_boundary_events_after_reappending_last_over_target.tentative.html"
+        name = (
+            "After re-appending the last over element to the deepest mouseenter target without the original parent "
+            "after mouseover, mouse boundary events should not be fired"
+        )
+        known = json.dumps(["", path, name])
+        sibling = json.dumps(["", path, name.replace("after mouseover", "at mouseover")])
+        previous = {known: "PASS", sibling: "PASS"}
+        for status, expected in (("PASS", {sibling}), ("FAIL", {sibling}), ("TIMEOUT", {known, sibling})):
+            with self.subTest(status=status):
+                candidates, _ = wpt_candidates(previous, {known: status, sibling: "FAIL"}, "", {})
+                self.assertEqual({entry["test"] for entry in candidates}, expected)
+
     def test_known_flaky_wpt_timeout_only_excludes_the_matching_file_result(self):
         for path in (
             "/navigation-timing/prefetch-transfer-size-executor.html",

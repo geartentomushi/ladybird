@@ -100,6 +100,16 @@ WPT_KNOWN_SUBTEST_FAILURES = {
             "Test",
         ]
     ),
+    # Upstream 8d2009fdd3a0 retargets removed hover targets. Firefox fires the
+    # same events and Chrome also fails. Ladybird flips between PASS and FAIL.
+    json.dumps(
+        [
+            "",
+            "/uievents/mouse/mouse_boundary_events_after_reappending_last_over_target.tentative.html",
+            "After re-appending the last over element to the deepest mouseenter target without the original parent "
+            "after mouseover, mouse boundary events should not be fired",
+        ]
+    ),
 }
 WptRerun = Callable[[str, str, float], dict[str, str]]
 SITE_BASELINE_STATUSES = {
