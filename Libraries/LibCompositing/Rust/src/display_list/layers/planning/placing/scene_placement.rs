@@ -11,7 +11,6 @@ use crate::display_list::commands::DisplayListCommandRun;
 use crate::display_list::layers::GroupChildren;
 use crate::display_list::plane_spaces::plane_is_shown_in_perspective;
 use crate::display_list::window_server_placement::backdrop_holds_what_is_drawn_outside_every_layer;
-use crate::visual_context::SpatialData;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -321,27 +320,14 @@ impl ScenePlacement<'_, '_> {
     fn should_raster_planes_together(&self, root: SpatialNodeIndex, planes: &[PlaneLayer]) -> bool {
         let p = self.placing;
         let first_space = planes[0].location.raster_space_index;
-        let lone_plane_in_projected_context = self.graph.spaces[first_space.0].raster_root().is_some()
+        let space = &self.graph.spaces[first_space.0];
+        let lone_plane_in_projected_context = space.raster_root().is_some()
             && planes
                 .iter()
                 .all(|plane| plane.location.raster_space_index == first_space)
-            && plane_is_shown_in_perspective(p.tree, root);
-        let has_sticky_content = planes.iter().any(|plane| {
-            plane.runs.clone().any(|run| {
-                let mut spatial = p.list.run(run).context.spatial;
-                while spatial != root && spatial != VISUAL_VIEWPORT_NODE_INDEX {
-                    let node = &p.tree.spatial_nodes[spatial.0 as usize];
-                    if matches!(node.data, SpatialData::Sticky(_)) {
-                        return true;
-                    }
-                    spatial = node.parent;
-                }
-                false
-            })
-        });
-        // Direct raster preserves projected edge coverage for a lone plane and keeps sticky intersections in
-        // the same depth-sorted replay. An animated context still needs independently composited rasters.
-        (lone_plane_in_projected_context || has_sticky_content)
+            && plane_is_shown_in_perspective(p.tree, root)
+            && plane_is_shown_in_perspective(p.tree, space.anchor);
+        lone_plane_in_projected_context
             && roots_of_transform_animations(p.tree, |node| {
                 p.depth_sorting.root_of_context_sorting_planes_by_depth(node) == Some(root)
             })

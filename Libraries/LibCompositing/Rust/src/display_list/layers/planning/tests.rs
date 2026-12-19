@@ -1980,34 +1980,6 @@ fn a_lone_painted_projective_plane_is_rastered_directly_unless_animated() {
 }
 
 #[test]
-fn a_sticky_box_inside_a_static_3d_context_is_rastered_with_the_other_planes() {
-    let (mut tree, viewport, plane, _) = tree_with_blending_element_in_plane_sorted_by_depth(false);
-    let projected = append_projected_plane(&mut tree, SpatialNodeIndex(1));
-    let sticky = tree.append_spatial(
-        SpatialData::Sticky(box_sticking_to_top_of_document(viewport.spatial, 100.0, 50.0)),
-        plane.spatial,
-    );
-    let planned = ListOfOneChunk::default()
-        .with(fill(VIEWPORT, GREEN), viewport)
-        .with(
-            fill(ELEMENT, GREEN),
-            ContextRef {
-                spatial: sticky,
-                ..viewport
-            },
-        )
-        .with(
-            fill(ELEMENT, GREEN),
-            ContextRef {
-                spatial: projected,
-                ..viewport
-            },
-        )
-        .planned(&tree, &[]);
-    assert_eq!(layer_kinds(&planned.stack), ["base viewport"]);
-}
-
-#[test]
 fn the_planes_of_a_3d_rendering_context_get_layers_in_spaces_of_their_own() {
     let (mut tree, viewport, plane, _) = tree_with_blending_element_in_plane_sorted_by_depth(false);
     show_an_empty_plane_of_context_in_perspective(&mut tree, SpatialNodeIndex(1));

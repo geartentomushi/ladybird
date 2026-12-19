@@ -268,7 +268,7 @@ Status tags:
 ### Keep sticky intersections and single projected planes crisp *(Active)*
 - **Issue**: Two CSS 3D tests drew a strip of the wrong color at an intersection with a sticky box, and a preserve-3d flattening test had too many mismatched edge pixels.
 - **Why it existed**: The upstream sync made the compositor draw perspective scenes from separate plane layers, which changed intersection coverage for the sticky boxes and resampled the edges of the isolated projected plane.
-- **Fix**: Draw those scenes together in the surrounding raster when they have no compositor-driven transform animation. Other 3D scenes can still use separate plane layers.
+- **Fix**: Limit directly rastered planes to their visible bounds for depth sorting, and raster a lone static plane in a projected context directly to avoid resampling its edges.
 - **PR**: Pending link
 
 ### Honor fixed heights on table row groups *(Active)*
