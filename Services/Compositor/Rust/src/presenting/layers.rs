@@ -26,7 +26,7 @@ use super::tiles::{
 use super::window_server::{WhyMediaIsReplayed, WindowServerLayers};
 use super::{
     ContextPresenting, FrameToPaint, NestedContexts, PresentingEnvironment, composite_inside_effects_of_frame,
-    inflated, rect_of_size, replay_into, replay_with_scroll_offsets,
+    inflated, rect_of_raster_shown_through, rect_of_size, replay_into, replay_with_scroll_offsets,
 };
 use crate::layer_plan::LayerPlan;
 use crate::raster_host::{LiveContent, SurfaceSampling};
@@ -2333,6 +2333,7 @@ impl ContextPresenting {
                 (CompositedInto::SurfaceOfFrame, None)
             }
         };
+        let rect_of_raster_shown = rect_of_raster_shown_through(painted_layers.raster_to_frame, self.raster_rect());
         composite_inside_effects_of_frame(env, surface, frame, composited_into, |compositing_session| {
             let mut steps = Vec::new();
             visit_compositing_tree(
@@ -2357,6 +2358,7 @@ impl ContextPresenting {
                         compositing_session,
                         stack,
                         &steps[index..end],
+                        rect_of_raster_shown,
                         damage_rect,
                         composited_filter_read_reach_by_layer,
                     );
@@ -2387,6 +2389,7 @@ impl ContextPresenting {
         compositing_session: &mut CompositingInsideEffects<'_, '_, FfiRasterPainter>,
         stack: &LayerStack,
         steps: &[CompositionStep<&LayerCompositingInFrame>],
+        rect_of_raster_shown: IntRect,
         damage_rect: IntRect,
         composited_filter_read_reach_by_layer: &[i32],
     ) {
@@ -2419,7 +2422,10 @@ impl ContextPresenting {
                     (None, SpaceToFrame::Offset(offset)) => compositing_session
                         .bounds_in_node_of_rect_of_raster_pixels(
                             space.anchor,
-                            layer.reach.translated(offset.x, offset.y),
+                            layer
+                                .reach
+                                .translated(offset.x, offset.y)
+                                .intersected(rect_of_raster_shown),
                         )
                         .unwrap_or_default(),
                     (None, _) => FloatRect::default(),
