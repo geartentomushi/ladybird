@@ -2419,7 +2419,10 @@ impl ContextPresenting {
                     (None, SpaceToFrame::Offset(offset)) => compositing_session
                         .bounds_in_node_of_rect_of_raster_pixels(
                             space.anchor,
-                            layer.reach.translated(offset.x, offset.y),
+                            layer
+                                .reach
+                                .translated(offset.x, offset.y)
+                                .intersected(self.raster_rect()),
                         )
                         .unwrap_or_default(),
                     (None, _) => FloatRect::default(),
