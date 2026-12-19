@@ -23,11 +23,17 @@ html, body { margin: 0; background: white; }
 #offscreen { position: absolute; left: 0; top: -20px; width: 100px; height: 50px; background: red; }
 #fixed { position: fixed; left: 500px; top: 0; width: 100px; height: 50px; background: red; }
 #spacer { height: 3000px; }
+#scene { position: absolute; left: 300px; top: 300px; width: 100px; height: 100px;
+         transform-style: preserve-3d; perspective: 300px; }
+#planes { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; }
+#flat { position: sticky; top: 0; width: 100%; height: 100%; background: aqua; transform: translateZ(0); }
+#tilted { position: absolute; inset: 0; background: olive; transform: rotateX(30deg); }
 </style>
 <div id="target"></div>
 <div id="offscreen"></div>
 <div id="fixed"></div>
 <div id="spacer"></div>
+<div id="scene"><div id="planes"><div id="flat"></div><div id="tilted"></div></div></div>
 """
 
 
@@ -114,6 +120,19 @@ def main():
             assert result["colors"][0][3] == 0, f"The rows above the viewport aren't transparent: {result}"
             assert result["colors"][1] == red, f"The element's first visible row isn't red: {result}"
             print("PASS: the part of an element outside the viewport is transparent")
+
+            element = command("POST", "element", {"using": "css selector", "value": "#scene"})
+            screenshot = command("GET", f"element/{next(iter(element.values()))}/screenshot")
+            result = command(
+                "POST",
+                "execute/async",
+                {"script": DECODE_SCRIPT, "args": [screenshot, [[50, 25], [50, 75]]]},
+            )
+            assert result is not None, "The 3D scene screenshot isn't a decodable PNG"
+            assert result["colors"] == [[0, 255, 255, 255], [128, 128, 0, 255]], (
+                f"The cropped planes aren't sorted by depth: {result}"
+            )
+            print("PASS: the element screenshot preserves 3D plane ordering")
 
             # On a scrolled page, an element is found where the viewport shows it.
             command("POST", "execute/sync", {"script": "window.scrollTo(0, 100)", "args": []})
