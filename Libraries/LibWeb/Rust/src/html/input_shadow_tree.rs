@@ -600,7 +600,7 @@ fn create_text_input_shadow_tree(main_thread: &mut MainThread<'_>, input: NodeRe
         let container = styled_div(
             main_thread,
             input,
-            "flex: 1; min-width: 0; height: 1lh; overflow: hidden; white-space: pre;",
+            "flex: 1; min-width: 0; block-size: 1lh; overflow: hidden; white-space: pre;",
         );
         append(main_thread, text_container, container);
         hooks::input_step_with(

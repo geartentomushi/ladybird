@@ -73,9 +73,8 @@ const SAMPLE_EPOCH_MILLISECONDS: f64 = 1793454965000.0; // 2026-10-31T13:56:05Z
 const FIELD_STYLE: &str = "font-variant-numeric: tabular-nums; border-radius: 2px;";
 const ACTIVE_FIELD_STYLE: &str =
     "font-variant-numeric: tabular-nums; border-radius: 2px; background-color: AccentColor; color: AccentColorText;";
-// The input is as wide as the widest text each of its fields can show, which a hidden row after the fields lists, so
-// that it keeps its width as its value changes.
-const SIZER_STYLE: &str = "display: block; height: 0; overflow: hidden; visibility: hidden;";
+// A hidden row lists the widest text each field can show to keep the input's inline size stable as its value changes.
+const SIZER_STYLE: &str = "display: block; block-size: 0; overflow: hidden; visibility: hidden;";
 const SIZER_FIELD_STYLE: &str = "display: inline-flex; flex-direction: column; font-variant-numeric: tabular-nums;";
 
 /// The component of the value of a date and time input that a field holds.

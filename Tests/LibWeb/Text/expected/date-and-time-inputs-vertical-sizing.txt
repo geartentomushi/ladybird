@@ -1,0 +1,8 @@
+date vertical-lr fits empty and filled fields: true
+date vertical-rl fits empty and filled fields: true
+date sideways-lr fits empty and filled fields: true
+date sideways-rl fits empty and filled fields: true
+time vertical-lr fits empty and filled fields: true
+time vertical-rl fits empty and filled fields: true
+time sideways-lr fits empty and filled fields: true
+time sideways-rl fits empty and filled fields: true
