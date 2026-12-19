@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<link rel="match" href="../expected/view-transition-name-is-a-backdrop-root-ref.html">
+<style>
+    .background {
+        background: cyan;
+        width: 200px;
+        height: 60px;
+    }
+    .parent {
+        background: blue;
+        margin-left: 50px;
+        width: 100px;
+        height: 60px;
+        transform: translateZ(0);
+    }
+    .named {
+        view-transition-name: shared;
+    }
+    .hinted {
+        will-change: view-transition-name;
+    }
+    .filter {
+        position: relative;
+        left: -50px;
+        top: 20px;
+        width: 200px;
+        height: 20px;
+        backdrop-filter: invert(1);
+    }
+</style>
+<div class="background"><div class="parent named"><div class="filter"></div></div></div>
+<div class="background"><div class="parent"><div class="filter"></div></div></div>
+<div class="background"><div class="parent hinted"><div class="filter"></div></div></div>
+<div class="background"><div class="parent" id="add"><div class="filter"></div></div></div>
+<div class="background"><div class="parent named" id="remove"><div class="filter"></div></div></div>
+<script>
+    requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+            document.getElementById("add").classList.add("named");
+            document.getElementById("remove").classList.remove("named");
+            document.documentElement.classList.remove("reftest-wait");
+        });
+    });
+</script>
+</html>
