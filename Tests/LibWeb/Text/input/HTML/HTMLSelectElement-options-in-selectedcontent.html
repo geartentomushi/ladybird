@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<form id="parsed-form">
+    <select name="parsed" id="parsed">
+        <button>
+            <selectedcontent>
+                <b><option value="nested" selected><div id="moved">Nested</b></div></option>
+            </selectedcontent>
+        </button>
+        <option value="a">A</option>
+    </select>
+</form>
+<form id="scripted-form">
+    <select name="scripted" id="scripted">
+        <button><selectedcontent></selectedcontent></button>
+        <option value="a">A</option>
+        <option value="b" selected>B</option>
+    </select>
+</form>
+<script>
+    function dump(select, form) {
+        const values = Array.from(select.options, option => option.value).join(",");
+        const entries = Array.from(new FormData(form), ([name, value]) => `${name}=${value}`).join("&");
+        println(`${select.id}: options=[${values}] value=${select.value} form=${entries}`);
+    }
+
+    test(() => {
+        const parsed = document.getElementById("parsed");
+        dump(parsed, document.getElementById("parsed-form"));
+
+        const scripted = document.getElementById("scripted");
+        const extra = document.createElement("option");
+        extra.value = "extra";
+        extra.selected = true;
+        scripted.querySelector("selectedcontent").append(extra);
+        dump(scripted, document.getElementById("scripted-form"));
+    });
+</script>

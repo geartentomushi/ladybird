@@ -215,12 +215,14 @@ pub(crate) fn for_each_option(select: NodeRef, mut steps: impl FnMut(NodeRef) ->
         //    - node is an hr element;
         //    - node is an option element;
         //    - node is a datalist element;
+        //    - node is a selectedcontent element;
         //    - node is an optgroup element and node has an ancestor optgroup in between itself and select,
         let skips_descendants = match class_id {
             NodeClassId::HTMLSelectElement
             | NodeClassId::HTMLHRElement
             | NodeClassId::HTMLOptionElement
-            | NodeClassId::HTMLDataListElement => true,
+            | NodeClassId::HTMLDataListElement
+            | NodeClassId::HTMLSelectedContentElement => true,
             NodeClassId::HTMLOptGroupElement => has_optgroup_ancestor_below(current, select),
             _ => false,
         };
