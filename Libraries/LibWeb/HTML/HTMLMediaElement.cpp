@@ -1535,7 +1535,9 @@ void HTMLMediaElement::run_remote_mode_resource_fetch_steps(u64 first_byte, u32 
         // 2. Let updateMedia be to queue a media element task given the media element to run the first appropriate steps from the media data processing
         //    steps list below. (A new task is used for this so that the work described below occurs relative to the appropriate media element event task
         //    source rather than using the networking task source.)
-        auto update_media = GC::create_function(self->heap(), GC::captures(GC::Weak(self), fetch_generation, response_is_cors_cross_origin), [](auto& weak_self, auto& fetch_generation, auto& response_is_cors_cross_origin, ByteBuffer media_data) {
+        auto response_is_partial = response->status() == 206;
+        auto first_requested_byte = response_is_partial ? first_byte : 0;
+        auto update_media = GC::create_function(self->heap(), GC::captures(GC::Weak(self), first_requested_byte, fetch_generation, response_is_cors_cross_origin), [](auto& weak_self, auto& first_requested_byte, auto& fetch_generation, auto& response_is_cors_cross_origin, ByteBuffer media_data) {
             if (!weak_self)
                 return;
             if (fetch_generation != weak_self->m_current_fetch_generation)
@@ -1547,8 +1549,16 @@ void HTMLMediaElement::run_remote_mode_resource_fetch_steps(u64 first_byte, u32 
             //    a canvas gets tainted when the video is drawn on it.
             if (response_is_cors_cross_origin)
                 weak_self->set_media_flag(DOM::RustFFI::MEDIA_DATA_IS_CORS_CROSS_ORIGIN, true);
-            fetch_data->stream->add_chunk_at(fetch_data->offset, media_data.bytes());
-            fetch_data->offset += media_data.size();
+            auto media_bytes = media_data.bytes();
+            if (fetch_data->offset < first_requested_byte) {
+                auto prefix_size = min<u64>(first_requested_byte - fetch_data->offset, media_bytes.size());
+                fetch_data->offset += prefix_size;
+                media_bytes = media_bytes.slice(prefix_size);
+                if (media_bytes.is_empty())
+                    return;
+            }
+            fetch_data->stream->add_chunk_at(fetch_data->offset, media_bytes);
+            fetch_data->offset += media_bytes.size();
 
             weak_self->queue_a_media_element_task(GC::create_function(GC::Heap::the(), [](HTMLMediaElement& self) {
                 self.process_media_data(DOM::RustFFI::MediaFetchingStatus::Ongoing);
@@ -1559,7 +1569,6 @@ void HTMLMediaElement::run_remote_mode_resource_fetch_steps(u64 first_byte, u32 
         //    and if all of the data is available to the user agent without network access, then, the user agent must move on to the final step below.
         //    This might never happen, e.g. when streaming an infinite resource such as web radio, or if the resource is longer than the user agent's
         //    ability to cache data.
-        auto response_is_partial = response->status() == 206;
         auto process_end_of_media = GC::create_function(self->heap(), GC::captures(GC::Weak(self), first_byte, fetch_generation, response_is_partial), [](auto& weak_self, auto& first_byte, auto& fetch_generation, auto& response_is_partial) {
             if (!weak_self)
                 return;
@@ -1806,14 +1815,13 @@ Optional<Utf16String> HTMLMediaElement::verify_response_or_get_failure_reason(GC
 
     auto const& content_range = maybe_content_range.get<HTTP::HeaderList::ContentRangeValues>();
 
-    // AD-HOC: The server chooses where its bytes land in the resource, so hold it to the range that was asked for.
-    //         Otherwise a response could place bytes anywhere, including past the end of the representable resource.
     if (content_range.last_byte_pos < content_range.first_byte_pos)
         return Utf16String::formatted("Content-Range ends before it begins: {}", internal_response->header_list()->get("Content-Range"sv));
     if (content_range.complete_length.has_value() && content_range.last_byte_pos >= content_range.complete_length.value())
         return Utf16String::formatted("Content-Range extends past the complete length: {}", internal_response->header_list()->get("Content-Range"sv));
-    if (content_range.first_byte_pos != first_byte)
-        return Utf16String::formatted("Content-Range does not begin at the requested byte {}: {}", first_byte, internal_response->header_list()->get("Content-Range"sv));
+    // AD-HOC: A response can start earlier than requested, but it must cover the requested byte to make progress.
+    if (first_byte < content_range.first_byte_pos || first_byte > content_range.last_byte_pos)
+        return Utf16String::formatted("Content-Range does not cover the requested byte {}: {}", first_byte, internal_response->header_list()->get("Content-Range"sv));
 
     m_remote_fetch_data->offset = content_range.first_byte_pos;
     if (content_range.complete_length.has_value()) {
