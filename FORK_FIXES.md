@@ -243,6 +243,11 @@ Status tags:
 
 ## HTML Forms & Controls
 
+### Keep vertical number inputs from scrolling the page while typing *(Active; PR pending)*
+- **Issue**: Typing a long number into a vertical (`vertical-lr`, `vertical-rl`, `sideways-rl`) number input scrolled the whole page, failing `text-input-vertical-overflow-no-scroll.html`. Chrome and Firefox keep the page still.
+- **Why it existed**: The number input's internal text wrapper only allowed itself to shrink horizontally (`min-width: 0`), so in vertical writing modes it grew with the text past the input instead of letting the text scroll inside it. Upstream's newer cursor reveal then scrolled the page to follow the cursor out of the input.
+- **Fix**: Use the logical `min-inline-size: 0` so the wrapper stays inside the input in every writing mode, and the input scrolls the text itself.
+
 ### [#329](https://github.com/geartentomushi/ladybird/pull/329) — Respect plaintext direction when measuring text input overflow *(Active)*
 - **Issue**: A left-to-right text input with `unicode-bidi: plaintext` reported horizontal overflow for right-to-left text that should not be scrollable.
 - **Why it existed**: After the input began measuring its inner scrolling box, that box used the default bidirectional text behavior instead of the setting on the input.
