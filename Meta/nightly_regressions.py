@@ -31,6 +31,18 @@ WPT_KNOWN_FLAKY_FILE_TIMEOUTS = {
     "/webrtc/RTCPeerConnection-explicit-rollback-iceGatheringState.html",
 }
 WPT_KNOWN_SUBTEST_FAILURES = {
+    # Upstream 9676217c76 deliberately gives images without alt the image role.
+    # Chrome and Firefox fail the same five cases; w3c/aria#2221 is still open.
+    *(
+        json.dumps(["", "/html-aam/img-src-srcset-roles.tentative.html", name])
+        for name in (
+            "el-img-empty-src-and-no-name",
+            "el-img-empty-src-and-srcset-and-no-name",
+            "el-img-empty-srcset-and-no-name",
+            "el-img-empty-title-no-src-or-srcset",
+            "el-img-no-src-srcset-and-no-name",
+        )
+    ),
     # The spec exposes microphone info after video capture if microphone permission is granted: https://w3c.github.io/mediacapture-main/#set-device-information-exposure
     json.dumps(
         [
