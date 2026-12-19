@@ -1582,6 +1582,11 @@ Status tags:
 
 ## Testing, Tooling & Linters
 
+### PR: TBD — Stop flagging five tentative image role failures *(Active)*
+- **Issue**: The nightly reported five regressions for unnamed images without a source.
+- **Why it existed**: Upstream deliberately gives images without alternative text the image role, as Chrome and Firefox do in these cases. The tentative test expects a different role while the [HTML-AAM proposal](https://github.com/w3c/aria/pull/2221) is still open.
+- **Fix**: Exclude only these five known failures from nightly regression reports without changing browser behavior or skipping the tests.
+
 ### PR: TBD — Keep visible WebDriver targets in place when typing *(Active)*
 - **Issue**: WebDriver moved the page when typing into a field that was already visible.
 - **Why it existed**: Element Send Keys scrolled to its target without checking whether it was already in view.

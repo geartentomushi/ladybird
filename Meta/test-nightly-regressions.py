@@ -230,6 +230,24 @@ class NightlyRegressionsTest(unittest.TestCase):
         candidates, _ = wpt_candidates(previous, current, "", {})
         self.assertEqual({entry["test"] for entry in candidates}, {sibling})
 
+    def test_missing_alt_change_excludes_only_known_image_role_subtests(self):
+        path = "/html-aam/img-src-srcset-roles.tentative.html"
+        known = {
+            json.dumps(["", path, name])
+            for name in (
+                "el-img-empty-src-and-no-name",
+                "el-img-empty-src-and-srcset-and-no-name",
+                "el-img-empty-srcset-and-no-name",
+                "el-img-empty-title-no-src-or-srcset",
+                "el-img-no-src-srcset-and-no-name",
+            )
+        }
+        sibling = json.dumps(["", path, "el-img-empty-alt-no-src-or-srcset"])
+        previous = dict.fromkeys(known | {sibling}, "PASS")
+        current = dict.fromkeys(previous, "FAIL")
+        candidates, _ = wpt_candidates(previous, current, "", {})
+        self.assertEqual({entry["test"] for entry in candidates}, {sibling})
+
     def test_html_namespace_change_excludes_only_known_listbox_subtests(self):
         path = "/html/rendering/widgets/the-select-element/select-as-listbox-default-styles.tentative.html"
         known = {
