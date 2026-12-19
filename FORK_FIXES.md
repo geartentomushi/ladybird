@@ -263,6 +263,11 @@ Status tags:
 - **Why it existed**: After upstream made date and time controls fit their fields, the fields' physical height limited their vertical inline size, and the hidden sizing row added columns to their block size.
 - **Fix**: Give the fields and hidden sizing row logical block sizes so the date and time fields determine the control's inline size in every writing mode.
 
+### [#348](https://github.com/geartentomushi/ladybird/pull/348) — Center date and time fields when their minimum height applies *(Active)*
+- **Issue**: A date input with a minimum height could position its fields and baseline differently from an input with the same explicit height.
+- **Why it existed**: After date and time controls began sizing to their fields, their content-based height no longer used the native sizing path that made a clamped height definite before laying out the fields.
+- **Fix**: Use the existing form control centering path for date and time inputs so their shadow contents can resolve their percentage height against the clamped size.
+
 ### [#329](https://github.com/geartentomushi/ladybird/pull/329) — Respect plaintext direction when measuring text input overflow *(Active)*
 - **Issue**: A left-to-right text input with `unicode-bidi: plaintext` reported horizontal overflow for right-to-left text that should not be scrollable.
 - **Why it existed**: After the input began measuring its inner scrolling box, that box used the default bidirectional text behavior instead of the setting on the input.
