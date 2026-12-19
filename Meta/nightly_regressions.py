@@ -104,6 +104,8 @@ WPT_KNOWN_SUBTEST_FAILURES = {
         )
         for property_name in properties
     ),
+    # Upstream 218813a29d6 scopes html|textarea to HTML; Chrome fails the same way.
+    json.dumps(["", "/html/rendering/non-replaced-elements/form-controls/resets.html", "<textarea> - overflow"]),
     # Upstream b04cc3b238e deliberately allows this assignment for web compatibility.
     json.dumps(
         [

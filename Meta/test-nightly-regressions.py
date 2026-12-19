@@ -208,6 +208,15 @@ class NightlyRegressionsTest(unittest.TestCase):
                     expected.add(known)
                 self.assertEqual({entry["test"] for entry in candidates}, expected)
 
+    def test_textarea_namespace_change_excludes_only_overflow_failure(self):
+        path = "/html/rendering/non-replaced-elements/form-controls/resets.html"
+        known = json.dumps(["", path, "<textarea> - overflow"])
+        sibling = json.dumps(["", path, "<textarea> - display"])
+        previous = {known: "PASS", sibling: "PASS"}
+        current = {known: "FAIL", sibling: "FAIL"}
+        candidates, _ = wpt_candidates(previous, current, "", {})
+        self.assertEqual({entry["test"] for entry in candidates}, {sibling})
+
     def test_deliberate_upstream_changes_exclude_only_specific_subtests(self):
         path = "/domparsing/DOMParser-parseFromString-xml.html"
         known = {
