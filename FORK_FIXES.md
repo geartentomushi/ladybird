@@ -814,6 +814,11 @@ Status tags:
 - **Why it existed**: Skia's source-over paths for rectangular and antialiased clips rounded partially transparent pixels differently.
 - **Fix**: Use the same source-over calculation for masked backdrop layers at full element opacity with or without a rounded clip. Keep the upstream blend path when the element also has group opacity.
 
+### Form backdrop roots for named view transitions *(Active; [PR #344](https://github.com/geartentomushi/ladybird/pull/344))*
+- **Issue**: After the upstream sync, `view-transition-name-is-backdrop-filter-root.html` failed because a descendant's backdrop filter could sample outside the named element.
+- **Why it existed**: The new backdrop-root check recognized filter-effects properties but omitted `view-transition-name`.
+- **Fix**: Treat non-`none` `view-transition-name` and `will-change: view-transition-name` as backdrop roots, even when no view transition is active.
+
 ### Resolve external SVG mask fragments *(Active; PR pending)*
 - **Issue**: A CSS mask URL naming a `<mask>` in an external SVG painted the SVG as an ordinary image.
 - **Why it existed**: The image loader decoded the SVG document but mask painting did not distinguish the referenced resource from the image.
