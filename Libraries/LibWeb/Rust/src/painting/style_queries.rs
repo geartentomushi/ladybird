@@ -149,6 +149,7 @@ pub(crate) fn is_backdrop_root(style: ComputedValuesView<'_>) -> bool {
         || clip_path_has_value(mask)
         || filter_has_filters(&effects.backdrop_filter)
         || effects.mix_blend_mode != crate::css::css_enums::mix_blend_mode::NORMAL
+        || view_transition_name_has_value(style)
         || will_change_has_any_property(
             style,
             &[
@@ -162,6 +163,7 @@ pub(crate) fn is_backdrop_root(style: ComputedValuesView<'_>) -> bool {
                 b"clip-path".as_slice(),
                 b"backdrop-filter".as_slice(),
                 b"mix-blend-mode".as_slice(),
+                b"view-transition-name".as_slice(),
             ],
         )
 }
