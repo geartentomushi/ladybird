@@ -1,0 +1,4 @@
+vertical-lr: page scrolled: false
+vertical-rl: page scrolled: false
+sideways-lr: page scrolled: false
+sideways-rl: page scrolled: false
