@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    body {
+        margin: 0;
+    }
+
+    .spacer {
+        height: 100vh;
+    }
+
+    input {
+        font-family: monospace;
+        height: 200px;
+    }
+</style>
+<div class="spacer"></div>
+<input id="target" type="number">
+<div class="spacer"></div>
+<script>
+    test(() => {
+        const target = document.getElementById("target");
+        for (const writingMode of ["vertical-lr", "vertical-rl", "sideways-lr", "sideways-rl"]) {
+            target.style.writingMode = writingMode;
+            target.value = "";
+            document.documentElement.scrollTop = 0;
+            target.scrollIntoView({ block: "end", inline: "nearest" });
+            const scrollTop = document.documentElement.scrollTop;
+            target.focus({ preventScroll: true });
+
+            // The digits overflow the input in its inline axis, so the input scrolls them and the page stays put.
+            internals.sendText(target, "1".repeat(40));
+            println(`${writingMode}: page scrolled: ${document.documentElement.scrollTop !== scrollTop}`);
+            target.blur();
+        }
+    });
+</script>

@@ -588,7 +588,7 @@ fn create_text_input_shadow_tree(main_thread: &mut MainThread<'_>, input: NodeRe
         text_container = styled_div(
             main_thread,
             input,
-            "display: flex; align-items: center; flex: 1; min-width: 0; unicode-bidi: inherit;",
+            "display: flex; align-items: center; flex: 1; min-inline-size: 0; unicode-bidi: inherit;",
         );
         append(main_thread, element, text_container);
     }
