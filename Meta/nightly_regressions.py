@@ -106,6 +106,18 @@ WPT_KNOWN_SUBTEST_FAILURES = {
     ),
     # Upstream 218813a29d6 scopes html|textarea to HTML; Chrome fails the same way.
     json.dumps(["", "/html/rendering/non-replaced-elements/form-controls/resets.html", "<textarea> - overflow"]),
+    # Upstream 0695f04ddde uses inherited text-align to position legends, matching Chrome.
+    # https://github.com/LadybirdBrowser/ladybird/issues/17287
+    *(
+        json.dumps(
+            [
+                "",
+                "/html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-align.html",
+                name,
+            ]
+        )
+        for name in ('div[style="text-align: center"] legend', 'div[style="text-align: center"][align=center] legend')
+    ),
     # Upstream b04cc3b238e deliberately allows this assignment for web compatibility.
     json.dumps(
         [
