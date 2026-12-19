@@ -283,6 +283,18 @@ class NightlyRegressionsTest(unittest.TestCase):
                 candidates, _ = wpt_candidates(previous, {known: status, sibling: "FAIL"}, "", {})
                 self.assertEqual({entry["test"] for entry in candidates}, expected)
 
+    def test_inherited_legend_alignment_excludes_only_known_subtests(self):
+        path = "/html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-align.html"
+        known = {
+            json.dumps(["", path, 'div[style="text-align: center"] legend']),
+            json.dumps(["", path, 'div[style="text-align: center"][align=center] legend']),
+        }
+        sibling = json.dumps(["", path, "div[align=center] legend"])
+        previous = dict.fromkeys(known | {sibling}, "PASS")
+        current = dict.fromkeys(previous, "FAIL")
+        candidates, _ = wpt_candidates(previous, current, "", {})
+        self.assertEqual({entry["test"] for entry in candidates}, {sibling})
+
     def test_known_flaky_wpt_timeout_only_excludes_the_matching_file_result(self):
         for path in (
             "/navigation-timing/prefetch-transfer-size-executor.html",
