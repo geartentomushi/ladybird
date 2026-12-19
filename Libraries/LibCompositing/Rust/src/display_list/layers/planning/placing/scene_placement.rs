@@ -6,9 +6,12 @@
 
 use super::super::packing::{SiblingBounds, SpaceGraph, merge_target};
 use super::*;
+use crate::display_list::animated_transform_spaces::roots_of_transform_animations;
 use crate::display_list::commands::DisplayListCommandRun;
 use crate::display_list::layers::GroupChildren;
+use crate::display_list::plane_spaces::plane_is_shown_in_perspective;
 use crate::display_list::window_server_placement::backdrop_holds_what_is_drawn_outside_every_layer;
+use crate::visual_context::SpatialData;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -315,6 +318,37 @@ impl ScenePlacement<'_, '_> {
         space
     }
 
+    fn should_raster_planes_together(&self, root: SpatialNodeIndex, planes: &[PlaneLayer]) -> bool {
+        let p = self.placing;
+        let first_space = planes[0].location.raster_space_index;
+        let lone_plane_in_projected_context = self.graph.spaces[first_space.0].raster_root().is_some()
+            && planes
+                .iter()
+                .all(|plane| plane.location.raster_space_index == first_space)
+            && plane_is_shown_in_perspective(p.tree, root);
+        let has_sticky_content = planes.iter().any(|plane| {
+            plane.runs.clone().any(|run| {
+                let mut spatial = p.list.run(run).context.spatial;
+                while spatial != root && spatial != VISUAL_VIEWPORT_NODE_INDEX {
+                    let node = &p.tree.spatial_nodes[spatial.0 as usize];
+                    if matches!(node.data, SpatialData::Sticky(_)) {
+                        return true;
+                    }
+                    spatial = node.parent;
+                }
+                false
+            })
+        });
+        // Direct raster preserves projected edge coverage for a lone plane and keeps sticky intersections in
+        // the same depth-sorted replay. An animated context still needs independently composited rasters.
+        (lone_plane_in_projected_context || has_sticky_content)
+            && roots_of_transform_animations(p.tree, |node| {
+                p.depth_sorting.root_of_context_sorting_planes_by_depth(node) == Some(root)
+            })
+            .next()
+            .is_none()
+    }
+
     // The layers of the planes of a 3D rendering context, one for each stretch of its runs that shares a location and
     // the effects composited around it. Each effect below `enclosing` that a run is inside is either of the run's own
     // plane, which the rasters of the plane apply, or one of the element of a plane around it, an opacity or isolation
@@ -465,7 +499,9 @@ impl ScenePlacement<'_, '_> {
                 }
             }
             SceneItem::SortingContext3D { root, enclosing } => {
-                if let Some(planes) = self.planes_of_context(runs.clone(), *enclosing) {
+                if let Some(planes) = self.planes_of_context(runs.clone(), *enclosing)
+                    && !self.should_raster_planes_together(*root, &planes)
+                {
                     result.location = planes[0].location.clone();
                     result.reach = planes
                         .iter()

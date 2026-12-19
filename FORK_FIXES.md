@@ -265,6 +265,12 @@ Status tags:
 
 ## Layout & Rendering
 
+### Keep sticky intersections and single projected planes crisp *(Active)*
+- **Issue**: Two CSS 3D tests drew a strip of the wrong color at an intersection with a sticky box, and a preserve-3d flattening test had too many mismatched edge pixels.
+- **Why it existed**: The upstream sync made the compositor draw perspective scenes from separate plane layers, which changed intersection coverage for the sticky boxes and resampled the edges of the isolated projected plane.
+- **Fix**: Draw those scenes together in the surrounding raster when they have no compositor-driven transform animation. Other 3D scenes can still use separate plane layers.
+- **PR**: Pending link
+
 ### Honor fixed heights on table row groups *(Active)*
 - **Issue**: A table section with a fixed height, such as a 20px `<thead>` above a 30px `<tbody>` in a 100px table, did not keep its height: after the upstream sync the header came out 19px and the body 81px, failing table 29 of `css-tables/tentative/table-height-redistribution.html`.
 - **Why it existed**: Ladybird ignored the `height` of row groups altogether. The header only came out at 20px before because its text line happened to be 20px tall; the sync made that line 19px, and the table's spare height was handed out by row size, so the body took the leftover.

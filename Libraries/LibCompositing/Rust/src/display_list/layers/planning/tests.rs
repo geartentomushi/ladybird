@@ -1931,6 +1931,10 @@ fn tree_with_blending_element_in_plane_sorted_by_depth(
 }
 
 fn show_an_empty_plane_of_context_in_perspective(tree: &mut VisualContextTree, context_root: SpatialNodeIndex) {
+    append_projected_plane(tree, context_root);
+}
+
+fn append_projected_plane(tree: &mut VisualContextTree, context_root: SpatialNodeIndex) -> SpatialNodeIndex {
     let mut receding = FloatMatrix4x4::identity();
     receding.elements[3][0] = 0.001;
     tree.append_spatial(
@@ -1940,7 +1944,67 @@ fn show_an_empty_plane_of_context_in_perspective(tree: &mut VisualContextTree, c
             ..transform(ELEMENT.to_float())
         }),
         context_root,
+    )
+}
+
+#[test]
+fn a_lone_painted_projective_plane_is_rastered_directly_unless_animated() {
+    let (mut tree, viewport, _, _) = tree_with_blending_element_in_plane_sorted_by_depth(false);
+    let root = SpatialNodeIndex(1);
+    let SpatialData::Transform(root_transform) = &mut tree.spatial_nodes[root.0 as usize].data else {
+        unreachable!();
+    };
+    root_transform.matrix.elements[3][1] = 0.001;
+    let plane = append_projected_plane(&mut tree, root);
+    let list = ListOfOneChunk::default().with(fill(VIEWPORT, GREEN), viewport).with(
+        fill(ELEMENT, GREEN),
+        ContextRef {
+            spatial: plane,
+            ..viewport
+        },
     );
+    let planned = list.planned(&tree, &[]);
+    assert_eq!(layer_kinds(&planned.stack), ["base viewport"]);
+
+    tree.set_visual_animations(vec![transform_animation_of(
+        plane,
+        crate::host::FfiVisualAnimationTransformOperationKind::RotateY,
+        0.0,
+        180.0,
+    )]);
+    let planned = list.planned(&tree, &[]);
+    assert_eq!(
+        layer_kinds(&planned.stack),
+        ["base viewport", "painted plane@s3 in plane@s1 in viewport"]
+    );
+}
+
+#[test]
+fn a_sticky_box_inside_a_static_3d_context_is_rastered_with_the_other_planes() {
+    let (mut tree, viewport, plane, _) = tree_with_blending_element_in_plane_sorted_by_depth(false);
+    let projected = append_projected_plane(&mut tree, SpatialNodeIndex(1));
+    let sticky = tree.append_spatial(
+        SpatialData::Sticky(box_sticking_to_top_of_document(viewport.spatial, 100.0, 50.0)),
+        plane.spatial,
+    );
+    let planned = ListOfOneChunk::default()
+        .with(fill(VIEWPORT, GREEN), viewport)
+        .with(
+            fill(ELEMENT, GREEN),
+            ContextRef {
+                spatial: sticky,
+                ..viewport
+            },
+        )
+        .with(
+            fill(ELEMENT, GREEN),
+            ContextRef {
+                spatial: projected,
+                ..viewport
+            },
+        )
+        .planned(&tree, &[]);
+    assert_eq!(layer_kinds(&planned.stack), ["base viewport"]);
 }
 
 #[test]
