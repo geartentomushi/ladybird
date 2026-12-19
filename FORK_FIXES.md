@@ -258,7 +258,7 @@ Status tags:
 - **Why it existed**: The parser now runs an option's end-of-children steps when the adoption agency algorithm removes it, as the spec requires. Our nearest-ancestor-select lookup still treated an option inside selectedcontent as belonging to the select, so the option copied itself into the selectedcontent that contained it.
 - **Fix**: Stop the nearest-ancestor-select lookup and the select's list of options at a selectedcontent element, matching the current HTML spec. Options inside selectedcontent no longer belong to the select, so they are not cloned, counted in `select.options`, or sent with the form. Chrome and Firefox already pass the test.
 
-### Size date and time fields along their writing mode *(Active; PR pending)*
+### [#347](https://github.com/geartentomushi/ladybird/pull/347) — Size date and time fields along their writing mode *(Active)*
 - **Issue**: Native date inputs were shorter than they were wide in vertical writing modes.
 - **Why it existed**: After upstream made date and time controls fit their fields, the fields' physical height limited their vertical inline size, and the hidden sizing row added columns to their block size.
 - **Fix**: Give the fields and hidden sizing row logical block sizes so the date and time fields determine the control's inline size in every writing mode.
