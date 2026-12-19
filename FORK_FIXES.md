@@ -75,7 +75,7 @@ Status tags:
 
 ## WebCodecs & Video Playback
 
-### Accept overlapping partial responses when loading media *(Active)*
+### [PR #345](https://github.com/geartentomushi/ladybird/pull/345) — Accept overlapping partial responses when loading media *(Active)*
 - **Issue**: Media could fail to start if a server returned a byte range that started before the requested byte but included it.
 - **Why it existed**: Upstream commit `eb64074c826` made media requests always use a range, exposing a check that rejected responses whose start did not match exactly.
 - **Fix**: Skip the bytes before the requested offset and use the rest of the response, while still rejecting invalid ranges and responses that do not cover the requested byte.
