@@ -208,6 +208,15 @@ class NightlyRegressionsTest(unittest.TestCase):
                     expected.add(known)
                 self.assertEqual({entry["test"] for entry in candidates}, expected)
 
+    def test_known_eye_gaze_failure_excludes_only_apply_constraints(self):
+        path = "/mediacapture-extensions/GUM-eyeGazeCorrection.https.html"
+        known = json.dumps(["", path, "Test applyConstraints() with eyeGazeCorrection"])
+        sibling = json.dumps(["", path, "Test getSettings().eyeGazeCorrection"])
+        previous = {known: "PASS", sibling: "PASS"}
+        current = {known: "FAIL", sibling: "FAIL"}
+        candidates, _ = wpt_candidates(previous, current, "", {})
+        self.assertEqual({entry["test"] for entry in candidates}, {sibling})
+
     def test_textarea_namespace_change_excludes_only_overflow_failure(self):
         path = "/html/rendering/non-replaced-elements/form-controls/resets.html"
         known = json.dumps(["", path, "<textarea> - overflow"])
