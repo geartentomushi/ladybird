@@ -1618,7 +1618,7 @@ Status tags:
 
 ## Testing, Tooling & Linters
 
-### PR: TBD — Stop flagging the nightly eye-gaze permission failure *(Active)*
+### [PR #350](https://github.com/geartentomushi/ladybird/pull/350) — Stop flagging the nightly eye-gaze permission failure *(Active)*
 - **Issue**: The nightly reported the eye-gaze `applyConstraints()` test as a regression.
 - **Why it existed**: The headless test has no camera grant, so `getUserMedia()` fails before the test reaches its constraint checks. The test passed in run 50023844450 but failed on the same browser commit in run 49971178898.
 - **Fix**: Exclude only this known subtest failure from nightly regression reports. The test still runs, and browser permissions are unchanged.
