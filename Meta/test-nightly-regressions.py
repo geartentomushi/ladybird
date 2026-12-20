@@ -295,6 +295,37 @@ class NightlyRegressionsTest(unittest.TestCase):
         candidates, _ = wpt_candidates(previous, current, "", {})
         self.assertEqual({entry["test"] for entry in candidates}, {sibling})
 
+    def test_data_shared_worker_mixed_content_excludes_only_known_subtests(self):
+        def subtest(path, scenario):
+            return json.dumps(
+                [
+                    "",
+                    f"/mixed-content/gen/sharedworker-{path}.https.html",
+                    f"Mixed-Content: Expects blocked for {scenario} from https context.",
+                ]
+            )
+
+        known = {
+            subtest(path, scenario)
+            for path, scenario in (
+                ("classic-data.http-rp/opt-in/fetch", "fetch to cross-http origin and keep-scheme redirection"),
+                ("module-data.meta/opt-in/websocket", "websocket to same-ws origin and no-redirect redirection"),
+                ("classic-data.meta/unset/xhr", "xhr to same-http origin and no-redirect redirection"),
+                ("module-data.meta/unset/fetch", "fetch to cross-http origin and no-redirect redirection"),
+            )
+        }
+        siblings = {
+            subtest(path, scenario)
+            for path, scenario in (
+                ("classic-data.http-rp/opt-in/fetch", "fetch to cross-http origin and swap-scheme redirection"),
+                ("module-data.meta/unset/xhr", "xhr to same-http origin and no-redirect redirection"),
+            )
+        }
+        previous = dict.fromkeys(known | siblings, "PASS")
+        current = dict.fromkeys(previous, "FAIL")
+        candidates, _ = wpt_candidates(previous, current, "", {})
+        self.assertEqual({entry["test"] for entry in candidates}, siblings)
+
     def test_known_flaky_wpt_timeout_only_excludes_the_matching_file_result(self):
         for path in (
             "/navigation-timing/prefetch-transfer-size-executor.html",
