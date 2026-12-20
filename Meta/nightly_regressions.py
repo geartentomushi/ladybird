@@ -31,6 +31,15 @@ WPT_KNOWN_FLAKY_FILE_TIMEOUTS = {
     "/webrtc/RTCPeerConnection-explicit-rollback-iceGatheringState.html",
 }
 WPT_KNOWN_SUBTEST_FAILURES = {
+    # Nightly camera permission is "prompt", so getUserMedia is denied.
+    # The test happened to pass in 50023844450 but failed on the same commit in 49971178898.
+    json.dumps(
+        [
+            "",
+            "/mediacapture-extensions/GUM-eyeGazeCorrection.https.html",
+            "Test applyConstraints() with eyeGazeCorrection",
+        ]
+    ),
     # Upstream 9676217c76 deliberately gives images without alt the image role.
     # Chrome and Firefox fail the same five cases; w3c/aria#2221 is still open.
     *(
