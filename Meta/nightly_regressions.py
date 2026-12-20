@@ -126,6 +126,31 @@ WPT_KNOWN_SUBTEST_FAILURES = {
             "Test",
         ]
     ),
+    # WPT 378208ebc4 fixed false passes in subresource.py and stash_responder_wsh.py.
+    # The 14 meta/unset cases use opaque-origin data: SharedWorkers, which do not
+    # restrict mixed content per https://w3c.github.io/webappsec-mixed-content/#categorize-settings-object.
+    # Chrome fails all 14. The 32 opt-in cases expose the unimplemented, obsolete
+    # block-all-mixed-content CSP directive.
+    *(
+        json.dumps(
+            [
+                "",
+                f"/mixed-content/gen/sharedworker-{worker_type}-data.{variant}/{api}.https.html",
+                f"Mixed-Content: Expects blocked for {api} to {origin} origin and "
+                f"{redirect} redirection from https context.",
+            ]
+        )
+        for worker_types, variant, apis, http_redirects in (
+            (("classic", "module"), "http-rp/opt-in", ("fetch", "websocket", "xhr"), ("keep-scheme", "no-redirect")),
+            (("classic", "module"), "meta/opt-in", ("fetch", "websocket", "xhr"), ("no-redirect",)),
+            (("classic",), "meta/unset", ("fetch", "websocket", "xhr"), ("keep-scheme", "no-redirect")),
+            (("module",), "meta/unset", ("fetch",), ("keep-scheme", "no-redirect")),
+        )
+        for worker_type in worker_types
+        for api in apis
+        for origin in (("same-ws", "cross-ws") if api == "websocket" else ("same-http", "cross-http"))
+        for redirect in (("no-redirect",) if api == "websocket" else http_redirects)
+    ),
     # Upstream 8d2009fdd3a0 retargets removed hover targets. Firefox fires the
     # same events and Chrome also fails. Ladybird flips between PASS and FAIL.
     json.dumps(
