@@ -1858,7 +1858,12 @@ pub(crate) fn baselines_laid_out_child_gives_container(
     baselines.alphabetic_adjustment.first = adjustment(BaselineSet::First, BaselinePurpose::Container, first);
     if child.content_baselines.last.is_none() {
         let facts = NodeFacts::new(pass, child.node);
-        if facts.is_scroll_container() && !facts.is_in_user_agent_shadow_tree() && auto_block_baseline(&facts) {
+        // NB: A child that establishes an orthogonal flow contributes no baseline set along its container's block axis.
+        if facts.is_scroll_container()
+            && !facts.is_in_user_agent_shadow_tree()
+            && auto_block_baseline(&facts)
+            && !frame_established_by(pass, child.node).is_orthogonal_to(pass.frame)
+        {
             // https://drafts.csswg.org/css-align-3/#baseline-export
             // However, for legacy reasons if its baseline-source is auto (the initial value) a block-level or
             // inline-level block container that is a block-axis scroll container always has a last baseline set, whose

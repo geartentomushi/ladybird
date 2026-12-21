@@ -1054,6 +1054,12 @@ Status tags:
 - **Why it existed**: Grid layout lacked last-baseline collection and alignment support.
 - **Upstream**: `4b9591cc777` implements in-flow grid row last-baseline alignment; the fork uses upstream's eligibility and placement rules.
 - **Retained**: Keep absolutely positioned grid children with `last baseline` self-end aligned even when they overflow, without changing explicit `safe` alignment.
+- **Sync follow-up**: Upstream now places these children at their static position with their own self-alignment, which treated an overflowing `last baseline` as `safe`; the fork keeps them self-end aligned there too.
+
+### [PR #352](https://github.com/geartentomushi/ladybird/pull/352) — Skip orthogonal scroll containers in block baselines *(Active)*
+- **Issue**: An inline-block holding a `writing-mode: vertical-rl` child with `overflow: hidden` sat lower than the text beside it (`css-writing-modes/baseline-with-orthogonal-flow-001.html`).
+- **Why it existed**: Upstream now gives every empty scroll container a last baseline at its bottom margin edge, including one that establishes an orthogonal flow, which has no baselines in its parent's block axis.
+- **Fix**: A child that establishes an orthogonal flow no longer gets that margin-edge baseline, so its container takes its baseline from the content before it.
 
 ### [PR #21](https://github.com/geartentomushi/ladybird/pull/21) — Scroller item baselines & vertical central baselines *(Active)*
 - **Issue**: Scrollable flex/grid items aligned to the wrong baseline, and vertical writing modes misaligned central-baseline items.
