@@ -1618,6 +1618,11 @@ Status tags:
 
 ## Testing, Tooling & Linters
 
+### [PR #351](https://github.com/geartentomushi/ladybird/pull/351) — Stop flagging the nightly controlled-iframe postMessage failure *(Active)*
+- **Issue**: The nightly reported "Verify frame does not get all messages if not setting event listener early" as a new failure.
+- **Why it existed**: Since the upstream sync, `clients.get()` waits until the page it names is ready, as the spec requires (upstream 1b1e4481f90). The test's service worker waits for that before it lets the page load, so the frame never loads and the test times out. Chrome fails the same way. The old pass was luck: no message ever reached the frame, which this subtest happened to accept.
+- **Fix**: Exclude only this known subtest failure from nightly regression reports. The test still runs, and browser behavior is unchanged.
+
 ### [PR #350](https://github.com/geartentomushi/ladybird/pull/350) — Stop flagging the nightly eye-gaze permission failure *(Active)*
 - **Issue**: The nightly reported the eye-gaze `applyConstraints()` test as a regression.
 - **Why it existed**: The headless test has no camera grant, so `getUserMedia()` fails before the test reaches its constraint checks. The test passed in run 50023844450 but failed on the same browser commit in run 49971178898.

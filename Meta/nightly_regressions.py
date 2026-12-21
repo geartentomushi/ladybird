@@ -31,6 +31,16 @@ WPT_KNOWN_FLAKY_FILE_TIMEOUTS = {
     "/webrtc/RTCPeerConnection-explicit-rollback-iceGatheringState.html",
 }
 WPT_KNOWN_SUBTEST_FAILURES = {
+    # Upstream 1b1e4481f90 makes clients.get() wait for the client to be execution ready, as the spec says.
+    # The test's worker awaits get() before it answers the navigation, so the frame never loads; Chrome fails too.
+    # The old pass was vacuous: no message ever arrived, so messageData stayed undefined.
+    json.dumps(
+        [
+            "",
+            "/service-workers/service-worker/controlled-iframe-postMessage.https.html",
+            "Verify frame does not get all messages if not setting event listener early",
+        ]
+    ),
     # Nightly camera permission is "prompt", so getUserMedia is denied.
     # The test happened to pass in 50023844450 but failed on the same commit in 49971178898.
     json.dumps(

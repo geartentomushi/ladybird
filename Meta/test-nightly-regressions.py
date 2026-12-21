@@ -208,6 +208,15 @@ class NightlyRegressionsTest(unittest.TestCase):
                     expected.add(known)
                 self.assertEqual({entry["test"] for entry in candidates}, expected)
 
+    def test_known_controlled_iframe_failure_excludes_only_vacuous_subtest(self):
+        path = "/service-workers/service-worker/controlled-iframe-postMessage.https.html"
+        known = json.dumps(["", path, "Verify frame does not get all messages if not setting event listener early"])
+        sibling = json.dumps(["", path, "Register service worker"])
+        previous = {known: "PASS", sibling: "PASS"}
+        current = {known: "FAIL", sibling: "FAIL"}
+        candidates, _ = wpt_candidates(previous, current, "", {})
+        self.assertEqual({entry["test"] for entry in candidates}, {sibling})
+
     def test_known_eye_gaze_failure_excludes_only_apply_constraints(self):
         path = "/mediacapture-extensions/GUM-eyeGazeCorrection.https.html"
         known = json.dumps(["", path, "Test applyConstraints() with eyeGazeCorrection"])
