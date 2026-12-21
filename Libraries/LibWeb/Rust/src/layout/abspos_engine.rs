@@ -4575,7 +4575,12 @@ impl<'pass> AbsposEngine<'pass> {
                 let available = containing_block_size - start_inset - end_inset - margin_box_size;
                 match placement.alignment {
                     None if start.is_auto() => None,
-                    Some(AbsposAxisAlignment::Grid(alignment)) if start.is_auto() => {
+                    Some(AbsposAxisAlignment::Grid(mut alignment)) if start.is_auto() => {
+                        // INTEROP: Keep last-baseline abspos children self-end aligned even when they overflow the
+                        //          grid. Only an explicit safe alignment falls back to the start here.
+                        if alignment.safety == OverflowSafety::BaselineFallback {
+                            alignment.safety = OverflowSafety::Unsafe;
+                        }
                         let edge = match alignment.position_for(available, OverflowSafety::Unsafe) {
                             SelfPosition::Edge(edge) => edge,
                             _ => alignment.container_start,
