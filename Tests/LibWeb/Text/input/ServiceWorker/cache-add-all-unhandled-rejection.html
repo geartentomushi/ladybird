@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const url = await server.createEcho("GET", "/cache-add-all-unhandled-rejection", {
+            status: 404,
+            headers: { "Content-Type": "text/plain", "Access-Control-Allow-Origin": "*" },
+            body: "Not found",
+        });
+        const name = uniqueID();
+        const cache = await caches.open(name);
+        try {
+            let rejected;
+            const rejection = new Promise(resolve => {
+                addEventListener("unhandledrejection", event => {
+                    if (event.promise === rejected) {
+                        event.preventDefault();
+                        resolve(event.reason);
+                    }
+                });
+            });
+            rejected = cache.addAll([url]);
+            println(`Unhandled cache rejection: ${(await rejection).name}`);
+        } finally {
+            await caches.delete(name);
+        }
+    });
+</script>

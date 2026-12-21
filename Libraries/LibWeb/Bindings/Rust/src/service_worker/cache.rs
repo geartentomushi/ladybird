@@ -13,8 +13,8 @@ use core::ptr::NonNull;
 
 use ak::Utf16String;
 use libjs_rust::api::{
-    Array, EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, MarkedVec, Object, PrimitiveString, PropertyKey,
-    Realm, Throw, Trace, Value, Vm,
+    Array, EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, MarkedVec, Object, PrimitiveString, PromiseState,
+    PropertyKey, Realm, Root, Throw, Trace, Value, Vm,
 };
 
 use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
@@ -22,12 +22,14 @@ use crate::bindings::environment_settings_object::settings_object_of_realm;
 use crate::bindings::interface::{
     Ref, Wrappable, allocate, cell_into_abi, with_temporary_execution_context_and_callbacks, wrap,
 };
-use crate::bindings::promise::{deferred_invoke, get_promise_for_wait_for_all};
+use crate::bindings::promise::{
+    OnceSteps, deferred_invoke, exception_value, get_promise_for_wait_for_all, promise_object,
+};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::world::with_call_context;
 use crate::bindings::world::{self, StoredPromise};
 use crate::bindings::{Exception, MustNotThrow, WebIdlResult};
-use crate::dom::abort_signal::AbortSignal;
+use crate::dom::abort_signal::{AbortAlgorithm, AbortSignal};
 use crate::fetch::headers::Guard;
 use crate::fetch::infrastructure::fetch_controller::CppFetchController;
 use crate::fetch::infrastructure::http::requests::CppRequest;
@@ -387,24 +389,9 @@ impl Cache {
         // 1. Let requests be an array containing only request.
         // 2. Let responseArrayPromise be the result of running the algorithm specified in addAll(requests) passing
         //    requests as the argument.
-        let add_all_promise = StoredPromise::create(vm, cx.realm());
         let requests = MarkedVec::with_capacity(vm, 1);
         requests.push(request);
-        Self::add_all_steps(vm, cx.realm(), *this, add_all_promise, &requests);
-
-        // 3. Return the result of reacting to responseArrayPromise with a fulfillment handler that returns undefined.
-        add_all_promise.react(
-            vm,
-            promise,
-            Some(|cx, promise, _| {
-                promise.resolve(cx.vm(), world::Value::UNDEFINED);
-                Ok(world::Value::UNDEFINED)
-            }),
-            Some(|cx, promise, reason| {
-                promise.reject(cx.vm(), reason);
-                Ok(world::Value::UNDEFINED)
-            }),
-        );
+        Self::add_all_steps(vm, cx.realm(), *this, promise, &requests);
         Ok(())
     }
 
@@ -423,9 +410,23 @@ impl Cache {
         vm: &Vm,
         realm: Gc<Realm>,
         cache: Ref<Self>,
-        promise: StoredPromise,
+        result_promise: StoredPromise,
         requests: &MarkedVec<'_, RequestInfo>,
     ) {
+        let promise = StoredPromise::create(vm, realm);
+        promise.react(
+            vm,
+            result_promise,
+            Some(|cx, result_promise, _| {
+                result_promise.resolve(cx.vm(), world::Value::UNDEFINED);
+                Ok(world::Value::UNDEFINED)
+            }),
+            Some(|cx, result_promise, reason| {
+                result_promise.reject(cx.vm(), reason);
+                Ok(world::Value::UNDEFINED)
+            }),
+        );
+
         // 1. Let responsePromises be an empty list.
         let response_promises = MarkedVec::new(vm);
 
@@ -466,13 +467,14 @@ impl Cache {
             // 1. Let r be the associated request of the result of invoking the initial value of Request as constructor
             //    with request as its argument. If this throws an exception, return a promise rejected with that
             //    exception.
-            let inner_request = match construct_request(vm, realm, &request) {
-                Ok(inner_request) => inner_request,
+            let request_object = match Request::new_object(vm, realm, &request, RequestInit::default()) {
+                Ok(request_object) => request_object,
                 Err(exception) => {
                     promise.reject_with_exception(vm, exception);
                     return;
                 }
             };
+            let inner_request = request_object.request().clone();
 
             // 2. If r’s url’s scheme is not one of "http" and "https", then:
             if !url_is_http_or_https(&inner_request) {
@@ -506,6 +508,7 @@ impl Cache {
             let fetch = ADD_ALL_FETCH_CLASS.allocate(vm, |_| AddAllFetch {
                 add_all,
                 request: inner_request,
+                signal: request_object.abort_signal(),
                 index,
                 response_promise,
             });
@@ -514,10 +517,16 @@ impl Cache {
                     return;
                 }
 
+                let realm = fetch.add_all.realm;
+                if fetch.signal.aborted() {
+                    with_temporary_execution_context_and_callbacks(realm, || fetch.abort(vm));
+                    return;
+                }
+
                 // * Append the result of fetching r.
                 // NB: The fetch creates the response's body streams in the realm of the call, with
                 //     web_rust_service_worker_cache_create_body_stream().
-                let settings_object = settings_object_of_realm(vm, fetch.add_all.realm);
+                let settings_object = settings_object_of_realm(vm, realm);
                 // SAFETY: The settings object, the request and the cell are live, and LibWeb returns a live fetch
                 //         controller.
                 let fetch_controller = unsafe {
@@ -528,6 +537,20 @@ impl Cache {
                     ))
                 };
                 fetch.add_all.fetch_controllers.borrow_mut(vm).push(fetch_controller);
+
+                let steps = OnceSteps::new(vm, fetch, |vm, fetch| {
+                    with_temporary_execution_context_and_callbacks(fetch.add_all.realm, || fetch.abort(vm));
+                });
+                if let Some(id) = fetch.signal.add_abort_algorithm(vm, AbortAlgorithm::Steps(steps)) {
+                    with_temporary_execution_context_and_callbacks(realm, || {
+                        fetch.add_all.promise.react(
+                            vm,
+                            (fetch.signal, id),
+                            Some(remove_cache_fetch_abort_algorithm),
+                            Some(remove_cache_fetch_abort_algorithm),
+                        );
+                    });
+                }
 
                 // Note: The cache commit is allowed when the response’s body is fully received.
             });
@@ -552,6 +575,9 @@ impl Cache {
             Some(|cx, add_all, _| {
                 let vm = cx.vm();
                 let realm = add_all.realm;
+                if add_all.fetches_were_aborted.get() {
+                    return Ok(world::Value::UNDEFINED);
+                }
 
                 // 1. Let operations be an empty list.
                 let job = CACHE_JOB_CLASS.allocate(vm, |_| CacheJob {
@@ -982,9 +1008,55 @@ struct AddAllFetch {
     add_all: Gc<EmbedderCell<AddAll>>,
     #[gc(untraced)]
     request: CppRequest,
+    signal: Ref<AbortSignal>,
     #[gc(untraced)]
     index: usize,
     response_promise: StoredPromise,
+}
+
+impl AddAllFetch {
+    fn abort(&self, vm: &Vm) {
+        let add_all = self.add_all;
+        if add_all.fetches_were_aborted.get() || promise_object(add_all.promise.raw()).state() != PromiseState::Pending
+        {
+            return;
+        }
+        let response = add_all.responses.borrow().get(self.index).cloned().flatten();
+        if response.is_some_and(|response| response.unsafe_body().is_none_or(|body| !body.stream().is_readable())) {
+            return;
+        }
+
+        let reason = Root::new(
+            vm,
+            exception_value(
+                vm,
+                add_all.realm,
+                Exception::Dom("AbortError", Utf16String::from_utf8("Fetch request was aborted")),
+            ),
+        );
+        self.response_promise.reject(vm, reason.value());
+        add_all.promise.reject(vm, reason.value());
+        add_all.abort_fetches(add_all.realm);
+        for index in 0.. {
+            let Some(response) = add_all.responses.borrow().get(index).cloned() else {
+                break;
+            };
+            if let Some(stream) = response.and_then(|response| response.unsafe_body().map(|body| body.stream()))
+                && stream.is_readable()
+            {
+                ReadableStream::error(stream, vm, reason.value());
+            }
+        }
+    }
+}
+
+fn remove_cache_fetch_abort_algorithm<'w>(
+    cx: &BrandedCallContext<'w>,
+    (signal, id): (Ref<AbortSignal>, u64),
+    _: world::Value<'w>,
+) -> WebIdlResult<world::Value<'w>> {
+    signal.remove_abort_algorithm(cx.vm(), id);
+    Ok(world::Value::UNDEFINED)
 }
 
 static ADD_ALL_FETCH_CLASS: EmbedderClass<AddAllFetch> = EmbedderClass::new("CacheAddAllFetch");
@@ -1028,6 +1100,14 @@ pub extern "C" fn web_rust_service_worker_cache_process_response(
 
     // * To processResponse for response, run these substeps:
     with_temporary_execution_context_and_callbacks(realm, || {
+        if add_all.fetches_were_aborted.get() {
+            return;
+        }
+        if response.aborted() {
+            fetch.abort(vm);
+            return;
+        }
+
         // 1. If response’s type is "error", or response’s status is not an ok status or is 206, reject responsePromise
         //    with a TypeError.
         let status = response.status();
@@ -1055,18 +1135,6 @@ pub extern "C" fn web_rust_service_worker_cache_process_response(
         // * To processResponseEndOfBody for response, run these substeps:
         // AD-HOC: These substeps run in processResponse. processResponseEndOfBody does not run before the response's
         //         body is read, which the batch of the next steps does.
-        // FIXME: Reject responsePromise with an "AbortError" DOMException for a body that an abort ends.
-
-        // 1. If response’s aborted flag is set, reject responsePromise with an "AbortError" DOMException and abort
-        //    these steps.
-        if response.aborted() {
-            response_promise.reject_with_exception(
-                vm,
-                Exception::Dom("AbortError", Utf16String::from_utf8("Fetch request was aborted")),
-            );
-            return;
-        }
-
         // 2. Resolve responsePromise with response.
         // NB: The response goes to the addAll() state, by the index of its request, and the promise is resolved
         //     with undefined.

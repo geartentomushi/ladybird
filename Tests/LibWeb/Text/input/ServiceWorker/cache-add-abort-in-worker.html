@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const token = uniqueID();
+        const url = await server.createEcho("GET", "/cache-add-abort/body", {
+            status: 200,
+            headers: { "Content-Type": "text/plain", "Content-Length": "17", "Access-Control-Allow-Origin": "*" },
+            body: "streamed response",
+        });
+        const streamingURL = new URL(url);
+        streamingURL.searchParams.set("chunks", "1");
+        streamingURL.searchParams.set("chunk_unblock_tokens", token);
+
+        const workerURL = URL.createObjectURL(new Blob([`
+            onmessage = async ({ data: { method, url, phase, cacheName } }) => {
+                const cache = await caches.open(cacheName);
+                const controller = new AbortController();
+                if (phase === "before")
+                    controller.abort();
+                const request = new Request(url, { signal: controller.signal });
+                const result = (method === "add" ? cache.add(request) : cache.addAll([request]))
+                    .then(() => "resolved", error => error.name);
+                if (phase === "sync")
+                    controller.abort();
+                if (phase === "pending") {
+                    await new Promise(resolve => {
+                        onmessage = resolve;
+                        postMessage("started");
+                    });
+                    controller.abort();
+                }
+                const outcome = await result;
+                const entries = (await cache.keys()).length;
+                await caches.delete(cacheName);
+                postMessage([outcome, entries]);
+            };
+        `], { type: "text/javascript" }));
+        try {
+            for (const [method, phase] of [["add", "before"], ["addAll", "sync"], ["add", "pending"]]) {
+                const worker = new Worker(workerURL);
+                const nextMessage = () => new Promise(resolve => {
+                    worker.addEventListener("message", event => resolve(event.data), { once: true });
+                });
+                const firstMessage = nextMessage();
+                worker.postMessage({
+                    method, phase, url: phase === "pending" ? streamingURL.href : url,
+                    cacheName: `cache-abort-${token}-${phase}`,
+                });
+                try {
+                    let result = await firstMessage;
+                    if (phase === "pending" && result === "started") {
+                        await server.waitForRequest(streamingURL);
+                        await timeout(250);
+                        const aborted = nextMessage();
+                        worker.postMessage("abort");
+                        result = await aborted;
+                    }
+                    println(`${method} (${phase}): ${result[0]}, cached entries: ${result[1]}`);
+                } finally {
+                    worker.terminate();
+                }
+            }
+        } finally {
+            URL.revokeObjectURL(workerURL);
+            await fetch(`${server.baseURL}/unblock/${token}`);
+        }
+    });
+</script>
