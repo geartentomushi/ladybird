@@ -389,24 +389,9 @@ impl Cache {
         // 1. Let requests be an array containing only request.
         // 2. Let responseArrayPromise be the result of running the algorithm specified in addAll(requests) passing
         //    requests as the argument.
-        let add_all_promise = StoredPromise::create(vm, cx.realm());
         let requests = MarkedVec::with_capacity(vm, 1);
         requests.push(request);
-        Self::add_all_steps(vm, cx.realm(), *this, add_all_promise, &requests);
-
-        // 3. Return the result of reacting to responseArrayPromise with a fulfillment handler that returns undefined.
-        add_all_promise.react(
-            vm,
-            promise,
-            Some(|cx, promise, _| {
-                promise.resolve(cx.vm(), world::Value::UNDEFINED);
-                Ok(world::Value::UNDEFINED)
-            }),
-            Some(|cx, promise, reason| {
-                promise.reject(cx.vm(), reason);
-                Ok(world::Value::UNDEFINED)
-            }),
-        );
+        Self::add_all_steps(vm, cx.realm(), *this, promise, &requests);
         Ok(())
     }
 
@@ -425,9 +410,23 @@ impl Cache {
         vm: &Vm,
         realm: Gc<Realm>,
         cache: Ref<Self>,
-        promise: StoredPromise,
+        result_promise: StoredPromise,
         requests: &MarkedVec<'_, RequestInfo>,
     ) {
+        let promise = StoredPromise::create(vm, realm);
+        promise.react(
+            vm,
+            result_promise,
+            Some(|cx, result_promise, _| {
+                result_promise.resolve(cx.vm(), world::Value::UNDEFINED);
+                Ok(world::Value::UNDEFINED)
+            }),
+            Some(|cx, result_promise, reason| {
+                result_promise.reject(cx.vm(), reason);
+                Ok(world::Value::UNDEFINED)
+            }),
+        );
+
         // 1. Let responsePromises be an empty list.
         let response_promises = MarkedVec::new(vm);
 
