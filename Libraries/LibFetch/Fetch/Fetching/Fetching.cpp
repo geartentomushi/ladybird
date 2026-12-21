@@ -786,8 +786,11 @@ void run_main_fetch_parallel_steps(Engine::MainFetchInput input, NonnullRefPtr<E
 
         // 16. If internalResponse’s URL list is empty, then set it to a clone of request’s URL list.
         // NOTE: A response’s URL list can be empty (for example, when the response represents an about URL).
-        if (internal_response->url_list().is_empty())
+        if (internal_response->url_list().is_empty()) {
+            if (internal_response->is_service_worker_response())
+                internal_response->set_has_inherited_url(true);
             internal_response->set_url_list(request->url_list());
+        }
 
         // 17. Set internalResponse’s redirect taint to request’s redirect-taint.
         internal_response->set_redirect_taint(request->redirect_taint());

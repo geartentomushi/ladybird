@@ -75,6 +75,11 @@ Status tags:
 
 ## WebCodecs & Video Playback
 
+### Validate the origins and opacity of partial media responses (TASK-208) *(Active)*
+- **Issue**: Video could start instead of reporting a load error when a service worker and the network supplied incompatible partial responses.
+- **Why it existed**: The media loader checked each byte range in isolation. Fetch also assigned the request URL to synthesized responses, hiding their rewritten origin from media verification.
+- **Fix**: Reject partial responses that mix opaque and non-opaque data or combine opaque responses with different origins. Preserve the rewritten origin for media verification without changing Fetch's response filtering or URL handling.
+
 ### [PR #345](https://github.com/geartentomushi/ladybird/pull/345) — Accept overlapping partial responses when loading media *(Active)*
 - **Issue**: Media could fail to start if a server returned a byte range that started before the requested byte but included it.
 - **Why it existed**: Upstream commit `eb64074c826` made media requests always use a range, exposing a check that rejected responses whose start did not match exactly.
