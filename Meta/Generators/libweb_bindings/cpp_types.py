@@ -249,7 +249,8 @@ def cpp_type_for_non_nullable_idl_type(
         return gc_ref_type("WebIDL::CallbackType")
 
     if is_buffer_source_type(idl_type):
-        return gc_ref_type(f"JS::{type_name}")
+        # NB: LibJS has no C++ class for a DataView, so C++ holds it as the object it is.
+        return gc_ref_type("JS::Object" if type_name == "DataView" else f"JS::{type_name}")
 
     if type_name == "any":
         return CppType("JS::Value", ContainedStorageType.RootVector)
@@ -308,6 +309,12 @@ def cpp_type_for_non_nullable_idl_type(
                     ContainedStorageType.RootVector,
                 )
             return CppType(f"OrderedHashMap<{key_cpp_type.name}, {value_cpp_type.name}>")
+
+    if isinstance(idl_type, IDLUnionType) and all(
+        is_buffer_source_type(member_type) for member_type in idl_type.flattened_member_types()
+    ):
+        # NB: LibJS has no C++ classes for typed arrays and DataViews, so C++ holds a buffer source as an object.
+        return gc_ref_type("JS::Object")
 
     if isinstance(idl_type, IDLUnionType):
         cpp_type = CppType(
@@ -491,7 +498,7 @@ def add_header_includes_for_idl_type(
 
     if is_buffer_source_type(idl_type):
         includes.add("LibGC/Ptr.h")
-        header = type_name if type_name in ("ArrayBuffer", "DataView") else "TypedArray"
+        header = {"ArrayBuffer": "ArrayBuffer", "DataView": "Object"}.get(type_name, "TypedArray")
         includes.add(f"LibJS/Runtime/{header}.h")
         return
 

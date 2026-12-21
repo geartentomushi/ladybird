@@ -23,6 +23,7 @@
 #include <LibWeb/CSS/StyleSheetInvalidation.h>
 #include <LibWeb/CSS/StyleSheetState.h>
 #include <LibWeb/DOM/Document.h>
+#include <LibWeb/DOM/RustFFI.h>
 #include <LibWeb/DOM/StyleElementBase.h>
 #include <LibWeb/DOMURL/DOMURL.h>
 #include <LibWeb/HTML/HTMLLinkElement.h>
@@ -31,6 +32,7 @@
 #include <LibWeb/Infra/SerializedURL.h>
 #include <LibWeb/Layout/RenderDocument.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
+#include <LibWeb/StyleEngineRustFFI.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
 
 namespace Web::CSS {
@@ -102,8 +104,7 @@ WebIDL::ExceptionOr<NonnullRefPtr<StyleSheetState>> StyleSheetState::create_cons
 }
 
 StyleSheetState::StyleSheetState(RustRuleList rules, GC::Ptr<DOM::Document> document, RustMediaList media, Optional<::URL::URL> location, Optional<ReferrerPolicy::ReferrerPolicy> fetched_referrer_policy, StyleSheetImport const* import)
-    : m_native_sheet(move(rules), move(media))
-    , m_style_engine_occurrence_id(m_native_sheet.identity())
+    : m_native_sheet(move(rules), move(media), this)
     , m_parent_style_sheet(import ? import->parent_style_sheet() : nullptr)
     , m_fetched_referrer_policy(fetched_referrer_policy)
     , m_parsing_document(document)
@@ -219,14 +220,16 @@ void StyleSheetState::visit_edges(GC::Cell::Visitor& visitor)
     m_visiting_edges = true;
     ScopeGuard finish = [&] { m_visiting_edges = false; };
     visitor.visit(m_cssom_sheet.ptr());
-    visitor.visit(m_owner_node);
+    auto& engine = m_native_sheet.engine();
+    visitor.visit(engine.owner_node);
     visitor.visit(m_media.ptr());
     visitor.visit(m_rules.ptr());
     visitor.visit(m_parsing_document);
-    visitor.visit(m_constructor_document);
+    visitor.visit(engine.constructor_document);
     for (auto const& import : m_imports)
         import.value->visit_edges(visitor);
-    visitor.visit(m_owning_documents_or_shadow_roots);
+    for (auto const& owner : owning_documents_or_shadow_roots())
+        visitor.visit(owner);
     // NB: Weak back-references and font-face connections are traced by their owners.
     visitor.ignore(m_parent_style_sheet);
     visitor.ignore(m_owner_import);
@@ -240,13 +243,13 @@ void StyleSheetState::visit_edges(GC::Cell::Visitor& visitor)
 size_t StyleSheetState::external_memory_size() const
 {
     size_t size = sizeof(*this);
-    size = JS::saturating_add_external_memory_size(size, JS::utf16_string_external_memory_size(m_title));
+    size = JS::saturating_add_external_memory_size(size, JS::utf16_string_external_memory_size(title()));
     if (!m_rules)
         size = JS::saturating_add_external_memory_size(size, m_native_sheet.rules().external_memory_size());
     size = JS::saturating_add_external_memory_size(size, JS::hash_map_external_memory_size(m_css_connected_font_faces));
     size = JS::saturating_add_external_memory_size(size, JS::vector_external_memory_size(m_import_rules));
     size = JS::saturating_add_external_memory_size(size, JS::hash_map_external_memory_size(m_imports));
-    size = JS::saturating_add_external_memory_size(size, JS::hash_table_external_memory_size(m_owning_documents_or_shadow_roots));
+    size = JS::saturating_add_external_memory_size(size, StyleEngineFFI::rust_style_sheet_owners_external_memory_size(m_native_sheet.handle()));
     size = JS::saturating_add_external_memory_size(size, JS::vector_external_memory_size(m_critical_subresources));
     return size;
 }
@@ -273,81 +276,9 @@ static bool rule_can_precede_imports_or_namespaces(RustRule const& rule)
     return type == RustRule::Type::Import || type == RustRule::Type::Namespace || type == RustRule::Type::LayerStatement;
 }
 
-// A rule whose fonts or layers can change which @font-face rules apply.
-static bool rule_may_affect_fonts(RustRule const& rule)
-{
-    switch (rule.type()) {
-    case RustRule::Type::FontFace:
-    case RustRule::Type::FontFeatureValues:
-    case RustRule::Type::FontPaletteValues:
-    case RustRule::Type::Import:
-    case RustRule::Type::LayerBlock:
-    case RustRule::Type::LayerStatement:
-        return true;
-    default:
-        break;
-    }
-    auto const* children = Parser::ValueParserFFI::rust_rule_children(rule.handle());
-    return children && Parser::ValueParserFFI::rust_rule_list_has_font_or_layer_rules(children);
-}
-
-// Whether the rule holds nothing but style rules, possibly within @container and @supports rules, and @media rules
-// when those are allowed.
-static bool rule_holds_only_conditional_style_rules(RustRule const& rule, bool media_allowed)
-{
-    switch (rule.type()) {
-    case RustRule::Type::Style:
-    case RustRule::Type::Container:
-    case RustRule::Type::Supports:
-        break;
-    case RustRule::Type::Media:
-        if (!media_allowed)
-            return false;
-        break;
-    default:
-        return false;
-    }
-    auto const* children = Parser::ValueParserFFI::rust_rule_children(rule.handle());
-    return !children || Parser::ValueParserFFI::rust_rule_list_has_only_conditional_style_rules(children, media_allowed);
-}
-
-bool StyleSheetState::change_affects_only_held_rules(RustRule const& rule, RuleChange change) const
-{
-    auto const* owner = owner_node();
-    if (constructed() || !owner || !(owner->is_html_style_element() || owner->is_html_link_element()))
-        return false;
-    if (rule.type() == RustRule::Type::Keyframes)
-        return true;
-    // NB: An arriving @media rule has to have its condition evaluated into the baseline that later media query
-    //     evaluations compare against, which is what invalidate_owners() does.
-    return rule_holds_only_conditional_style_rules(rule, change == RuleChange::Removal);
-}
-
 void StyleSheetState::rule_inserted(RustRule const& rule)
 {
-    // OPTIMIZATION: CSSOM insertion places any rule other than @import, @namespace and @layer statements after all
-    //               @import and @namespace rules, so it cannot change the import and namespace caches. Rebuilding them
-    //               for each such rule makes a script that inserts many rules quadratic.
-    if (rule_can_precede_imports_or_namespaces(rule))
-        recalculate_rule_caches();
-    else
-        m_rule_cache = nullptr;
-    record_style_rule_inserted(rule, *this, RuleInsertionDepth::TopLevel);
-
-    // OPTIMIZATION: A keyframes rule, or style rules (possibly within conditional group rules), arriving in a style or
-    //               link element's own sheet change only which rules the scope holds, so dropping the rule cache is
-    //               enough. Anything else can change what the sheet as a whole contributes, which is what
-    //               invalidate_owners() re-reads.
-    // OPTIMIZATION: A style rule that holds no rule defines nothing the rule cache of a scope collects, so the cache
-    //               stands. A page that makes its style rules as it runs inserts one such rule after another.
-    if (!change_affects_only_held_rules(rule, RuleChange::Insertion))
-        invalidate_owners();
-    else if (!rule.is_style_rule_without_child_rules())
-        invalidate_style_cache_for_style_sheet_owners(*this);
-
-    // OPTIMIZATION: Font synchronization walks the whole sheet, so skip it when the new rule cannot change which fonts apply.
-    if (rule_may_affect_fonts(rule))
-        synchronize_fonts_after_rule_change();
+    StyleEngineFFI::rust_sheet_rule_inserted(m_native_sheet.handle(), rule.handle());
 }
 
 void StyleSheetState::remove_rule(u32 index)
@@ -363,19 +294,10 @@ void StyleSheetState::remove_rule(u32 index)
         m_native_sheet.rules().remove(index);
         if (rule_can_precede_imports_or_namespaces(removed_rule))
             recalculate_rule_caches();
-        else
-            m_rule_cache = nullptr;
+        else if (auto* cache = exchange(m_native_sheet.engine().rule_cache, nullptr))
+            StyleEngineFFI::style_engine_rule_cache_release(cache);
     }
-    record_style_rule_removed(*this, removed_rule, detached_import.ptr());
-    // OPTIMIZATION: As in rule_inserted(), such a rule leaving a style or link element's own sheet changes only which
-    //               rules the scope holds.
-    if (change_affects_only_held_rules(removed_rule, RuleChange::Removal)) {
-        m_rule_cache = nullptr;
-        invalidate_style_cache_for_style_sheet_owners(*this);
-    } else
-        invalidate_owners();
-    if (rule_may_affect_fonts(removed_rule))
-        synchronize_fonts_after_rule_change();
+    StyleEngineFFI::rust_sheet_rule_removed(m_native_sheet.handle(), removed_rule.handle(), detached_import ? detached_import->native_sheet().handle() : nullptr);
 }
 
 // https://drafts.csswg.org/cssom/#dom-cssstylesheet-replace
@@ -396,9 +318,7 @@ void StyleSheetState::replace(Utf16String text, GC::Ref<WebIDL::Promise> promise
         auto rules = CSS::Parser::Parser { state.make_parsing_params() }.parse_as_stylesheet_contents(text);
         rules.remove_imports();
         state.set_rules(move(rules));
-        record_stylesheet_rules_replaced(state);
-        state.invalidate_owners();
-        state.synchronize_fonts_after_rule_change();
+        StyleEngineFFI::rust_sheet_rules_replaced(state.native_sheet().handle());
 
         // 4. Unset sheet’s disallow modification flag.
         state.set_disallow_modification(false);
@@ -418,9 +338,7 @@ void StyleSheetState::replace_rules(Utf16View text)
     // 4. Set sheet’s CSS rules to rules.
     set_rules(move(rules));
 
-    record_stylesheet_rules_replaced(*this);
-    invalidate_owners();
-    synchronize_fonts_after_rule_change();
+    StyleEngineFFI::rust_sheet_rules_replaced(m_native_sheet.handle());
 }
 
 void StyleSheetState::for_each_effective_rule_data(TraversalOrder order, Function<void(RustRuleView const&, Utf16View)> const& callback) const
@@ -441,7 +359,7 @@ void StyleSheetState::add_owning_document_or_shadow_root(DOM::Node& document_or_
     // NB: Only a document that becomes an owner asks whether one was, so a sheet's thousandth shadow root does not
     //     walk the owners before it.
     auto had_document_owner = document_or_shadow_root.is_document() && has_document_owner();
-    m_owning_documents_or_shadow_roots.set(document_or_shadow_root);
+    StyleEngineFFI::rust_style_sheet_add_owner(m_native_sheet.handle(), &document_or_shadow_root);
     document_or_shadow_root.document().note_style_sheet_set_change();
 
     // CSSOM's "add a CSS style sheet" steps bail out once the disabled flag is set, so ownership alone should not
@@ -464,9 +382,9 @@ void StyleSheetState::add_owning_document_or_shadow_root(DOM::Node& document_or_
 void StyleSheetState::remove_owning_document_or_shadow_root(DOM::Node& document_or_shadow_root)
 {
     bool is_removing_last_document_owner = false;
-    if (document_or_shadow_root.is_document() && m_owning_documents_or_shadow_roots.contains(document_or_shadow_root)) {
+    if (document_or_shadow_root.is_document() && StyleEngineFFI::rust_style_sheet_has_owner(m_native_sheet.handle(), &document_or_shadow_root)) {
         is_removing_last_document_owner = true;
-        for (auto& owner : m_owning_documents_or_shadow_roots) {
+        for (auto& owner : owning_documents_or_shadow_roots()) {
             if (owner.ptr() != &document_or_shadow_root && owner->is_document()) {
                 is_removing_last_document_owner = false;
                 break;
@@ -481,7 +399,7 @@ void StyleSheetState::remove_owning_document_or_shadow_root(DOM::Node& document_
     if (!disabled())
         forget_font_values();
 
-    m_owning_documents_or_shadow_roots.remove(document_or_shadow_root);
+    StyleEngineFFI::rust_style_sheet_remove_owner(m_native_sheet.handle(), &document_or_shadow_root);
     document_or_shadow_root.document().note_style_sheet_set_change();
 
     for (auto const& import_rule : m_import_rules) {
@@ -492,31 +410,12 @@ void StyleSheetState::remove_owning_document_or_shadow_root(DOM::Node& document_
 
 void StyleSheetState::set_disabled(bool disabled)
 {
-    if (this->disabled() == disabled)
-        return;
+    StyleEngineFFI::rust_sheet_set_disabled(m_native_sheet.handle(), disabled);
+}
 
-    auto document = owning_document();
-    // When a stylesheet is disabled we stop evaluating its media queries, so both the cached top-level match bit
-    // and the MediaList's internal state can go stale across viewport changes. Clear the cache for both
-    // directions, and eagerly refresh on re-enable so subsequent rule-cache rebuilds see the current media state
-    // instead of the pre-disable one.
-    m_native_sheet.reset_media_state();
-    m_native_sheet.set_flag(RustStyleSheet::Flag::Disabled, disabled);
-
-    if (!disabled && document)
-        evaluate_media_queries(*document);
-
-    // A disabled sheet contributes nothing, so its declarations have to be taken back wherever they
-    // were winning, and given back when it comes round again.
-    GC::RootVector<GC::Ref<DOM::Node>> owners;
-    for (auto const& owner : owning_documents_or_shadow_roots())
-        owners.append(*owner);
-    for (auto const& owner : owners) {
-        if (owning_documents_or_shadow_roots().contains(owner))
-            record_stylesheet_conditions(*this, owner, !disabled && native_media_list().matches());
-    }
-
-    if (!disabled) {
+void StyleSheetState::synchronize_fonts_after_disabled_change(GC::Ptr<DOM::Document> document)
+{
+    if (!disabled()) {
         if (document) {
             if (has_document_owner())
                 document->font_computer().load_fonts_from_sheet(*this);
@@ -526,13 +425,11 @@ void StyleSheetState::set_disabled(bool disabled)
         document->fonts()->synchronize_css_connected_font_order();
     }
     forget_font_values();
-
-    invalidate_owners();
 }
 
 void StyleSheetState::for_each_owning_style_scope(Function<void(StyleScope&)> const& callback) const
 {
-    for (auto& document_or_shadow_root : m_owning_documents_or_shadow_roots) {
+    for (auto& document_or_shadow_root : owning_documents_or_shadow_roots()) {
         auto& style_scope = document_or_shadow_root->is_shadow_root()
             ? as<DOM::ShadowRoot>(*document_or_shadow_root).style_scope()
             : document_or_shadow_root->document().style_scope();
@@ -541,34 +438,20 @@ void StyleSheetState::for_each_owning_style_scope(Function<void(StyleScope&)> co
     }
 }
 
-StyleRuleCache const& StyleSheetState::rule_cache()
+StyleEngineFFI::StyleRuleCache const* StyleSheetState::rule_cache()
 {
-    if (!m_rule_cache) {
-        m_rule_cache = make<StyleRuleCache>();
+    auto& cache = m_native_sheet.engine().rule_cache;
+    if (!cache) {
+        cache = StyleEngineFFI::style_engine_rule_cache_create();
         // NB: Only a constructed sheet and a user-agent sheet are asked for this.
-        m_rule_cache->add_rules_from_sheet(*this, constructed() ? CascadeOrigin::Author : CascadeOrigin::UserAgent);
+        StyleRuleCache::add_rules_from_sheet(*cache, *this, constructed() ? CascadeOrigin::Author : CascadeOrigin::UserAgent);
     }
-    return *m_rule_cache;
+    return cache;
 }
 
 void StyleSheetState::invalidate_owners()
 {
-    NonnullRefPtr protector { *this };
-    auto previously_matched = m_native_sheet.media_state();
-    m_native_sheet.reset_media_state();
-    m_rule_cache = nullptr;
-
-    // The MediaList may have been mutated (e.g. via MediaList::set_media_text), so refresh the media state before
-    // reporting what the sheet now says.
-    if (auto document = owning_document()) {
-        evaluate_media_queries(*document);
-        if (previously_matched != RustStyleSheet::MediaState::Unevaluated && previously_matched != m_native_sheet.media_state()) {
-            reload_fonts_after_media_query_change();
-            record_conditions_for_owners();
-        }
-    }
-
-    invalidate_rule_cache_for_style_sheet_owners(*this);
+    StyleEngineFFI::rust_sheet_invalidate_owners(m_native_sheet.handle());
 }
 
 void StyleSheetState::reload_fonts_after_media_query_change()
@@ -598,7 +481,7 @@ void StyleSheetState::synchronize_fonts_after_rule_change()
 
 bool StyleSheetState::has_document_owner() const
 {
-    for (auto& document_or_shadow_root : m_owning_documents_or_shadow_roots) {
+    for (auto& document_or_shadow_root : owning_documents_or_shadow_roots()) {
         if (document_or_shadow_root->is_document())
             return true;
     }
@@ -619,10 +502,10 @@ bool StyleSheetState::has_counter_style_rules() const
 
 GC::Ptr<DOM::Document> StyleSheetState::owning_document() const
 {
-    if (!m_owning_documents_or_shadow_roots.is_empty())
-        return (*m_owning_documents_or_shadow_roots.begin())->document();
+    if (auto owners = owning_documents_or_shadow_roots(); !owners.is_empty())
+        return owners.first()->document();
 
-    if (auto* element = const_cast<StyleSheetState*>(this)->owner_node())
+    if (auto* element = owner_node())
         return element->document();
 
     return nullptr;
@@ -646,13 +529,7 @@ Optional<::URL::URL> StyleSheetState::style_resource_base_url() const
 // `invalidate_owners` resets that baseline first and compares for itself.
 void StyleSheetState::record_conditions_for_owners()
 {
-    GC::RootVector<GC::Ref<DOM::Node>> owners;
-    for (auto const& owner : owning_documents_or_shadow_roots())
-        owners.append(*owner);
-    for (auto const& owner : owners) {
-        if (owning_documents_or_shadow_roots().contains(owner))
-            record_stylesheet_conditions(*this, owner, native_media_list().matches() && !disabled());
-    }
+    record_stylesheet_conditions_for_owners(*this);
 }
 
 bool StyleSheetState::evaluate_media_queries(DOM::Document const& document)
@@ -661,37 +538,9 @@ bool StyleSheetState::evaluate_media_queries(DOM::Document const& document)
     return evaluate_media_queries(document, result);
 }
 
-StyleSheetState::DocumentMediaState::DocumentMediaState(DOM::Document const& document)
-    : document(document)
-    , state(Parser::ValueParserFFI::rust_media_evaluation_state_create())
-{
-}
-
-StyleSheetState::DocumentMediaState::~DocumentMediaState()
-{
-    Parser::ValueParserFFI::rust_media_evaluation_state_free(state);
-}
-
 bool StyleSheetState::evaluate_media_queries(DOM::Document const& document, Parser::ValueParserFFI::NativeStyleSheetMediaEvaluation& result)
 {
-    NonnullRefPtr protector { *this };
-    auto& mutable_document = const_cast<DOM::Document&>(document);
-    mutable_document.flush_deferred_style_change_event();
-    m_document_media_states.remove_all_matching([](auto const& state) { return !state->document; });
-    auto state = m_document_media_states.find_if([&](auto const& state) { return state->document.ptr().ptr() == &document; });
-    if (state == m_document_media_states.end()) {
-        m_document_media_states.append(make<DocumentMediaState>(document));
-        state = m_document_media_states.end() - 1;
-    }
-    MediaEnvironmentSnapshot environment { document };
-    result = Parser::ValueParserFFI::rust_style_sheet_evaluate_media_queries(m_native_sheet.handle(), environment.ffi_environment(), (*state)->state, mutable_document.style_computer().style_engine().host());
-    if (result.sheet_changed)
-        record_conditions_for_owners();
-    if (result.any_changed) {
-        m_rule_cache = nullptr;
-        if (owner_import())
-            record_stylesheet_rule_conditions(*this, mutable_document);
-    }
+    StyleEngineFFI::rust_sheet_evaluate_media_queries(m_native_sheet.handle(), &document, &result);
     return result.any_changed;
 }
 
@@ -743,7 +592,8 @@ void StyleSheetState::remove_css_connected_font_face(u64 rule_identity)
 
 void StyleSheetState::recalculate_rule_caches()
 {
-    m_rule_cache = nullptr;
+    if (auto* cache = exchange(m_native_sheet.engine().rule_cache, nullptr))
+        StyleEngineFFI::style_engine_rule_cache_release(cache);
 
     m_import_rules.clear();
     auto previous_imports = move(m_imports);
@@ -805,6 +655,8 @@ void StyleSheetState::recalculate_rule_caches()
         }
         return true;
     });
+    auto& flags = m_native_sheet.engine().flags;
+    flags = m_imports.is_empty() ? flags & ~DOM::RustFFI::SHEET_ENGINE_HAS_IMPORTS : flags | DOM::RustFFI::SHEET_ENGINE_HAS_IMPORTS;
 }
 
 void StyleSheetState::add_critical_subresource(StyleSheetImport& subresource)
@@ -892,7 +744,7 @@ GC::Ref<MediaList> StyleSheetState::media() const
 void StyleSheetState::set_media(Utf16View text)
 {
     native_media_list().set_text(text);
-    invalidate_style_sheet_for_media_change(*this);
+    StyleEngineFFI::rust_sheet_media_changed(m_native_sheet.handle());
 }
 
 Optional<String> StyleSheetState::href() const
@@ -909,9 +761,65 @@ Optional<Utf16String> StyleSheetState::href_for_bindings() const
     return {};
 }
 
+ReadonlySpan<GC::Member<DOM::Node>> StyleSheetState::owning_documents_or_shadow_roots() const
+{
+    auto const& owners = m_native_sheet.engine().owners;
+    return { owners.items, owners.size };
+}
+
+GC::Ptr<DOM::Document const> StyleSheetState::constructor_document() const
+{
+    return static_cast<DOM::Document const*>(m_native_sheet.engine().constructor_document.ptr());
+}
+
+void StyleSheetState::set_constructor_document(GC::Ptr<DOM::Document const> document)
+{
+    m_native_sheet.engine().constructor_document = const_cast<DOM::Document*>(document.ptr());
+}
+
+u64 StyleSheetState::style_engine_occurrence_id() const
+{
+    return m_native_sheet.engine().occurrence_id;
+}
+
+void StyleSheetState::set_style_engine_occurrence_id(u64 identity)
+{
+    m_native_sheet.engine().occurrence_id = identity;
+}
+
+SheetID StyleSheetState::style_engine_sheet_id() const
+{
+    return m_native_sheet.engine().engine_sheet_id;
+}
+
+void StyleSheetState::set_style_engine_sheet_id(SheetID sheet_id)
+{
+    m_native_sheet.engine().engine_sheet_id = sheet_id.value();
+}
+
+bool StyleSheetState::shares_compiled_style_sheet() const
+{
+    return m_native_sheet.engine().flags & DOM::RustFFI::SHEET_ENGINE_SHARES_COMPILED_STYLE_SHEET;
+}
+
+DOM::Element* StyleSheetState::owner_node() const
+{
+    return static_cast<DOM::Element*>(m_native_sheet.engine().owner_node.ptr());
+}
+
 void StyleSheetState::set_owner_node(DOM::Element* element)
 {
-    m_owner_node = element;
+    m_native_sheet.engine().owner_node = element;
+}
+
+Utf16String const& StyleSheetState::title() const
+{
+    return m_native_sheet.engine().title;
+}
+
+void StyleSheetState::set_title(Utf16String title)
+{
+    m_native_sheet.engine().title = move(title);
 }
 
 void StyleSheetState::set_parent_css_style_sheet(StyleSheetState* parent)

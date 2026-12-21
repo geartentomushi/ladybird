@@ -9,6 +9,8 @@
 
 use std::ffi::c_void;
 
+use liburl_rust::url::ExcludeFragment;
+use libwebcommon_rust::fetch::data_url::process_data_url;
 use serde_json::{Value, json};
 
 use crate::ffi_bytes::FfiBytes;
@@ -266,7 +268,20 @@ fn ffi_extension_of(registry: &ExtensionRegistry, extension: Extension) -> *mut 
             )
         });
     let action = ActionState::new(&extension);
-    let menus = (permissions.has("menus") || permissions.has("contextMenus")).then(ExtensionMenus::default);
+    let button_context = if extension.manifest.manifest_version >= 3 {
+        "action"
+    } else if extension
+        .manifest
+        .browser_action
+        .as_ref()
+        .is_some_and(|action| action.is_page_action)
+    {
+        "page_action"
+    } else {
+        "browser_action"
+    };
+    let menus =
+        (permissions.has("menus") || permissions.has("contextMenus")).then(|| ExtensionMenus::new(button_context));
     let cookies = CookieAccess::new(&extension.manifest);
     Box::into_raw(Box::new(FfiExtension {
         extension,
@@ -350,6 +365,21 @@ fn change_or_report(
             FfiInstalledChange::Failed
         }
     }
+}
+
+/// # Safety
+/// `registry` must be live, and `on_origin` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_take_forgotten_origins(
+    registry: &mut ExtensionRegistry,
+    ctx: *mut c_void,
+    on_origin: OnString,
+) {
+    abort_on_panic(|| {
+        for origin in registry.take_forgotten_origins() {
+            report(ctx, on_origin, &origin);
+        }
+    });
 }
 
 /// # Safety
@@ -951,7 +981,7 @@ pub unsafe extern "C" fn web_extensions_extension_pages_process_lost(extension: 
             None => false,
         };
         if !keeps_items && let Some(menus) = &mut extension.menus {
-            *menus = ExtensionMenus::default();
+            menus.clear();
         }
     });
 }
@@ -1033,6 +1063,7 @@ const MAX_MENU_CONTEXT_LENGTH: usize = api::MAX_ARGUMENTS_LENGTH;
 fn menu_context(json: &Value) -> Option<MenuContext<'_>> {
     let string = |key: &str| json.get(key).and_then(Value::as_str);
     Some(MenuContext {
+        for_button: json.get("button").and_then(Value::as_bool).unwrap_or(false),
         page_url: string("pageUrl")?,
         frame_url: string("frameUrl"),
         frame_id: json.get("frameId").and_then(Value::as_u64).unwrap_or(0),
@@ -1107,7 +1138,8 @@ pub unsafe extern "C" fn web_extensions_extension_menu_items(
             .and_then(|json| {
                 let menus = extension.menus.as_ref()?;
                 let context = menu_context(&json)?;
-                offers_items_on(extension, context.page_url).then(|| menus.shown_items(&context))
+                (context.for_button || offers_items_on(extension, context.page_url))
+                    .then(|| menus.shown_items(&context))
             })
             .unwrap_or_else(|| Value::Array(Vec::new()));
         report(ctx, on_items, &items.to_string());
@@ -1163,7 +1195,7 @@ pub unsafe extern "C" fn web_extensions_extension_menu_click(
         let Some(context) = menu_context(&json) else {
             return;
         };
-        if !offers_items_on(extension, context.page_url) {
+        if !context.for_button && !offers_items_on(extension, context.page_url) {
             return;
         }
         if !extension
@@ -2028,19 +2060,32 @@ pub unsafe extern "C" fn web_extensions_extension_parse_blocking_response(
     json: FfiBytes,
     event: FfiBytes,
     request_url: FfiBytes,
+    resource_type: FfiBytes,
+    document_url: FfiBytes,
     ctx: *mut c_void,
     on_header: unsafe extern "C" fn(ctx: *mut c_void, name: FfiBytes, value: FfiBytes),
+    on_data_response: unsafe extern "C" fn(ctx: *mut c_void, mime_type: FfiBytes, body: FfiBytes),
+    on_refused_data_redirect: unsafe extern "C" fn(ctx: *mut c_void, reason: FfiBytes, resource_type: FfiBytes),
     on_response: unsafe extern "C" fn(ctx: *mut c_void, cancel: bool, redirect_url: FfiBytes, has_headers: bool),
 ) {
     abort_on_panic(|| {
         // SAFETY: The caller lends the bytes.
-        let (json, event, request_url) = unsafe {
+        let (json, event, request_url, resource_type, document_url) = unsafe {
             (
                 json.to_string_lossy(),
                 event.to_string_lossy(),
                 request_url.to_string_lossy(),
+                resource_type.to_string_lossy(),
+                document_url.to_string_lossy(),
             )
         };
+        let may_redirect_to_data_url = extension.web_requests.as_ref().is_some_and(|web_requests| {
+            web_requests.may_answer_with_data_url(
+                &request_url,
+                &resource_type,
+                (!document_url.is_empty()).then_some(document_url.as_str()),
+            )
+        });
         let extension = &extension.extension;
         let may_redirect_to_extension_url = |url: &liburl_rust::Url| {
             url.serialized_host() == Some(extension.uuid.as_str())
@@ -2048,11 +2093,45 @@ pub unsafe extern "C" fn web_extensions_extension_parse_blocking_response(
                     .locate_resource(url.serialize_path(), ResourceAccess::WebAccessibleOnly)
                     .is_ok()
         };
-        let response =
-            web_request::parse_blocking_response(&json, &event, &request_url, &may_redirect_to_extension_url);
+        let decode_data_url = |url: &liburl_rust::Url| {
+            let data_url = process_data_url(url.serialize(ExcludeFragment::Yes))?;
+            Some((data_url.mime_type.serialize(), data_url.body))
+        };
+        let response = web_request::parse_blocking_response(
+            &json,
+            &event,
+            &request_url,
+            &may_redirect_to_extension_url,
+            may_redirect_to_data_url.then_some(&decode_data_url),
+        );
         for (name, value) in response.headers.iter().flatten() {
             // SAFETY: The caller passes a callback for `ctx`.
             unsafe { on_header(ctx, FfiBytes::from_slice(name), FfiBytes::from_slice(value)) };
+        }
+        if let Some((mime_type, body)) = &response.data_response {
+            // SAFETY: The caller passes a callback for `ctx`.
+            unsafe {
+                on_data_response(
+                    ctx,
+                    FfiBytes::from_slice(mime_type.as_bytes()),
+                    FfiBytes::from_slice(body),
+                );
+            }
+        }
+        // NB: The type is one that the API names, whatever the process of the page called it.
+        let known_type = web_request::RESOURCE_TYPES
+            .iter()
+            .find(|known| **known == resource_type)
+            .unwrap_or(&"other");
+        for reason in &response.refused_data_redirects {
+            // SAFETY: The caller passes a callback for `ctx`.
+            unsafe {
+                on_refused_data_redirect(
+                    ctx,
+                    FfiBytes::from_slice(reason.as_bytes()),
+                    FfiBytes::from_slice(known_type.as_bytes()),
+                );
+            }
         }
         let redirect_url = response.redirect_url.unwrap_or_default();
         // SAFETY: The caller passes a callback for `ctx`.

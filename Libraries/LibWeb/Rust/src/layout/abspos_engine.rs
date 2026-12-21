@@ -960,6 +960,12 @@ impl ColumnPlacement {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct OutOfFlowSizing {
+    pub(crate) used_insets: Cell<run_state::UsedInsets>,
+    ratio_only_block_size: Cell<Option<CssPixels>>,
+}
+
 /// An absolutely positioned box this engine sizes: its cells, held in `frame`, the used insets the engine resolves for
 /// it, and the anchor-size() resolutions its style reads.
 #[derive(Clone, Copy)]
@@ -967,21 +973,21 @@ pub(crate) struct OutOfFlowBox<'a> {
     pub(crate) node: Node,
     pub(crate) cells: &'a Cell<used_values::RootInputCells>,
     pub(crate) frame: geometry::Frame,
-    used_insets: &'a Cell<run_state::UsedInsets>,
+    sizing: &'a OutOfFlowSizing,
     anchor_resolved_values: Option<&'a style_values::AnchorResolvedValues>,
 }
 
 impl<'a> OutOfFlowBox<'a> {
     pub(crate) fn new(
         sized: sizing_context::SizedCells<'a>,
-        used_insets: &'a Cell<run_state::UsedInsets>,
+        sizing: &'a OutOfFlowSizing,
         anchor_resolved_values: Option<&'a style_values::AnchorResolvedValues>,
     ) -> Self {
         Self {
             node: sized.node,
             cells: sized.cells,
             frame: sized.frame,
-            used_insets,
+            sizing,
             anchor_resolved_values,
         }
     }
@@ -1080,10 +1086,13 @@ impl<'pass> AbsposEngine<'pass> {
                 .should_treat_max_block_size_as_none(node, available_space.block_size, constraints))
         .then(|| {
             let cells = Cell::new(metrics);
-            let insets = Cell::new(used_insets);
+            let sizing = OutOfFlowSizing {
+                used_insets: Cell::new(used_insets),
+                ratio_only_block_size: Cell::new(None),
+            };
             let sized = OutOfFlowBox::new(
                 sizing_context::SizedCells::new(node, &cells, self.pass.frame),
-                &insets,
+                &sizing,
                 None,
             );
             self.calculate_inner_size(
@@ -3746,7 +3755,7 @@ impl AbsposEngine<'_> {
     }
 
     fn set_used_inline_insets(sized: OutOfFlowBox<'_>, left: CssPixels, right: CssPixels) {
-        let insets = sized.used_insets;
+        let insets = &sized.sizing.used_insets;
         insets.set(run_state::UsedInsets {
             left,
             right,
@@ -3755,12 +3764,23 @@ impl AbsposEngine<'_> {
     }
 
     fn set_used_block_insets(sized: OutOfFlowBox<'_>, top: CssPixels, bottom: CssPixels) {
-        let insets = sized.used_insets;
+        let insets = &sized.sizing.used_insets;
         insets.set(run_state::UsedInsets {
             top,
             bottom,
             ..insets.get()
         });
+    }
+
+    fn uses_ratio_only_replaced_size(&self, sized: OutOfFlowBox<'_>) -> bool {
+        let facts = self.facts(sized.node);
+        let style = self.style_of(sized);
+        facts.is_replaced_box()
+            && facts.has_preferred_aspect_ratio()
+            && sizing_context::is_plain_auto(style.width())
+            && sizing_context::is_plain_auto(style.height())
+            && facts.auto_content_size().width.is_none()
+            && facts.auto_content_size().height.is_none()
     }
 
     fn compute_inline_size(
@@ -3785,12 +3805,25 @@ impl AbsposEngine<'_> {
         let uses_replaced_size =
             sizing.box_is_sized_as_replaced_element(sized.sized_box(), available_space, constraints)
                 && !self.form_control_stretches(sized, equation, SizingAxis::Inline);
+        sized.sizing.ratio_only_block_size.set(None);
         let inline_size = if uses_replaced_size {
             // NB: A stretch inline size fills the inset-modified containing block, which replaced element sizing does
             //     not know about.
             let width = self.style_of(sized).width();
             if width.is_stretch() {
                 self.calculate_inner_size(sized, SizingAxis::Inline, width, available_space, constraints, inputs)
+            } else if self.uses_ratio_only_replaced_size(sized) {
+                let inline = Self::shrink_to_fit_available_size(inputs, SizingAxis::Inline, equation);
+                let block = sizing.content_block_size_from_aspect_ratio(sized.sized_box(), inline);
+                // Intrinsic block size limits depend on the tentative inline size. Both block passes need the result
+                // of applying those limits before the constrained inline size takes its place.
+                let mut metrics = sized.cells.get();
+                metrics.set_content_inline_size(inline);
+                let tentative = sizing_context::SizedBox::of_own_metrics(sized.node, &metrics, sized.frame);
+                let (inline, block) =
+                    sizing.solve_replaced_size_constraint(tentative, inline, block, available_space, constraints);
+                sized.sizing.ratio_only_block_size.set(Some(block));
+                inline
             } else {
                 sizing.compute_inline_size_for_replaced_element(sized.sized_box(), available_space, constraints)
             }
@@ -4089,6 +4122,8 @@ impl AbsposEngine<'_> {
         let height = self.style_of(sized).height();
         let mut block_size = if height.is_stretch() {
             self.calculate_inner_size(sized, SizingAxis::Block, height, available_space, constraints, inputs)
+        } else if let Some(block_size) = sized.sizing.ratio_only_block_size.get() {
+            block_size
         } else {
             sizing.compute_block_size_for_replaced_element(sized.sized_box(), available_space, constraints)
         };
@@ -4540,11 +4575,31 @@ impl<'pass> AbsposEngine<'pass> {
                 let available = containing_block_size - start_inset - end_inset - margin_box_size;
                 match placement.alignment {
                     None if start.is_auto() => None,
-                    None => Some(align_within_insets(
+                    Some(AbsposAxisAlignment::Grid(mut alignment)) if start.is_auto() => {
+                        // INTEROP: Keep last-baseline abspos children self-end aligned even when they overflow the
+                        //          grid. Only an explicit safe alignment falls back to the start here.
+                        if alignment.safety == OverflowSafety::BaselineFallback {
+                            alignment.safety = OverflowSafety::Unsafe;
+                        }
+                        let edge = match alignment.position_for(available, OverflowSafety::Unsafe) {
+                            SelfPosition::Edge(edge) => edge,
+                            _ => alignment.container_start,
+                        };
+                        Some(start_inset + edge.offset(available))
+                    }
+                    // https://drafts.csswg.org/css-align-3/#valdef-align-self-auto
+                    // Behaves as normal if the box has no parent, or when determining the actual position of an
+                    // absolutely positioned box.
+                    Some(AbsposAxisAlignment::Grid(alignment))
+                        if self.own_self_alignment_keyword(sized, inline_axis).is_none() =>
+                    {
+                        Some(start_inset + alignment.container_start.offset(available))
+                    }
+                    None | Some(AbsposAxisAlignment::Grid(_)) => Some(align_within_insets(
                         self.own_self_alignment(
                             sized,
                             inputs.containing_block,
-                            matches!(axis, SizingAxis::Inline),
+                            inline_axis,
                             overconstrained_start_is_low,
                         )?,
                         start_inset,
@@ -4649,6 +4704,20 @@ impl<'pass> AbsposEngine<'pass> {
                 Self::set_used_block_insets(sized, inset, block_size - inset - margin_box_block_size);
             }
         }
+    }
+
+    fn own_self_alignment_keyword(
+        &self,
+        sized: OutOfFlowBox<'_>,
+        inline_axis: bool,
+    ) -> Option<(SelfKeyword, OverflowSafety)> {
+        let style = *self.style_of(sized);
+        let (keyword, safety) = if inline_axis {
+            SelfKeyword::justify_self_of(style, None)
+        } else {
+            SelfKeyword::align_self_of(style, None)
+        };
+        (!matches!(keyword, SelfKeyword::Normal | SelfKeyword::Stretch)).then_some((keyword, safety))
     }
 
     /// The box's own self-alignment in an axis of its containing block's frame.
@@ -4851,12 +4920,12 @@ impl<'pass> AbsposEngine<'pass> {
         &self,
         run: &FormattingContextRun<'pass>,
         node: Node,
-        cells: used_values::RootInputCells,
         inputs: abspos_inputs::AbsposLayoutInputs,
         default_scroll_shift: Option<abspos_inputs::DefaultScrollShift>,
     ) -> CssPixels {
         assert!(!self.facts(node).is_svg_box());
         let (available_space, constraints) = out_of_flow_root_space(&inputs);
+        let cells = used_values::cells_before_sizing(&self.pass, node, constraints);
         let inputs = std::sync::Arc::new(inputs);
 
         let laid_out = formatting_context::layout_inside_child_with_input_cells(
@@ -4899,19 +4968,29 @@ impl<'pass> AbsposEngine<'pass> {
         // The used value of any auto inset properties and auto margin properties resolves to 0.
         // NB: The box is aligned within its inset-modified containing block through its insets above. Now that it is
         //     placed, its used insets go back to the values of its inset properties.
-        let (aligns_inline, aligns_block) = inputs.containing_block_info.anchor_aligned_axes();
-        if aligns_inline || aligns_block {
+        let info = &inputs.containing_block_info;
+        if info.derives_from_own_computed_values() {
             let style = self
                 .style(node)
                 .with_resolved_insets(inputs.resolved_anchor_insets.as_ref());
-            let containing_block_size = inputs.containing_block_info.rect.size;
-            if aligns_inline {
-                used_insets.left = style.inset_left().to_px(containing_block_size.inline_size);
-                used_insets.right = style.inset_right().to_px(containing_block_size.inline_size);
+            // https://drafts.csswg.org/css-position-3/#resolving-inset-overconstraint
+            // AD-HOC: Normal alignment calls for the gap to the margin edge as the weaker inset. For interoperability,
+            //         getComputedStyle() preserves both specified insets even when alignment changes that gap.
+            let restore_insets =
+                |alignment, start: style_values::InsetValue<'_>, end: style_values::InsetValue<'_>| match alignment {
+                    Some(AbsposAxisAlignment::Grid(_)) => !start.is_auto() && !end.is_auto(),
+                    Some(_) => true,
+                    None => false,
+                };
+            let (left, right) = (style.inset_left(), style.inset_right());
+            if restore_insets(info.inline_placement.alignment, left, right) {
+                used_insets.left = left.to_px(info.rect.size.inline_size);
+                used_insets.right = right.to_px(info.rect.size.inline_size);
             }
-            if aligns_block {
-                used_insets.top = style.inset_top().to_px(containing_block_size.block_size);
-                used_insets.bottom = style.inset_bottom().to_px(containing_block_size.block_size);
+            let (top, bottom) = (style.inset_top(), style.inset_bottom());
+            if restore_insets(info.block_placement.alignment, top, bottom) {
+                used_insets.top = top.to_px(info.rect.size.block_size);
+                used_insets.bottom = bottom.to_px(info.rect.size.block_size);
             }
         }
         let mut placed_child = laid_out.placed_child();
@@ -4950,8 +5029,6 @@ impl<'pass> AbsposEngine<'pass> {
         let position_option = self.determine_position_fallback_styles(&child);
         self.with_position_option_style(child_box, position_option.style, |engine| {
             let run = run.with_pass(engine.pass);
-            let cells =
-                used_values::cells_before_sizing(&engine.pass, child_box, ContainingBlockConstraints::default());
             let mut trial_child = child;
             let (mut inputs, default_scroll_shift) = engine.pending_child_layout_inputs(&mut child);
             if position_option.choice.is_some() && inputs.containing_block_info.position_area_original_rect.is_some() {
@@ -4970,7 +5047,7 @@ impl<'pass> AbsposEngine<'pass> {
                 }
             }
             inputs.position_option = position_option.choice;
-            engine.layout_element(&run, child_box, cells, inputs, Some(default_scroll_shift))
+            engine.layout_element(&run, child_box, inputs, Some(default_scroll_shift))
         })
     }
 
@@ -5272,7 +5349,7 @@ impl<'pass> AbsposEngine<'pass> {
         let laid_out = formatting_context::run_root_without_parent_fragments(
             self.pass,
             node,
-            used_values::cells_before_sizing(&self.pass, node, ContainingBlockConstraints::default()),
+            used_values::cells_before_sizing(&self.pass, node, constraints),
             LayoutInput::new(
                 available_space,
                 constraints,
@@ -5546,12 +5623,11 @@ impl<'pass> AbsposEngine<'pass> {
         }
         // Partial relayout uses a fresh state and keeps the replay root
         // exactly once.
-        let cells = used_values::cells_before_sizing(&self.pass, node, ContainingBlockConstraints::default());
         let default_scroll_shift = self
             .pass
             .committed_fragment_link(node)
             .and_then(|link| link.placement.default_scroll_shift());
-        self.layout_element(run, node, cells, inputs, default_scroll_shift);
+        self.layout_element(run, node, inputs, default_scroll_shift);
     }
 
     fn compute_inset(

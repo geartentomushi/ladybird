@@ -12,8 +12,6 @@
 #include <LibGC/Heap.h>
 #include <LibGC/RootVector.h>
 #include <LibJS/Runtime/ArrayBuffer.h>
-#include <LibJS/Runtime/DataView.h>
-#include <LibJS/Runtime/TypedArray.h>
 #include <LibMediaClient/WebCodecsLimits.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/DOM/Event.h>
@@ -127,14 +125,8 @@ static bool is_valid_video_decoder_config(VideoDecoderConfig const& config)
         return false;
 
     // 6. If description is [detached], return false.
-    if (config.description.has_value()) {
-        auto const* array_buffer = config.description->visit([](auto const& buffer) -> JS::ArrayBuffer const* {
-            if constexpr (IsSame<RemoveCVReference<decltype(*buffer)>, JS::ArrayBuffer>)
-                return buffer.ptr();
-            else
-                return buffer->viewed_array_buffer();
-        });
-        if (array_buffer->is_detached())
+    if (static_cast<bool>(config.description)) {
+        if (WebIDL::web_webidl_buffer_source_is_detached(config.description.ptr()))
             return false;
     }
 
@@ -174,9 +166,9 @@ static bool is_recognized_video_codec_string(StringView codec)
 
 static ErrorOr<ByteBuffer> copy_of_description(VideoDecoderConfig const& config)
 {
-    if (!config.description.has_value())
+    if (!static_cast<bool>(config.description))
         return ByteBuffer {};
-    return config.description->visit([](auto const& buffer) { return WebIDL::get_buffer_source_copy(buffer.ptr()); });
+    return WebIDL::get_buffer_source_copy(config.description.ptr());
 }
 
 template<typename... Values, typename Callable>
@@ -513,7 +505,7 @@ WebIDL::ExceptionOr<GC::Ref<WebIDL::Promise>> VideoDecoder::is_config_supported(
     //          1. Set config to the result of running the Clone Configuration algorithm with config.
     //          2. Set supported to supported.
     //       2. Resolve p with decoderSupport.
-    auto resolve = [promise = GC::make_root(promise), codec = config.codec, cloned_config = JsonValue(clone_configuration_members(config)), description = description.release_value(), has_description = config.description.has_value()](bool supported) {
+    auto resolve = [promise = GC::make_root(promise), codec = config.codec, cloned_config = JsonValue(clone_configuration_members(config)), description = description.release_value(), has_description = static_cast<bool>(config.description)](bool supported) {
         auto& settings = WebIDL::promise_relevant_settings_object(*promise);
         HTML::queue_global_task(HTML::Task::Source::Codec, settings, GC::create_function(GC::Heap::the(), GC::captures(promise, move(codec), move(cloned_config), move(description), has_description, supported), [](auto& promise, auto& codec, auto& cloned_config, auto& description, auto& has_description, auto& supported) {
             HTML::TemporaryExecutionContext context(WebIDL::promise_relevant_settings_object(*promise), HTML::TemporaryExecutionContext::CallbacksEnabled::Yes);

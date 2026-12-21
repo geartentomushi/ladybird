@@ -38,11 +38,6 @@ pub struct NativeRuleView<'a> {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn rust_rule_change_needs_style_environment_bump(rule: &NativeRule) -> bool {
-    RuleRef::Materialized(rule).change_needs_style_environment_bump()
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn rust_rule_view_identity(view: &NativeRuleView<'_>) -> u64 {
     view.rule.identity()
 }
@@ -52,8 +47,7 @@ pub extern "C" fn rust_rule_view_type(view: &NativeRuleView<'_>) -> NativeRuleTy
     view.rule.rule_type()
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_rule_list_has_implicit_scope(list: &NativeRuleList) -> bool {
+pub(crate) fn rule_list_has_implicit_scope(list: &NativeRuleList) -> bool {
     list.visit_descendant_rules(&mut |rule| {
         if rule.scope().is_some_and(|scope| scope.start.is_none()) {
             ControlFlow::Break(())
@@ -64,8 +58,7 @@ pub extern "C" fn rust_rule_list_has_implicit_scope(list: &NativeRuleList) -> bo
     .is_break()
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_rule_has_implicit_scope(rule: &NativeRule) -> bool {
+pub(crate) fn rule_has_implicit_scope(rule: &NativeRule) -> bool {
     fn walk(rule: RuleRef<'_>) -> ControlFlow<()> {
         if rule.scope().is_some_and(|scope| scope.start.is_none()) {
             return ControlFlow::Break(());
@@ -73,46 +66,6 @@ pub extern "C" fn rust_rule_has_implicit_scope(rule: &NativeRule) -> bool {
         rule.visit_children(&mut walk)
     }
     walk(RuleRef::Materialized(rule)).is_break()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_rule_list_has_only_conditional_style_rules(list: &NativeRuleList, media_allowed: bool) -> bool {
-    list.visit_descendant_rules(&mut |rule| {
-        let allowed = match rule.rule_type() {
-            NativeRuleType::Style
-            | NativeRuleType::NestedDeclarations
-            | NativeRuleType::Container
-            | NativeRuleType::Supports => true,
-            NativeRuleType::Media => media_allowed,
-            _ => false,
-        };
-        if allowed {
-            ControlFlow::Continue(())
-        } else {
-            ControlFlow::Break(())
-        }
-    })
-    .is_continue()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_rule_list_has_font_or_layer_rules(list: &NativeRuleList) -> bool {
-    list.visit_descendant_rules(&mut |rule| {
-        if matches!(
-            rule.rule_type(),
-            NativeRuleType::FontFace
-                | NativeRuleType::FontFeatureValues
-                | NativeRuleType::FontPaletteValues
-                | NativeRuleType::Import
-                | NativeRuleType::LayerBlock
-                | NativeRuleType::LayerStatement
-        ) {
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
-        }
-    })
-    .is_break()
 }
 
 #[unsafe(no_mangle)]
@@ -145,13 +98,6 @@ pub(crate) fn rule_list_has_anonymous_layer(list: &NativeRuleList) -> bool {
         }
     })
     .is_break()
-}
-
-// The caller must retain the source list or a snapshot for as long as it uses this identity.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_rule_list_shared_contents_identity(list: &NativeRuleList) -> usize {
-    list.shared_contents()
-        .map_or(0, |contents| std::sync::Arc::as_ptr(&contents) as usize)
 }
 
 #[unsafe(no_mangle)]

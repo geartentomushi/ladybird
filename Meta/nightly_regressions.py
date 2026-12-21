@@ -62,6 +62,14 @@ WPT_KNOWN_SUBTEST_FAILURES = {
             "el-img-no-src-srcset-and-no-name",
         )
     ),
+    # Upstream ddcb97cdb2 deliberately serializes CSS numbers with six significant digits, as Chrome does.
+    json.dumps(
+        [
+            "",
+            "/css/css-easing/linear-timing-functions-syntax.html",
+            "Property animation-timing-function value 'linear(0, 1.3, 1, 0.92, 1, 0.99, 1, 1.004, 0.998, 1 100% 100%)'",
+        ]
+    ),
     # The spec exposes microphone info after video capture if microphone permission is granted: https://w3c.github.io/mediacapture-main/#set-device-information-exposure
     json.dumps(
         [

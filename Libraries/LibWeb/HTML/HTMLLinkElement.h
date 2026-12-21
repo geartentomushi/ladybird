@@ -27,7 +27,7 @@ namespace Web::HTML {
 
 extern "C" {
 // Called by Bindings/Rust/src/html/html_link_element.rs.
-bool web_html_link_element_can_apply_preload_synchronously(HTMLLinkElement&, Fetch::Infrastructure::Request const&);
+bool web_html_link_element_can_apply_preload_synchronously(HTMLLinkElement&, Fetch::Infrastructure::Request const&, Fetch::Infrastructure::Response const& preloaded_response);
 void web_html_link_element_wait_for_fetch(HTMLLinkElement&, u64 fetch_generation);
 void web_html_link_element_set_fetch_controller(HTMLLinkElement&, Fetch::Infrastructure::FetchController*);
 bool web_html_link_element_stylesheet_linked_resource_fetch_setup_steps(HTMLLinkElement&, Fetch::Infrastructure::Request&);
@@ -99,7 +99,7 @@ public:
     void finished_loading_critical_style_subresources(AnyFailed);
 
 private:
-    friend bool web_html_link_element_can_apply_preload_synchronously(HTMLLinkElement&, Fetch::Infrastructure::Request const&);
+    friend bool web_html_link_element_can_apply_preload_synchronously(HTMLLinkElement&, Fetch::Infrastructure::Request const&, Fetch::Infrastructure::Response const&);
     friend void web_html_link_element_wait_for_fetch(HTMLLinkElement&, u64);
     friend void web_html_link_element_set_fetch_controller(HTMLLinkElement&, Fetch::Infrastructure::FetchController*);
     friend bool web_html_link_element_stylesheet_linked_resource_fetch_setup_steps(HTMLLinkElement&, Fetch::Infrastructure::Request&);

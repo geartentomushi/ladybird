@@ -35,7 +35,6 @@
 #include <LibGfx/FourCC.h>
 #include <LibGfx/Palette.h>
 #include <LibIPC/Transport.h>
-#include <LibJS/Runtime/ConsoleObject.h>
 #include <LibUnicode/TimeZone.h>
 #include <LibWeb/Bindings/MainThreadVM.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
@@ -3753,11 +3752,11 @@ void ConnectionFromClient::handle_file_return(Web::PageId, i32 error, Optional<I
     file_request.value().on_file_request_finish(error != 0 ? Error::from_errno(error) : ErrorOr<Core::Handle> { file->take_handle() });
 }
 
-void ConnectionFromClient::request_extension_resource(Web::PageId page_id, URL::URL const& url, Optional<Web::HTML::CrossProcessId> client_document_id, Optional<URL::URL> const& url_that_redirected, StringView web_request_type, Web::PageClient::ExtensionResourceCallback on_complete)
+void ConnectionFromClient::request_extension_resource(Web::PageId page_id, URL::URL const& url, StringView method, Optional<Web::HTML::CrossProcessId> client_document_id, Optional<URL::URL> const& document_url, Optional<URL::URL> const& url_that_redirected, StringView web_request_type, Web::PageClient::ExtensionResourceCallback on_complete)
 {
     i32 const id = last_id++;
     m_requested_extension_resources.set(id, { page_id, move(on_complete) });
-    async_did_request_extension_resource(page_id, url, client_document_id, url_that_redirected, web_request_type, id);
+    async_did_request_extension_resource(page_id, url, method, client_document_id, document_url, url_that_redirected, web_request_type, id);
 }
 
 // The reads that a page started end with it, so that what their callbacks hold does not outlive the page.
@@ -3796,6 +3795,13 @@ void ConnectionFromClient::deliver_extension_event(Web::PageId page_id, Web::HTM
 {
     if (!Web::WebExtensions::deliver_event(document_id, content_script_extension_uuid, token, move(event_name), move(arguments_json)) && token != 0)
         async_did_reply_to_extension_event(page_id, document_id, move(content_script_extension_uuid), token, false, false, {}, {});
+}
+
+void ConnectionFromClient::deliver_extension_web_request_event(Web::PageId page_id, Web::HTML::CrossProcessId document_id, u64 token, String event_name, String arguments_json, bool is_request_of_this_process)
+{
+    auto request_of_this_process = is_request_of_this_process ? Web::WebExtensions::RequestOfThisProcess::Yes : Web::WebExtensions::RequestOfThisProcess::No;
+    if (!Web::WebExtensions::deliver_event(document_id, {}, token, move(event_name), move(arguments_json), request_of_this_process) && token != 0)
+        async_did_reply_to_extension_event(page_id, document_id, {}, token, false, false, {}, {});
 }
 
 // NB: The answer goes out once the process handles the message, which it cannot while a script runs for ever.

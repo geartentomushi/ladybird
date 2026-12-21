@@ -7492,13 +7492,9 @@ impl<'pass> GridFormattingContext<'pass> {
     /// The placement of an absolutely positioned item in its grid area. Normal and stretch alignment do not stretch
     /// such an item, so they align it to the start of its area, as for an unstretched in-flow item.
     fn abspos_item_placement(&self, node: Node, axis: Axis) -> abspos_inputs::AxisPlacement {
-        let alignment = match Self::aligned_position(self.item_alignment_of(node, axis), false, CssPixels::default()) {
-            SelfPosition::Edge(edge) => AbsposAxisAlignment::Edge(edge),
-            SelfPosition::Normal | SelfPosition::Stretch | SelfPosition::Baseline => AbsposAxisAlignment::Stretch,
-        };
         abspos_inputs::AxisPlacement {
             mode: abspos_inputs::AbsposAxisMode::InsetFromRect,
-            alignment: Some(alignment),
+            alignment: Some(AbsposAxisAlignment::Grid(self.item_alignment_of(node, axis))),
         }
     }
 
@@ -7779,10 +7775,10 @@ fn distribute_base_sizes_for_span_group(
     }
 }
 
-/// The growth-limit counterpart of distribute_base_sizes_for_span_group. The up-to-limits limit is
-/// infinity for infinite or infinitely-growable growth limits, the fit-content() argument for
-/// fit-content() tracks, and the growth limit itself otherwise; the beyond-limits step reaches any
-/// affected track with an intrinsic max track sizing function.
+/// The growth-limit counterpart of distribute_base_sizes_for_span_group. The up-to-limits limit is the growth limit
+/// itself where it is finite and not infinitely growable, the fit-content() argument otherwise for fit-content()
+/// tracks, and infinity otherwise; the beyond-limits step reaches any affected track with an intrinsic max track sizing
+/// function.
 fn distribute_growth_limits_for_span_group(
     tracks: &mut [Track<'_>],
     group: &[ItemContribution],
@@ -7831,18 +7827,23 @@ fn distribute_growth_limits_for_span_group(
                     continue;
                 }
                 let mut increase = per_track.min(space);
-                if !track.infinitely_growable
-                    && let Some(limit) = track.growth_limit
-                {
-                    let room = if track.max_sizing.is_fit_content() {
-                        CssPixels::default().max(track.max_sizing.resolve(available) - limit)
-                    } else {
+                // https://drafts.csswg.org/css-grid-2/#extra-space
+                // For growth limits, the limit is the growth limit if the growth limit is finite and the track is not
+                // infinitely growable, otherwise its fit-content() argument if it has a fit-content() track sizing
+                // function, and infinity otherwise.
+                let room = match track.growth_limit {
+                    Some(_) if !track.infinitely_growable => Some(CssPixels::default()),
+                    affected_size if track.max_sizing.is_fit_content() => Some(
                         CssPixels::default()
-                    };
-                    if track.sizing.incurred + increase >= room {
-                        track.sizing.frozen = true;
-                        increase = CssPixels::default().max(room - track.sizing.incurred);
-                    }
+                            .max(track.max_sizing.resolve(available) - affected_size.unwrap_or(track.base_size)),
+                    ),
+                    _ => None,
+                };
+                if let Some(room) = room
+                    && track.sizing.incurred + increase >= room
+                {
+                    track.sizing.frozen = true;
+                    increase = CssPixels::default().max(room - track.sizing.incurred);
                 }
                 track.sizing.incurred += increase;
                 space -= increase;
@@ -8208,12 +8209,12 @@ pub(crate) fn expand_flexible_tracks_indefinite(tracks: &mut [Track<'_>], items:
     // First, find the grid’s used flex fraction:
     // Otherwise, if the free space is an indefinite length:
     // The used flex fraction is the maximum of:
-    let mut flex_fraction = formatting_context::PixelFraction::zero();
+    let mut flex_fraction = 0.0_f64;
     // For each flexible track, if the flexible track’s flex factor is greater than one, the result of dividing
     // the track’s base size by its flex factor; otherwise, the track’s base size.
     for track in tracks.iter() {
         if let Some(factor) = track.max_sizing.flex_factor() {
-            flex_fraction = flex_fraction.max(fr_size_fraction(track.base_size, factor.max(1.0)));
+            flex_fraction = flex_fraction.max(track.base_size.to_double() / factor.max(1.0));
         }
     }
     // For each grid item that crosses a flexible track, the result of finding the size of an fr using all the
@@ -8228,11 +8229,7 @@ pub(crate) fn expand_flexible_tracks_indefinite(tracks: &mut [Track<'_>], items:
         }
         flex_fraction = flex_fraction.max(find_fr_size(&tracks[item.spanned_tracks.clone()], item.max_content));
     }
-    for track in tracks {
-        if let Some(factor) = track.max_sizing.flex_factor() {
-            track.base_size = track.base_size.max(size_of_flex_factor(flex_fraction, factor));
-        }
-    }
+    distribute_flex_fraction(tracks, flex_fraction);
 }
 
 pub(crate) fn stretch_auto_tracks(
@@ -8968,21 +8965,7 @@ pub(crate) fn initialize_track_sizes(tracks: &mut [Track<'_>], available: Availa
     has_flexible_tracks
 }
 
-/// The size of an fr as `space` divided by a sum of flex factors, keeping the precision of fractional flex factors.
-fn fr_size_fraction(space: CssPixels, flex_factor_sum: f64) -> formatting_context::PixelFraction {
-    let (numerator, denominator) = CssPixels::fraction_nearest_values_for(space.to_double(), flex_factor_sum);
-    if denominator == CssPixels::default() {
-        return formatting_context::PixelFraction::zero();
-    }
-    formatting_context::PixelFraction::new(numerator, denominator)
-}
-
-/// The product of the size of an fr and a flex factor.
-fn size_of_flex_factor(fr_size: formatting_context::PixelFraction, flex_factor: f64) -> CssPixels {
-    CssPixels::nearest_value_for(fr_size.numerator.to_double() / fr_size.denominator.to_double() * flex_factor)
-}
-
-pub(crate) fn find_fr_size(tracks: &[Track<'_>], space_to_fill: CssPixels) -> formatting_context::PixelFraction {
+fn find_fr_size(tracks: &[Track<'_>], space_to_fill: CssPixels) -> f64 {
     // https://www.w3.org/TR/css-grid-2/#algo-find-fr-size
     let mut inflexible = vec![false; tracks.len()];
     loop {
@@ -9009,7 +8992,7 @@ pub(crate) fn find_fr_size(tracks: &[Track<'_>], space_to_fill: CssPixels) -> fo
             flex_factor_sum = 1.0;
         }
         // 3. Let the hypothetical fr size be the leftover space divided by the flex factor sum.
-        let hypothetical_fr_size = fr_size_fraction(leftover_space, flex_factor_sum);
+        let hypothetical_fr_size = leftover_space.to_double() / flex_factor_sum;
 
         // 4. If the product of the hypothetical fr size and a flexible track’s flex factor is less than the track’s
         //    base size, restart this algorithm treating all such tracks as inflexible.
@@ -9021,8 +9004,7 @@ pub(crate) fn find_fr_size(tracks: &[Track<'_>], space_to_fill: CssPixels) -> fo
             let Some(factor) = track.max_sizing.flex_factor() else {
                 continue;
             };
-            let scaled = size_of_flex_factor(hypothetical_fr_size, factor);
-            if scaled < track.base_size {
+            if hypothetical_fr_size * factor < track.base_size.to_double() {
                 inflexible[index] = true;
                 restart = true;
             }
@@ -9036,15 +9018,24 @@ pub(crate) fn find_fr_size(tracks: &[Track<'_>], space_to_fill: CssPixels) -> fo
 
 pub(crate) fn expand_flexible_tracks(tracks: &mut [Track<'_>], space_to_fill: CssPixels) {
     let flex_fraction = find_fr_size(tracks, space_to_fill);
+    distribute_flex_fraction(tracks, flex_fraction);
+}
+
+fn distribute_flex_fraction(tracks: &mut [Track<'_>], flex_fraction: f64) {
+    let mut undistributed_growth = 0.0;
+    // https://drafts.csswg.org/css-grid-2/#algo-flex-tracks
     // For each flexible track, if the product of the used flex fraction and the track’s flex factor is greater than
     // the track’s base size, set its base size to that product.
     for track in tracks {
         let Some(factor) = track.max_sizing.flex_factor() else {
             continue;
         };
-        let scaled = size_of_flex_factor(flex_fraction, factor);
-        if scaled > track.base_size {
-            track.base_size = scaled;
+        let size = (flex_fraction * factor).min(CssPixels::from_raw(i32::MAX).to_double());
+        if size > track.base_size.to_double() {
+            undistributed_growth += size - track.base_size.to_double();
+            let growth = CssPixels::nearest_value_for(undistributed_growth);
+            track.base_size += growth;
+            undistributed_growth -= growth.to_double();
         }
     }
 }

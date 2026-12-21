@@ -38,6 +38,7 @@ Status tags:
 - **Issue**: CapCut, Chaturbate and Telekom could crash the renderer while running JavaScript after the upstream sync.
 - **Fix**: temporary revert of upstream [`5669e9c4c98`](https://github.com/LadybirdBrowser/ladybird/commit/5669e9c4c98e1303f97302e0843eb5c6bbc78789) until upstream fixes it.
 - **Verification**: CapCut loaded 8/8 times on the parent commit and crashed 8/8 times on the reverted commit. All three sites loaded 8/8 times on the sync branch with the revert applied.
+- **Still needed**: Upstream has not changed the reverted code generation through [`423286102ae`](https://github.com/LadybirdBrowser/ladybird/commit/423286102ae18ceac4ea7ae27e2779f146bb4699).
 
 ### [PR #300](https://github.com/geartentomushi/ladybird/pull/300) — Give form submissions priority over javascript: URL results *(Active)*
 - **Issue**: When a `javascript:` URL submitted a form and returned HTML, the frame could load that HTML before the form response.
@@ -149,6 +150,7 @@ Status tags:
 - **Why it existed**: The module update used the worker's response policy in place of the registering page's policy, and synchronous classic imports let other worker tasks run while waiting. Stored imports also skipped the worker's policy checks.
 - **Fix**: Apply both policies during module updates, check stored imports against the worker's policy, and keep classic imports synchronous so violation events arrive after the call returns. A change to the entry script's policy can trigger an update even if its bytes are unchanged.
 - **Sync follow-up**: Report Resource Timing for synchronous classic imports to the worker even though the fetch uses a parallel queue.
+- **Sync follow-up 2**: Upstream checks imported scripts concurrently; each check still uses the entry script's policies and referrer.
 
 ### [PR #11](https://github.com/geartentomushi/ladybird/pull/11) — Run service workers through `install` and `activate` *(Fixed upstream)*
 - **Issue**: Registering a service worker stopped before executing the worker script's `install` and `activate` lifecycle events.
@@ -1062,6 +1064,12 @@ Status tags:
 - **Why it existed**: Grid layout lacked last-baseline collection and alignment support.
 - **Upstream**: `4b9591cc777` implements in-flow grid row last-baseline alignment; the fork uses upstream's eligibility and placement rules.
 - **Retained**: Keep absolutely positioned grid children with `last baseline` self-end aligned even when they overflow, without changing explicit `safe` alignment.
+- **Sync follow-up**: Upstream now places these children at their static position with their own self-alignment, which treated an overflowing `last baseline` as `safe`; the fork keeps them self-end aligned there too.
+
+### [PR #352](https://github.com/geartentomushi/ladybird/pull/352) — Skip orthogonal scroll containers in block baselines *(Active)*
+- **Issue**: An inline-block holding a `writing-mode: vertical-rl` child with `overflow: hidden` sat lower than the text beside it (`css-writing-modes/baseline-with-orthogonal-flow-001.html`).
+- **Why it existed**: Upstream now gives every empty scroll container a last baseline at its bottom margin edge, including one that establishes an orthogonal flow, which has no baselines in its parent's block axis.
+- **Fix**: A child that establishes an orthogonal flow no longer gets that margin-edge baseline, so its container takes its baseline from the content before it.
 
 ### [PR #21](https://github.com/geartentomushi/ladybird/pull/21) — Scroller item baselines & vertical central baselines *(Active)*
 - **Issue**: Scrollable flex/grid items aligned to the wrong baseline, and vertical writing modes misaligned central-baseline items.
@@ -1358,6 +1366,7 @@ Status tags:
 - **Issue**: Ruby annotations appeared beside the base text rather than above or below it.
 - **Why it existed**: The inline layout treated the bases and annotations as one sequence.
 - **Fix**: Pair horizontal ruby bases and readings in document order, including individual readings within an explicit annotation container, without counting intervening whitespace. Place annotations on the side selected by `ruby-position`. Share a wide spanning annotation’s excess width among its base columns and add justification opportunities at base boundaries so the bases align with their unannotated counterparts on a justified line.
+- **Sync follow-up (trimmed)**: Upstream now inlinifies the descendants of ruby boxes itself, so the fork's own inlinification was dropped for upstream's. The fork only keeps it off in sideways writing modes, which its ruby layout does not support.
 
 ### [PR #283](https://github.com/geartentomushi/ladybird/pull/283) — Center text emphasis marks without letter spacing *(Active)*
 - **Issue**: Letter spacing shifted emphasis marks away from the centers of the characters they decorate.
@@ -1488,6 +1497,7 @@ Status tags:
 - **Issue**: Sites that dynamically inject thousands of CSS rules via CSS-in-JS (`sheet.insertRule()` / `deleteRule()`) froze for seconds (quadratic time).
 - **Why it existed**: Every single `insertRule` or `deleteRule` call rescanned the entire stylesheet and invalidated all document style caches.
 - **Fix**: Tracked whether a mutation affects only held rules and avoided full-sheet rescans and redundant invalidations.
+- **Sync follow-up**: Upstream moved rule insertion and removal into Rust (`sheet_input.rs`) without this optimization, so it now lives there.
 
 ### [PR #30](https://github.com/geartentomushi/ladybird/pull/30) — Stop CSSOM mutations in linked sheets from walking the sheet *(Active)*
 - **Issue**: Mutating rules in `<link rel="stylesheet">` sheets still incurred an O(N) walk per mutation.
@@ -1498,6 +1508,7 @@ Status tags:
 - **Issue**: Real sites (such as `unisys.com`) still spent excessive time in style compilation after inserting top-level CSSOM rules.
 - **Why it existed**: Rule compilation unconditionally walked rules looking for implicit `@scope` dependencies even for top-level rules that cannot reach an implicit scope.
 - **Fix**: Threaded `may_reach_implicit_scope` through `StyleEngineInput` / `StyleSheetState` so top-level plain rules skip the implicit scope walk.
+- **Sync follow-up**: Upstream moved rule compilation into Rust and walks the whole sheet again, so the Rust compiler now checks only the inserted rule's subtree for a top-level insertion.
 
 ### [PR #9](https://github.com/geartentomushi/ladybird/pull/9) — Stop publishing canceled provisional CSS transitions *(Active)*
 - **Issue**: Certain pages (such as `koncepthem.se`) crashed during style stabilization when a provisional CSS transition was canceled.
@@ -1613,6 +1624,7 @@ Status tags:
 - **Issue**: Sites using the common async CSS pattern (`<link rel="preload" as="style" onload="this.rel='stylesheet'">`) failed to apply the stylesheet once the preload finished.
 - **Why it existed**: Promoting a `<link>` element whose preload had already completed did not apply the preloaded response as a stylesheet (or keep `@import`s render-blocking while loading).
 - **Fix**: Applied completed stylesheet preloads on `rel` promotion while preserving async behavior outside script and render-blocking behavior during imports.
+- **Sync follow-up**: Upstream moved the map of preloaded resources and link fetching to Rust, so the promotion check now reads the preload from the Rust map.
 
 ### [PR #37](https://github.com/geartentomushi/ladybird/pull/37) — Do not delay ancestor `load` for post-load iframe images *(Active)*
 - **Issue**: Pages with iframes that started loading images *after* the document finished loading stalled the parent document's `load` event.

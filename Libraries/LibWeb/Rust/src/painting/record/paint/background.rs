@@ -627,6 +627,7 @@ fn paint_background_layers<O: Observer>(
                     identity,
                     false,
                     rect,
+                    None,
                     ImageBlend::NORMAL,
                     Some((mode, geometry)),
                 );
@@ -963,11 +964,13 @@ pub(crate) fn paint_decoded_image_frame<O: Observer>(
         .draw_scaled_decoded_image_frame(dest_rect, None, frame_id, scaling_mode, blend, force_dark_role);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_image_content<O: Observer>(
     recorder: &mut PaintRecorder<'_, O>,
     source: crate::painting::record::vector_images::VectorImageSource,
     content: &crate::painting::image_content::ImageContent,
     dest_rect: FloatRect,
+    object_size: Option<crate::css::css_pixels::CssPixelSize>,
     image_rendering: u8,
     blend: ImageBlend,
     force_dark_role: ForceDarkRole,
@@ -987,7 +990,14 @@ pub(crate) fn paint_image_content<O: Observer>(
         ImageContent::Vector {
             content_identity,
             has_active_view_box,
-        } => recorder.paint_vector_image(source, *content_identity, *has_active_view_box, dest_rect, blend),
+        } => recorder.paint_vector_image(
+            source,
+            *content_identity,
+            *has_active_view_box,
+            dest_rect,
+            object_size,
+            blend,
+        ),
         ImageContent::None | ImageContent::Raster(None) => {}
     }
 }
@@ -1819,6 +1829,7 @@ fn paint_image_layer_in_current_space<O: Observer>(
                 vector_image_source,
                 &facts.content,
                 dest_rect,
+                None,
                 image_rendering,
                 blend,
                 tile_role,

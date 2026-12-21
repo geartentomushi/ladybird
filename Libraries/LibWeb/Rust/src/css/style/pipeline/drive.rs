@@ -343,6 +343,7 @@ impl RetainedState {
         parent: Option<StyleNodeID>,
     ) -> crate::css::style_compute::FfiBoxTypeTransformationInput {
         let mut parent_display = None;
+        let mut parent_inlinifies = false;
         let mut parent_writing_mode = crate::css::css_enums::writing_mode::HORIZONTAL_TB;
         let mut ancestor = parent;
         while let Some(current) = ancestor {
@@ -354,55 +355,34 @@ impl RetainedState {
             let writing_mode = longhands.effective_writing_mode(view.animated_overlay);
             if !display.is_contents() {
                 parent_display = Some(display);
+                // NB: Ruby layout supports only horizontal-tb, vertical-rl and vertical-lr, so ruby in another
+                //     writing mode keeps the display of its descendants.
+                let supports_ruby_layout = matches!(
+                    writing_mode,
+                    crate::css::css_enums::writing_mode::HORIZONTAL_TB
+                        | crate::css::css_enums::writing_mode::VERTICAL_RL
+                        | crate::css::css_enums::writing_mode::VERTICAL_LR
+                );
+                parent_inlinifies = supports_ruby_layout
+                    && (display.is_ruby_inside()
+                        || display.is_internal_ruby()
+                        || (display.is_inline_outside()
+                            && display.is_flow_inside()
+                            && view.record.facts().in_ruby_context()));
                 parent_writing_mode = writing_mode;
                 break;
             }
             ancestor = self.projection.inheritance_parent(current);
         }
-        crate::css::style_compute::rust_box_type_transformation_input(
+        let mut input = crate::css::style_compute::rust_box_type_transformation_input(
             facts,
             target,
             parent_display.is_some(),
             parent_display.unwrap_or_else(crate::css::display::FfiDisplay::block),
             parent_writing_mode,
-            self.ruby_inlinifies(records, parent),
-        )
-    }
-
-    pub(super) fn ruby_inlinifies(&self, records: &impl DriveRecords, ancestor: Option<StyleNodeID>) -> bool {
-        self.ruby_inlinifies_with(ancestor, |node| records.assigned_record_view(node))
-    }
-
-    pub(super) fn ruby_inlinifies_with<'a>(
-        &self,
-        mut ancestor: Option<StyleNodeID>,
-        view_of: impl Fn(StyleNodeID) -> Option<computed::StyleRecordView<'a>>,
-    ) -> bool {
-        use crate::css::css_enums::{display_inside, writing_mode};
-
-        while let Some(current) = ancestor {
-            let Some(view) = view_of(current) else {
-                break;
-            };
-            let longhands = view.longhands();
-            let display = longhands.effective_display(view.animated_overlay);
-            if !display.is_contents() {
-                if !matches!(
-                    longhands.effective_writing_mode(view.animated_overlay),
-                    writing_mode::HORIZONTAL_TB | writing_mode::VERTICAL_RL | writing_mode::VERTICAL_LR
-                ) {
-                    break;
-                }
-                if display.is_ruby_inside() || display.is_internal_ruby() {
-                    return true;
-                }
-                if !display.is_inline_outside() || display.inside != display_inside::FLOW {
-                    break;
-                }
-            }
-            ancestor = self.projection.inheritance_parent(current);
-        }
-        false
+        );
+        input.parent_inlinifies = parent_inlinifies;
+        input
     }
 
     /// The box-type transformation input of the composition the host samples over the record of

@@ -31,7 +31,6 @@ i64 compute_maximum_disk_cache_size(u64 free_bytes, u64 limit_maximum_disk_cache
 String serialize_url_for_cache_storage(URL::URL const&);
 CacheKey create_cache_key(StringView url, StringView method);
 Vector<Utf16String, 3> cache_partitions_for_site_data_clear(Utf16String const& partition);
-Optional<Vector<ByteString>> vary_field_names(HeaderList const& response_headers);
 Optional<CacheDigest> create_vary_key(HeaderList const& request_headers, HeaderList const& response_headers);
 
 bool is_cacheable(StringView method, HeaderList const&);

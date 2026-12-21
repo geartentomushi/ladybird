@@ -47,7 +47,7 @@ const _: () = assert!((InstalledRecordID::MAX_SLOT as u64) < RecordHeader::SLOT_
 const _: () = assert!((InstalledRecordID::MAX_GENERATION as u64) <= u64::MAX >> RecordHeader::GENERATION_SHIFT);
 
 impl RecordHeader {
-    const DISPLAY_MASK: u64 = (1 << 13) - 1;
+    const DISPLAY_MASK: u64 = (1 << 14) - 1;
     const IMAGE_VALUES_SETTLED: u64 = 1 << 14;
     const HOLDS_IMAGE_VALUES: u64 = 1 << 15;
     const FLAGS_SHIFT: u32 = 16;
@@ -608,6 +608,16 @@ fn unpack_display(packed: u16) -> crate::css::display::FfiDisplay {
 }
 
 impl RecordFacts {
+    const IN_RUBY_CONTEXT: u16 = 1 << 13;
+
+    pub(super) fn in_ruby_context(&self) -> bool {
+        self.display & Self::IN_RUBY_CONTEXT != 0
+    }
+
+    pub(super) fn set_in_ruby_context(&mut self) {
+        self.display |= Self::IN_RUBY_CONTEXT;
+    }
+
     /// Whether the computed `animation-name` names any animation.
     const DECLARES_CSS_ANIMATIONS: u8 = 1 << 3;
     /// Whether the computed `transition-*` values make any longhand transitionable.
@@ -2256,16 +2266,6 @@ impl<'a> Records<'a> {
 
     pub(super) fn get(&self, node: StyleNodeID) -> Option<&'a Record> {
         self.get_shared(node).map(|record| &**record)
-    }
-
-    pub(super) fn previous_record_view(&self, node: StyleNodeID) -> Option<computed::StyleRecordView<'_>> {
-        let record = self.previous?.get(node)?;
-        Some(
-            self.state
-                .computed_group_sets
-                .composition_over_record(node, record)
-                .unwrap_or_else(|| record.view()),
-        )
     }
 
     /// The records of the pseudo-elements of `node` that generate a box, by target.
