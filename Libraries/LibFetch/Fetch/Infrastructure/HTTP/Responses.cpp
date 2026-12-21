@@ -175,6 +175,7 @@ NonnullRefPtr<Response> Response::clone() const
     new_response->set_type(m_type);
     new_response->set_aborted(m_aborted);
     new_response->set_url_list(m_url_list);
+    new_response->set_has_inherited_url(m_has_inherited_url);
     new_response->set_status(m_status);
     new_response->set_status_message(m_status_message);
     for (auto const& header : *m_header_list)

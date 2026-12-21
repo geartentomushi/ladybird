@@ -244,6 +244,8 @@ struct HTMLMediaElement::RemoteFetchData {
     bool accepts_byte_ranges { false };
     u64 offset { 0 };
     Optional<u64> resource_length;
+    Optional<bool> response_is_opaque;
+    Optional<URL::Origin> response_origin;
     bool resource_was_complete { false };
     bool download_is_suspended { false };
     bool may_suspend_after_first_frame { true };
@@ -1486,31 +1488,29 @@ void HTMLMediaElement::run_remote_mode_resource_fetch_steps(u64 first_byte, u32 
         if (!weak_self)
             return;
         GC::Ref self = *weak_self;
+        if (fetch_generation != self->m_current_fetch_generation)
+            return;
         auto& fetch_data = self->m_remote_fetch_data;
 
         auto response_is_cors_cross_origin = response->is_cors_cross_origin();
 
         // FIXME: If the response is CORS cross-origin, we must use its internal response to query any of its data. See:
         //        https://github.com/whatwg/html/issues/9355
-        response = response->unsafe_response();
+        auto internal_response = response->unsafe_response();
 
         // 1. Let global be the media element's node document's relevant global object.
         // NB: The task destination of a read is the relevant settings object of global.
         auto& global_settings_object = HTML::relevant_settings_object(*self);
 
-        if (auto accept_ranges = response->header_list()->extract_header_list_values("Accept-Ranges"sv); accept_ranges.template has<Vector<ByteString>>())
+        if (auto accept_ranges = internal_response->header_list()->extract_header_list_values("Accept-Ranges"sv); accept_ranges.template has<Vector<ByteString>>())
             fetch_data->accepts_byte_ranges = accept_ranges.template get<Vector<ByteString>>().contains([](auto const& units) { return units == "bytes"sv; });
 
         // 4. If the result of verifying response given the current media resource and byteRange is false, then abort these steps.
         // NOTE: We do this step before creating the updateMedia task so that we can invoke the failure callback.
         auto maybe_verify_response_failure = self->verify_response_or_get_failure_reason(response, first_byte);
         if (maybe_verify_response_failure.has_value()) {
-            // NB: A response to a range fetch that a later one has replaced has nothing left to report.
-            if (fetch_generation != self->m_current_fetch_generation)
-                return;
-
             // AD-HOC: A server answers 416 when no bytes exist from the start of the range, so the resource ends there.
-            if (response->status() == 416) {
+            if (internal_response->status() == 416) {
                 fetch_data->fetch_controller = nullptr;
                 fetch_data->stream->close();
                 return;
@@ -1535,7 +1535,7 @@ void HTMLMediaElement::run_remote_mode_resource_fetch_steps(u64 first_byte, u32 
         // 2. Let updateMedia be to queue a media element task given the media element to run the first appropriate steps from the media data processing
         //    steps list below. (A new task is used for this so that the work described below occurs relative to the appropriate media element event task
         //    source rather than using the networking task source.)
-        auto response_is_partial = response->status() == 206;
+        auto response_is_partial = internal_response->status() == 206;
         auto first_requested_byte = response_is_partial ? first_byte : 0;
         auto update_media = GC::create_function(self->heap(), GC::captures(GC::Weak(self), first_requested_byte, fetch_generation, response_is_cors_cross_origin), [](auto& weak_self, auto& first_requested_byte, auto& fetch_generation, auto& response_is_cors_cross_origin, ByteBuffer media_data) {
             if (!weak_self)
@@ -1604,12 +1604,12 @@ void HTMLMediaElement::run_remote_mode_resource_fetch_steps(u64 first_byte, u32 
 
         // AD-HOC: A response with a null body status (204, 205, 304) has nothing to read, so treat the resource as
         //         complete with no content, so that it fails to parse metadata.
-        if (!response->body()) {
+        if (!internal_response->body()) {
             process_end_of_media->function()();
             return;
         }
 
-        response->body()->incrementally_read(HTML::relevant_settings_object(*self), update_media, process_end_of_media, process_body_error, GC::Ref { global_settings_object });
+        internal_response->body()->incrementally_read(HTML::relevant_settings_object(*self), update_media, process_end_of_media, process_body_error, GC::Ref { global_settings_object });
     });
 
     m_remote_fetch_data->fetch_controller = Fetch::Fetching::fetch(HTML::relevant_settings_object(*this), request, Fetch::Infrastructure::FetchAlgorithms::create(move(fetch_algorithms_input)));
@@ -1822,6 +1822,24 @@ Optional<Utf16String> HTMLMediaElement::verify_response_or_get_failure_reason(GC
     // AD-HOC: A response can start earlier than requested, but it must cover the requested byte to make progress.
     if (first_byte < content_range.first_byte_pos || first_byte > content_range.last_byte_pos)
         return Utf16String::formatted("Content-Range does not cover the requested byte {}: {}", first_byte, internal_response->header_list()->get("Content-Range"sv));
+
+    bool is_opaque = response->type() == Fetch::Infrastructure::Response::Type::Opaque || response->type() == Fetch::Infrastructure::Response::Type::OpaqueRedirect;
+    if (m_remote_fetch_data->response_is_opaque.has_value() && *m_remote_fetch_data->response_is_opaque != is_opaque)
+        return "Mixed opaque and non-opaque partial responses"_utf16;
+
+    Optional<URL::Origin> current_origin;
+    // An inherited request URL does not identify the origin of a rewritten media response.
+    if (auto url = internal_response->url(); url.has_value() && !internal_response->record()->has_inherited_url())
+        current_origin = url->origin();
+    auto const& previous_origin = m_remote_fetch_data->response_origin;
+    if (is_opaque && m_remote_fetch_data->response_is_opaque.has_value()
+        && (previous_origin.has_value() != current_origin.has_value()
+            || (previous_origin.has_value() && !previous_origin->is_same_origin(*current_origin))))
+        return "Opaque partial responses from multiple origins"_utf16;
+
+    m_remote_fetch_data->response_is_opaque = is_opaque;
+    if (!previous_origin.has_value())
+        m_remote_fetch_data->response_origin = move(current_origin);
 
     m_remote_fetch_data->offset = content_range.first_byte_pos;
     if (content_range.complete_length.has_value()) {
