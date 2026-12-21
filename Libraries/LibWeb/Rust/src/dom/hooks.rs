@@ -910,6 +910,8 @@ pub struct ElementStepHooks {
     pub drop_image_client_set: unsafe extern "C" fn(resources: NonNull<c_void>, id: u64),
     /// See [`link_step`].
     pub link_step: unsafe extern "C" fn(link: RawNodeRef, step: LinkStep, argument: usize) -> bool,
+    /// See [`issue_speculative_fetch`].
+    pub issue_speculative_fetch: unsafe extern "C" fn(document: RawNodeRef, fetch: &SpeculativeFetch<'_>),
     /// See [`rendered_text_box`].
     pub rendered_text_box:
         unsafe extern "C" fn(read: *const c_void, node: RawNodeRef, rendered_box: &mut RenderedTextBox),
@@ -2626,6 +2628,9 @@ pub enum SelectStep {
     /// Answers whether the element meets the rendering requirements of a focusable area, which treats an element
     /// outside a display: none subtree as being rendered, without forcing layout.
     MeetsFocusableAreaRenderingRequirements,
+    /// Has the box of the element built again, as it switched between rendering as a drop-down box and as a list box,
+    /// which its construction facts record.
+    RebuildBox,
 }
 
 /// Runs `step` for `select`, a select element, or an input element for the steps that say so, with `other` as `step`
@@ -2863,6 +2868,26 @@ pub(crate) fn link_step(main_thread: &mut MainThread<'_>, link: NodeRef, step: L
     // SAFETY: The callback is called on the main thread with a live element, and the caller keeps a string it names
     //         alive.
     unsafe { (hooks(main_thread).element_steps.link_step)(link, step, argument) }
+}
+
+/// The speculative fetch of the element that `entry` describes, whose URL is `url`.
+/// https://html.spec.whatwg.org/multipage/parsing.html#speculative-fetch
+pub struct SpeculativeFetch<'a> {
+    pub url: &'a liburl_rust::Url,
+    pub entry: &'a libweb_html_tokenizer::preload_scanner::PreloadScannerEntry<'a>,
+}
+
+/// Issues `fetch` for `document`, see the bindings crate's html::speculative_html_parser.
+///
+/// Can allocate and start fetches. Runs no script, and leaves the tree as it is.
+#[inline]
+pub(crate) fn issue_speculative_fetch(
+    main_thread: &mut MainThread<'_>,
+    document: NodeRef,
+    fetch: &SpeculativeFetch<'_>,
+) {
+    // SAFETY: The callback is called on the main thread with a live document.
+    unsafe { (hooks(main_thread).element_steps.issue_speculative_fetch)(document, fetch) }
 }
 
 /// A step that C++ takes for "update the image data" of an img element and the algorithms around it, see

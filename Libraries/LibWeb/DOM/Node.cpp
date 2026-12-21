@@ -4174,6 +4174,9 @@ public:
         case RustFFI::SelectStep::ClosePicker:
             element.document().page().close_select_dropdown_of(element);
             return false;
+        case RustFFI::SelectStep::RebuildBox:
+            element.set_needs_layout_tree_update(true, DOM::SetNeedsLayoutTreeUpdateReason::StyleChange);
+            return false;
         case RustFFI::SelectStep::ListenForListBoxMousedown: {
             auto mousedown_callback = WebIDL::create_native_callback(HTML::relevant_settings_object(element), GC::create_function(GC::Heap::the(), GC::captures(element), [](HTML::HTMLSelectElement& self, Event* event) {
                 if (!event)
@@ -4349,9 +4352,10 @@ public:
 
         // NB: If a click was fired after a drag selection was made on the label element, do not propagate the click
         //     event to the input element. This allows the user to e.g. copy the label's text.
-        if (event->type() == HTML::EventNames::click) {
+        if (event->type() == HTML::EventNames::click && mouse_event.detail() == 1) {
+            auto navigable = document.navigable();
             auto selection = document.get_selection();
-            if (mouse_event.detail() == 1 && selection && !selection->is_collapsed())
+            if (navigable && navigable->event_handler().is_handling_mouse_selection() && selection && !selection->is_collapsed())
                 return false;
         }
 
@@ -4437,6 +4441,9 @@ void web_html_invoke_custom_element_attribute_changed_callback(Node* element, vo
 void web_html_invoke_custom_element_form_associated_callback(Node* element, void* callback, Node* form);
 void web_html_invoke_custom_element_form_disabled_callback(Node* element, void* callback, bool is_disabled);
 }
+
+// Defined in Bindings/Rust/src/html/speculative_html_parser.rs.
+extern "C" void web_html_issue_speculative_fetch(Node* document, RustFFI::SpeculativeFetch const*);
 
 static constexpr RustFFI::DomHooks s_rust_dom_hooks {
     .insertion = s_rust_insertion_hooks<RustFFI::InsertionKind::Dom>,
@@ -4591,6 +4598,7 @@ static constexpr RustFFI::DomHooks s_rust_dom_hooks {
         .create_image_client_set = web_rust_css_image_resources_create_client_set,
         .drop_image_client_set = web_rust_css_image_resources_drop_client_set,
         .link_step = HTML::HTMLLinkElement::rust_link_step,
+        .issue_speculative_fetch = web_html_issue_speculative_fetch,
         .rendered_text_box = HTML::HTMLElement::rust_rendered_text_box,
         .aria_step = HTML::HTMLElement::rust_aria_step,
         .offset_parent_step = HTML::HTMLElement::rust_offset_parent_step,

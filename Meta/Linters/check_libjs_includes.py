@@ -17,17 +17,13 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 THIS_SCRIPT = pathlib.Path(__file__).resolve().relative_to(REPO_ROOT)
 
 ALLOWED_HEADERS = {
-    "LibJS/Console.h",
     "LibJS/Forward.h",
     "LibJS/Heap/Cell.h",
     "LibJS/HostClassBuilder.h",
     "LibJS/Runtime/ArrayBuffer.h",
-    "LibJS/Runtime/ConsoleObject.h",
-    "LibJS/Runtime/DataView.h",
     "LibJS/Runtime/ExternalMemory.h",
     "LibJS/Runtime/GlobalObject.h",
     "LibJS/Runtime/Object.h",
-    "LibJS/Runtime/TypedArray.h",
     "LibJS/Runtime/Value.h",
     "LibJS/Runtime/VM.h",
     "LibJS/ToolEntryPoints.h",
@@ -60,6 +56,7 @@ PUBLIC_HEADERS_IN_ENGINE_INTERNAL_DIRECTORIES = {
 EXEMPT_PATHS = (
     "Libraries/LibJS/",
     "Meta/Fuzzers/FuzzJs.cpp",
+    "Meta/Fuzzers/FuzzilliJs.cpp",
     "Tests/ClangPlugins/",
     "Tests/LibJS/",
     "Tests/LibWebView/TestCrashReportGeneratedCode.cpp",

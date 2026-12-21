@@ -12,6 +12,7 @@
 #include <AK/ScopeGuard.h>
 #include <LibCore/ImmutableBytes.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Requests.h>
+#include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibFetch/ReferrerPolicy/AbstractOperations.h>
 #include <LibGC/Heap.h>
 #include <LibGfx/Bitmap.h>
@@ -39,7 +40,6 @@
 #include <LibWeb/HTML/EventNames.h>
 #include <LibWeb/HTML/HTMLLinkElement.h>
 #include <LibWeb/HTML/LocalTraversableNavigable.h>
-#include <LibWeb/HTML/PreloadEntry.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Loader/ResourceLoader.h>
@@ -64,11 +64,7 @@ void web_html_link_element_fetch_and_process_the_linked_preconnect_resource(HTML
 void web_html_link_element_fetch_and_process_the_linked_preload_resource(HTMLLinkElement&);
 void web_html_link_element_fetch_and_process_the_linked_modulepreload_resource(HTMLLinkElement&, u8 destination);
 void web_html_link_element_fetch_and_process_the_linked_prefetch_resource(HTMLLinkElement&);
-void web_html_link_element_process_response_consume_body(GC::Cell& process_response_consume_body, Fetch::Infrastructure::ResponseView&, bool is_failure, Core::ImmutableBytes const* body_bytes);
 void web_html_process_link_headers(DOM::Document&, HTTP::HeaderList* response_header_list, URL::FFI::RustUrl const& response_url, u8 phase);
-
-// Called by Bindings/Rust/src/html/html_link_element.rs.
-Fetch::Infrastructure::FetchController* web_html_link_element_fetch(EnvironmentSettingsObject&, Fetch::Infrastructure::Request&, GC::Cell& process_response_consume_body, bool synchronous);
 }
 
 static GC::Ref<DOM::Event> create_event_for_element(HTMLElement& element, Utf16FlyString const& event_name)
@@ -387,15 +383,12 @@ bool HTMLLinkElement::stylesheet_linked_resource_fetch_setup_steps(Fetch::Infras
     return true;
 }
 
-bool web_html_link_element_can_apply_preload_synchronously(HTMLLinkElement& link, Fetch::Infrastructure::Request const& request)
+bool web_html_link_element_can_apply_preload_synchronously(HTMLLinkElement& link, Fetch::Infrastructure::Request const& request, Fetch::Infrastructure::Response const& preloaded_response)
 {
-    if (!JS::VM::the().has_running_execution_context() || link.has_link_type(DOM::RustFFI::LINK_TYPE_ICON)
-        || !Fetch::Infrastructure::is_http_or_https_scheme(request.url().scheme()) || !request.integrity_metadata().is_empty())
+    if (link.has_link_type(DOM::RustFFI::LINK_TYPE_ICON) || !Fetch::Infrastructure::is_http_or_https_scheme(request.url().scheme()) || !request.integrity_metadata().is_empty())
         return false;
-    auto preload = link.document().map_of_preloaded_resources().get(create_a_preload_key(request));
-    return preload.has_value() && (*preload)->response
-        && (*preload)->response->unsafe_response()->body().has_value()
-        && (*preload)->response->unsafe_response()->body()->source().has_value();
+    auto body = preloaded_response.unsafe_response()->body();
+    return body.has_value() && body->source().has_value();
 }
 
 void web_html_link_element_wait_for_fetch(HTMLLinkElement& link, u64 fetch_generation)
@@ -404,18 +397,6 @@ void web_html_link_element_wait_for_fetch(HTMLLinkElement& link, u64 fetch_gener
     Platform::EventLoopPlugin::the().spin_until(GC::create_function(GC::Heap::the(), GC::captures(link, fetch_generation), [](auto& link, auto& fetch_generation) {
         return fetch_generation != link.m_link_core.current_fetch_generation || !link.m_fetch_controller;
     }));
-}
-
-Fetch::Infrastructure::FetchController* web_html_link_element_fetch(EnvironmentSettingsObject& settings_object, Fetch::Infrastructure::Request& request, GC::Cell& process_response_consume_body, bool synchronous)
-{
-    Fetch::Infrastructure::FetchAlgorithms::Input fetch_algorithms_input { synchronous ? Fetch::Engine::BodyIntent::SyncAccumulate : Fetch::Engine::BodyIntent::ConsumeForCallback };
-    fetch_algorithms_input.process_response_consume_body = GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { process_response_consume_body }), [](GC::Ref<GC::Cell>& steps, GC::Ref<Fetch::Infrastructure::ResponseView> response, Fetch::Infrastructure::FetchAlgorithms::BodyBytes body_bytes) {
-        auto is_failure = body_bytes.has<Fetch::Infrastructure::FetchAlgorithms::ConsumeBodyFailureTag>();
-        web_html_link_element_process_response_consume_body(steps, response, is_failure, body_bytes.get_pointer<Core::ImmutableBytes>());
-    });
-    return Fetch::Fetching::fetch(settings_object, request, Fetch::Infrastructure::FetchAlgorithms::create(move(fetch_algorithms_input)),
-        synchronous ? Fetch::Fetching::UseParallelQueue::Yes : Fetch::Fetching::UseParallelQueue::No)
-        .ptr();
 }
 
 void web_html_link_element_set_fetch_controller(HTMLLinkElement& link, Fetch::Infrastructure::FetchController* controller)

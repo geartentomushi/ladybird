@@ -205,6 +205,7 @@ ffi_entry!(crate::css::style::departure_walk::MainThreadFfiEntry);
 ffi_entry!(crate::css::style::element_facts::MainThreadFfiEntry);
 ffi_entry!(crate::css::style::element_parts::MainThreadFfiEntry);
 ffi_entry!(crate::css::style::style_nodes::MainThreadFfiEntry);
+ffi_entry!(crate::css::style::sheet_input::MainThreadFfiEntry);
 ffi_entry!(crate::css::style::reaction_application::MainThreadFfiEntry);
 ffi_entry!(crate::dom::dispatch::MainThreadFfiEntry);
 ffi_entry!(crate::dom::event_handlers::MainThreadFfiEntry);
@@ -283,6 +284,10 @@ ffi_entry!(crate::html::media::MainThreadFfiEntry);
 ffi_entry!(crate::html::script::MainThreadFfiEntry);
 ffi_entry!(crate::html::fragment_fast_path::MainThreadFfiEntry);
 ffi_entry!(crate::html::parser::MainThreadFfiEntry);
+#[cfg(not(test))]
+ffi_entry!(crate::dom::document_loading::MainThreadFfiEntry);
+#[cfg(not(test))]
+ffi_entry!(crate::incremental_document_parser::MainThreadFfiEntry);
 ffi_entry!(crate::html::xml_parser::MainThreadFfiEntry);
 ffi_entry!(crate::html::form::MainThreadFfiEntry);
 ffi_entry!(crate::html::form_controls::MainThreadFfiEntry);

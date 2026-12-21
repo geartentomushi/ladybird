@@ -56,7 +56,6 @@
 #include <LibWeb/HTML/GlobalEventHandlers.h>
 #include <LibWeb/HTML/PaintConfig.h>
 #include <LibWeb/HTML/Parser/HTMLParser.h>
-#include <LibWeb/HTML/PreloadEntry.h>
 #include <LibWeb/HTML/Scripting/ScriptRegistry.h>
 #include <LibWeb/HTML/SessionHistoryEntry.h>
 #include <LibWeb/HTML/SharedResourceRequest.h>
@@ -392,7 +391,7 @@ public:
     // Everything a style input record cannot name by an identity of its own: the viewport moving,
     // a counter style arriving, or another untracked environment input changing. A record taken under one version
     // answers for nothing once it moves.
-    u64 style_environment_version() const { return m_style_environment_version; }
+    u64 style_environment_version() const { return m_document_core.style_environment_version; }
     void bump_style_environment_version();
     u64 next_counter_style_environment_identity()
     {
@@ -401,7 +400,7 @@ public:
         return identity;
     }
 
-    WebIDL::ExceptionOr<void> populate_with_html_head_and_body();
+    void populate_with_html_head_and_body();
 
     GC::Ptr<Selection::Selection> get_selection() const;
     // NB: The selection associated with the document, whatever its browsing context.
@@ -1073,8 +1072,8 @@ public:
     // Whether a style update would report the style attributes it left out while nothing read them.
     bool has_unreported_style_attributes_to_report() const;
     // Whether a tree scope's counter styles may have moved since a style update last settled every scope's.
-    bool counter_style_scopes_need_update() const { return m_counter_style_scopes_need_update; }
-    void set_counter_style_scopes_need_update(bool value) { m_counter_style_scopes_need_update = value; }
+    bool counter_style_scopes_need_update() const { return m_document_core.extra_flags & RustFFI::DOCUMENT_EXTRA_COUNTER_STYLE_SCOPES_NEED_UPDATE; }
+    void set_counter_style_scopes_need_update(bool value) { set_extra_flag(RustFFI::DOCUMENT_EXTRA_COUNTER_STYLE_SCOPES_NEED_UPDATE, value); }
     void note_counter_style_scope_to_settle(ShadowRoot&);
     void settle_counter_style_scopes(Layout::BegunRead const&);
 
@@ -1117,7 +1116,7 @@ public:
         if (!m_rust_custom_property_registry_synced)
             sync_custom_property_registrations_to_rust();
     }
-    void set_needs_registered_properties_cache_update() { m_needs_registered_properties_cache_update = true; }
+    void set_needs_registered_properties_cache_update() { set_extra_flag(RustFFI::DOCUMENT_EXTRA_NEEDS_REGISTERED_PROPERTIES_CACHE_UPDATE, true); }
     void set_needs_container_query_evaluation_after_layout(Element const& query_container);
     [[nodiscard]] bool has_size_containers_needing_evaluation_after_layout(Layout::BegunRead const& read) const;
 
@@ -1349,12 +1348,8 @@ public:
     void clear_image_caches_for_origin(URL::Origin const&);
 
     // https://html.spec.whatwg.org/multipage/links.html#map-of-preloaded-resources
-    HashMap<HTML::PreloadKey, GC::Ref<HTML::PreloadEntry>>& map_of_preloaded_resources() { return m_map_of_preloaded_resources; }
-    HashMap<HTML::PreloadKey, GC::Ref<HTML::PreloadEntry>> const& map_of_preloaded_resources() const { return m_map_of_preloaded_resources; }
-
-    // https://html.spec.whatwg.org/multipage/parsing.html#list-of-speculative-fetch-urls
-    bool has_speculative_fetch_url(URL::URL const& url) const { return m_list_of_speculative_fetch_urls.contains(url); }
-    void add_speculative_fetch_url(URL::URL url) { m_list_of_speculative_fetch_urls.set(move(url)); }
+    GC::Ptr<GC::ForeignCell> map_of_preloaded_resources() const { return m_map_of_preloaded_resources; }
+    void set_map_of_preloaded_resources(GC::ForeignCell& preloads) { m_map_of_preloaded_resources = preloads; }
 
     bool has_intersection_observation_targets() const;
 
@@ -1553,8 +1548,8 @@ public:
 
     // Moves on whenever a style sheet may have come or gone for the document or one of its shadow roots, as with a
     // scope's rule cache or the document's shadow roots.
-    u64 style_sheet_set_generation() const { return m_style_sheet_set_generation; }
-    void note_style_sheet_set_change() { ++m_style_sheet_set_generation; }
+    u64 style_sheet_set_generation() const { return m_document_core.style_sheet_set_generation; }
+    void note_style_sheet_set_change() { ++m_document_core.style_sheet_set_generation; }
 
     void register_shadow_root(Badge<DOM::ShadowRoot>, DOM::ShadowRoot&);
     void unregister_shadow_root(Badge<DOM::ShadowRoot>, DOM::ShadowRoot&);
@@ -1838,6 +1833,11 @@ protected:
     }
 
 private:
+    void set_extra_flag(u8 flag, bool value)
+    {
+        m_document_core.extra_flags = static_cast<u8>(value ? (m_document_core.extra_flags | flag) : (m_document_core.extra_flags & ~flag));
+    }
+
     void for_each_viewport_client(Function<void(ViewportClient&)> const&);
 
     void report_accessibility_focus();
@@ -2143,7 +2143,6 @@ private:
     Vector<GC::Weak<CSS::MediaQueryList>> m_media_query_lists;
 
     bool m_has_completed_style_update { false };
-    bool m_counter_style_scopes_need_update { true };
     // NB: Declared beside the flags above, so that they pack without padding.
     bool m_suppresses_attribute_style_invalidation { false };
     GC::WeakHashSet<Element> m_elements_with_dirty_style_attributes;
@@ -2303,11 +2302,7 @@ private:
     DOM::RustFFI::AvailableImages* m_list_of_available_images { nullptr };
 
     // https://html.spec.whatwg.org/multipage/links.html#map-of-preloaded-resources
-    // FIXME: Entries leak until document destruction if a <link rel=preload> is never consumed.
-    HashMap<HTML::PreloadKey, GC::Ref<HTML::PreloadEntry>> m_map_of_preloaded_resources;
-
-    // https://html.spec.whatwg.org/multipage/parsing.html#list-of-speculative-fetch-urls
-    HashTable<URL::URL> m_list_of_speculative_fetch_urls;
+    GC::Ptr<GC::ForeignCell> m_map_of_preloaded_resources;
 
     GC::Ptr<CSS::VisualViewport> m_visual_viewport;
 
@@ -2418,7 +2413,6 @@ private:
     ShadowRoot::DocumentCounterStyleSettleList m_shadow_roots_with_counter_styles_to_settle;
     Vector<GC::Ref<Element>> m_elements_whose_assigned_slot_changed;
     Vector<GC::Ref<Element>> m_elements_whose_assigned_slot_change_flew_past;
-    u64 m_style_sheet_set_generation { 0 };
     // The `@keyframes` rows the style engine still holds for shadow roots that left this document.
     Vector<CSS::StyleScope::DepartedAnimationKeyframes> m_departed_animation_keyframes;
     // The style sheet set generation the `@keyframes` rows were last brought up to date at.
@@ -2441,7 +2435,6 @@ private:
     mutable u64 m_label_elements_dom_tree_version { NumericLimits<u64>::max() };
     u64 m_option_selectedness_version { 0 };
 
-    u64 m_style_environment_version { 0 };
     u64 m_next_counter_style_environment_identity { 1 };
 
     Vector<GC::Ref<Element>> m_elements_with_pending_top_layer_membership_change;
@@ -2502,7 +2495,6 @@ private:
     // https://www.w3.org/TR/css-properties-values-api-1/#dom-window-registeredpropertyset-slot
     HashMap<Utf16FlyString, CSS::CustomPropertyRegistration> m_registered_property_set;
     HashMap<Utf16FlyString, CSS::CustomPropertyRegistration> m_cached_registered_properties_from_css_property_rules;
-    bool m_needs_registered_properties_cache_update { true };
     size_t m_custom_property_registration_generation { 0 };
     void const* m_rust_custom_property_registry { nullptr };
     bool m_rust_custom_property_registry_synced { false };

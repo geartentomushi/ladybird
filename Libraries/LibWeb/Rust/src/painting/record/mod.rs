@@ -328,17 +328,28 @@ impl<O: Observer> PaintRecorder<'_, O> {
         content_identity: u64,
         has_active_view_box: bool,
         dest_rect: libgfx_rust::FloatRect,
+        object_size: Option<crate::css::css_pixels::CssPixelSize>,
         blend: ImageBlend,
     ) {
-        self.paint_vector_image_with_mode(source, content_identity, has_active_view_box, dest_rect, blend, None);
+        self.paint_vector_image_with_mode(
+            source,
+            content_identity,
+            has_active_view_box,
+            dest_rect,
+            object_size,
+            blend,
+            None,
+        );
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn paint_vector_image_with_mode(
         &mut self,
         source: vector_images::VectorImageSource,
         content_identity: u64,
         has_active_view_box: bool,
         dest_rect: libgfx_rust::FloatRect,
+        object_size: Option<crate::css::css_pixels::CssPixelSize>,
         blend: ImageBlend,
         svg_mask: Option<(
             crate::painting::host::FfiSvgMaskImageMode,
@@ -349,7 +360,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
         // NB: The destination is in device pixels, and the accumulated scale doesn't include the device pixel ratio.
         let device_scale = self.inputs.device_pixels_per_css_pixel as f32;
         let accumulated_scale = self.accumulated_2d_scale_at(self.recorder.accumulated_visual_context().spatial);
-        let geometry = vector_images::vector_image_render_geometry(
+        let mut geometry = vector_images::vector_image_render_geometry(
             libgfx_rust::FloatRect::new(
                 0.0,
                 0.0,
@@ -363,6 +374,9 @@ impl<O: Observer> PaintRecorder<'_, O> {
             has_active_view_box,
             device_scale,
         );
+        if has_active_view_box && let Some(size) = object_size {
+            geometry.fit_view_box_to_object(size);
+        }
         let request = vector_images::VectorImageRenderRequest::new(
             source,
             geometry.css_width,

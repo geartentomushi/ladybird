@@ -534,6 +534,27 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
                 size.height = None;
             }
         }
+        // NB: A size-contained drop-down box sizes as if it had no options, but it still shows its chevron icon, which
+        //     takes up space beside the empty label in the box's own inline axis.
+        // NB: A select that is a size-contained grid still measures its explicit tracks.
+        if facts.is_drop_down_select_box()
+            && facts.node_has_size_containment()
+            && !self.measures_tracks_under_size_containment(node)
+        {
+            let style = facts.style();
+            if style.appearance() != crate::css::css_enums::appearance::NONE {
+                let chevron_space =
+                    CssPixels::from_integer(i64::from(crate::html::select_rendering::CHEVRON_ICON_INLINE_SPACE))
+                        .scaled(f64::from(style.effective_zoom()));
+                if !self.establishes_orthogonal_flow(node) {
+                    if !style.contain_intrinsic_width_has_length() {
+                        size.width = Some(chevron_space);
+                    }
+                } else if !style.contain_intrinsic_height_has_length() {
+                    size.height = Some(chevron_space);
+                }
+            }
+        }
         size
     }
 
@@ -782,14 +803,7 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
             return CssPixels::default();
         }
         let style = self.style(node);
-        let preferred_block_size = self.preferred_block_size(node, constraints);
-        let computed_block_size = if preferred_block_size.is_auto() {
-            preferred_block_size
-        } else if self.should_treat_block_size_as_auto(sized, available_space, constraints) {
-            auto_computed_size()
-        } else {
-            preferred_block_size
-        };
+        let (_, computed_block_size) = self.computed_sizes_for_replaced_element(sized, available_space, constraints);
         // NB: A height given as calc-size() resolves to a used height that the width follows through the ratio.
         let block_size_is_auto = is_plain_auto(computed_block_size);
         let used_inline_size = if computed_inline_size.is_auto() {
@@ -951,7 +965,7 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         self.calculate_inner_block_size(sized, available_space, computed_block_size, constraints)
     }
 
-    fn solve_replaced_size_constraint(
+    pub(super) fn solve_replaced_size_constraint(
         &self,
         sized: SizedBox<'_>,
         input_inline_size: CssPixels,
@@ -1002,7 +1016,7 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         } else {
             self.calculate_inner_inline_size(sized, available_space.inline_size, style.min_width(), constraints)
         };
-        // NB: A maximum of 'none' places no limit, so the table can grow a size to satisfy a minimum in the other axis.
+        // NB: A maximum of 'none' places no limit, so a transfer can grow a size to satisfy a minimum in the other axis.
         let specified_max_inline =
             if self.should_treat_max_inline_size_as_none(node, available_space.inline_size, constraints) {
                 max_dimension_value()
@@ -1025,75 +1039,20 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
             };
         let max_block = min_block.max(specified_max_block);
 
-        // These are from the "Constraint Violation" table in spec, but reordered so that each condition is
-        // interpreted as mutually exclusive to any other.
-        if input_inline_size < min_inline && input_block_size > max_block {
-            return (min_inline, max_block);
+        // https://drafts.csswg.org/css-sizing-4/#aspect-ratio-size-transfers
+        // Clamped sizes go through the ratio, so a border-box ratio keeps its borders and padding fixed.
+        let inline = input_inline_size.clamp(min_inline, max_inline);
+        let block = if inline == input_inline_size {
+            input_block_size
+        } else {
+            self.content_block_size_from_aspect_ratio(sized, inline)
+        };
+        let constrained_block = block.clamp(min_block, max_block);
+        if constrained_block == block {
+            return (inline, block);
         }
-        if input_inline_size > max_inline && input_block_size < min_block {
-            return (max_inline, min_block);
-        }
-        if input_inline_size > CssPixels::default() && input_block_size > CssPixels::default() {
-            let max_inline_fraction_le_max_block = (max_inline.raw_value() as i64)
-                * (input_block_size.raw_value() as i64)
-                <= (max_block.raw_value() as i64) * (input_inline_size.raw_value() as i64);
-            if input_inline_size > max_inline && input_block_size > max_block && max_inline_fraction_le_max_block {
-                return (
-                    max_inline,
-                    min_block.max(self.content_block_size_from_aspect_ratio(sized, max_inline)),
-                );
-            }
-            if input_inline_size > max_inline && input_block_size > max_block && !max_inline_fraction_le_max_block {
-                return (
-                    min_inline.max(self.content_inline_size_from_aspect_ratio(sized, max_block)),
-                    max_block,
-                );
-            }
-            let min_inline_fraction_le_min_block = (min_inline.raw_value() as i64)
-                * (input_block_size.raw_value() as i64)
-                <= (min_block.raw_value() as i64) * (input_inline_size.raw_value() as i64);
-            if input_inline_size < min_inline && input_block_size < min_block && min_inline_fraction_le_min_block {
-                return (
-                    max_inline.min(self.content_inline_size_from_aspect_ratio(sized, min_block)),
-                    min_block,
-                );
-            }
-            if input_inline_size < min_inline && input_block_size < min_block && !min_inline_fraction_le_min_block {
-                return (
-                    min_inline,
-                    max_block.min(self.content_block_size_from_aspect_ratio(sized, min_inline)),
-                );
-            }
-        }
-        if input_inline_size > max_inline {
-            return (
-                max_inline,
-                self.content_block_size_from_aspect_ratio(sized, max_inline)
-                    .max(min_block),
-            );
-        }
-        if input_inline_size < min_inline {
-            return (
-                min_inline,
-                self.content_block_size_from_aspect_ratio(sized, min_inline)
-                    .min(max_block),
-            );
-        }
-        if input_block_size > max_block {
-            return (
-                self.content_inline_size_from_aspect_ratio(sized, max_block)
-                    .max(min_inline),
-                max_block,
-            );
-        }
-        if input_block_size < min_block {
-            return (
-                self.content_inline_size_from_aspect_ratio(sized, min_block)
-                    .min(max_inline),
-                min_block,
-            );
-        }
-        (input_inline_size, input_block_size)
+        let inline = self.content_inline_size_from_aspect_ratio(sized, constrained_block);
+        (inline.clamp(min_inline, max_inline), constrained_block)
     }
 
     // The computed inline and block sizes a replaced element is sized from, with sizes that must be
@@ -1857,7 +1816,12 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         // AD-HOC: If the box has a preferred aspect ratio and an intrinsic keyword for height...
         if facts.has_preferred_aspect_ratio() && size.is_intrinsic_sizing_constraint() {
             // If a replaced box has no natural width to resolve the aspect ratio, we treat the height as auto.
-            if facts.is_replaced_box() && !facts.auto_content_size().width.is_some() {
+            if facts.is_replaced_box()
+                && (facts.auto_content_size().width.is_none()
+                    || (style.width().contains_percentage()
+                        && style.width().calc_size().is_none()
+                        && available_space.inline_size == AvailableSize::MaxContent))
+            {
                 return true;
             }
             // If the box has definite width, we can resolve the height through the aspect ratio.
@@ -5073,8 +5037,9 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
             // NB: The intrinsic block sizes of a replaced element are its natural height, or the height that follows
             //     its used width through its aspect ratio.
             let intrinsic = self.intrinsic_size_for_replaced_sizing(node);
+            let (computed_inline, _) = self.computed_sizes_for_replaced_element(sized, available_space, constraints);
             match intrinsic.height {
-                Some(height) if is_plain_auto(self.style(node).width()) => Some(height),
+                Some(height) if is_plain_auto(computed_inline) => Some(height),
                 _ if facts.has_preferred_aspect_ratio() => {
                     Some(self.content_block_size_from_aspect_ratio(sized, sized.metrics().content_inline_size()))
                 }

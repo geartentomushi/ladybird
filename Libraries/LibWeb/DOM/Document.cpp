@@ -264,6 +264,13 @@ extern "C" {
 // Defined in Bindings/Rust/src/animations/animation.rs.
 void web_animation_dispatch_pending_animation_events(Document*, Animations::RustFFI::DocumentAnimations*, PendingAnimationEventHost const*);
 
+// Defined in Rust/src/dom/document_loading.rs.
+void rust_dom_document_populate_with_html_head_and_body(Document&);
+
+// Called by Bindings/Rust/src/html/preload_entry.rs.
+GC::ForeignCell* web_dom_document_map_of_preloaded_resources(Document const&);
+void web_dom_document_set_map_of_preloaded_resources(Document&, GC::ForeignCell& preloads);
+
 // Defined in Bindings/Rust/src/css/image_resources.rs.
 void* web_rust_css_image_resources_create(Document&);
 void web_rust_css_image_resources_remove_unused(GC::ForeignCell&);
@@ -1029,7 +1036,7 @@ Layout::NodeArena& Document::layout_node_arena()
 
 void Document::bump_style_environment_version()
 {
-    ++m_style_environment_version;
+    ++m_document_core.style_environment_version;
     HTML::note_rendering_trace_event("style environment changed"sv);
 }
 
@@ -1073,27 +1080,10 @@ void Document::initialize_document()
 }
 
 // https://html.spec.whatwg.org/multipage/document-lifecycle.html#populate-with-html/head/body
-WebIDL::ExceptionOr<void> Document::populate_with_html_head_and_body()
+// NB: libweb_rust runs the algorithm, see Rust/src/dom/document_loading.rs.
+void Document::populate_with_html_head_and_body()
 {
-    // 1. Let html be the result of creating an element given document, "html", and the HTML namespace.
-    auto html = TRY(DOM::create_element(*this, HTML::TagNames::html, Namespace::HTML));
-
-    // 2. Let head be the result of creating an element given document, "head", and the HTML namespace.
-    auto head = TRY(DOM::create_element(*this, HTML::TagNames::head, Namespace::HTML));
-
-    // 3. Let body be the result of creating an element given document, "body", and the HTML namespace.
-    auto body = TRY(DOM::create_element(*this, HTML::TagNames::body, Namespace::HTML));
-
-    // 4. Append html to document.
-    TRY(append_child(html));
-
-    // 5. Append head to html.
-    TRY(html->append_child(head));
-
-    // 6. Append body to html.
-    TRY(html->append_child(body));
-
-    return {};
+    rust_dom_document_populate_with_html_head_and_body(*this);
 }
 
 void Document::visit_edges(Cell::Visitor& visitor)
@@ -1169,8 +1159,7 @@ void Document::visit_edges(Cell::Visitor& visitor)
             static_cast<Cell::Visitor*>(visitor)->visit(static_cast<HTML::DecodedImageData*>(image_data));
         });
     }
-    for (auto& it : m_map_of_preloaded_resources)
-        visitor.visit(it.value);
+    visitor.visit(m_map_of_preloaded_resources);
 
     visitor.visit(m_potentially_named_elements);
     m_anchor_name_map.visit_edges(visitor);
@@ -7665,6 +7654,16 @@ HashMap<HTML::SharedResourceRequest::Key, GC::Ptr<HTML::SharedResourceRequest>> 
     return m_shared_resource_requests;
 }
 
+GC::ForeignCell* web_dom_document_map_of_preloaded_resources(Document const& document)
+{
+    return document.map_of_preloaded_resources().ptr();
+}
+
+void web_dom_document_set_map_of_preloaded_resources(Document& document, GC::ForeignCell& preloads)
+{
+    document.set_map_of_preloaded_resources(preloads);
+}
+
 GC::ForeignCell& Document::css_image_resources()
 {
     if (!m_css_image_resources)
@@ -8829,7 +8828,7 @@ void Document::register_shadow_root(Badge<DOM::ShadowRoot>, DOM::ShadowRoot& sha
 
 void Document::note_counter_style_scope_to_settle(ShadowRoot& shadow_root)
 {
-    m_counter_style_scopes_need_update = true;
+    set_counter_style_scopes_need_update(true);
     if (!m_shadow_roots_with_counter_styles_to_settle.contains(shadow_root))
         m_shadow_roots_with_counter_styles_to_settle.append(shadow_root);
 }
@@ -8843,7 +8842,7 @@ void Document::settle_counter_style_scopes(Layout::BegunRead const& read)
         m_shadow_roots_with_counter_styles_to_settle.remove(*shadow_root);
         (void)shadow_root->style_scope().counter_style_environment_identity(read);
     }
-    m_counter_style_scopes_need_update = false;
+    set_counter_style_scopes_need_update(false);
 }
 
 void Document::note_element_assigned_slot_changed(Element& element)
@@ -8895,10 +8894,10 @@ void Document::unregister_shadow_root(Badge<DOM::ShadowRoot>, DOM::ShadowRoot& s
 // set, as is a shadow root's departure, so without one since the last transaction every row is current.
 void Document::publish_animation_keyframes_for_style_update()
 {
-    if (m_animation_keyframes_published_generation == m_style_sheet_set_generation)
+    if (m_animation_keyframes_published_generation == style_sheet_set_generation())
         return;
     // NB: Read before the walk, so that a change the walk itself makes walks again next time.
-    m_animation_keyframes_published_generation = m_style_sheet_set_generation;
+    m_animation_keyframes_published_generation = style_sheet_set_generation();
     auto* host = style_computer().style_engine().host();
     for (auto const& departed : m_departed_animation_keyframes) {
         if (departed.has_animation_keyframes)
@@ -10491,9 +10490,9 @@ void Document::build_registered_properties_cache()
 {
     // The set of effective @property rules can only change when the active stylesheet rule set changes, which also
     // invalidates the document's style cache. Skip the rebuild until that happens.
-    if (!m_needs_registered_properties_cache_update)
+    if (!(m_document_core.extra_flags & RustFFI::DOCUMENT_EXTRA_NEEDS_REGISTERED_PROPERTIES_CACHE_UPDATE))
         return;
-    m_needs_registered_properties_cache_update = false;
+    set_extra_flag(RustFFI::DOCUMENT_EXTRA_NEEDS_REGISTERED_PROPERTIES_CACHE_UPDATE, false);
 
     HTML::note_rendering_trace_event("registered properties cache rebuilt"sv);
 

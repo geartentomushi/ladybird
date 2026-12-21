@@ -1462,10 +1462,15 @@ impl<'pass> FlexFormattingContext<'pass> {
     /// gave it. An item with an aspect ratio and an automatic main size takes a definite block size from flexing, but
     /// its contribution doesn't depend on it.
     fn contribution_ignores_flexed_block_main_size(&self, index: usize) -> bool {
-        self.cross_axis_is_horizontal()
-            && !self.main_axis_is_parallel_to_inline_axis_of_item(index)
-            && self.flex_item_details[index].inputs.preferred_aspect_ratio.is_some()
-            && !self.flex_item_details[index].inputs.is_replaced_box
+        if !self.cross_axis_is_horizontal() || self.flex_item_details[index].inputs.is_replaced_box {
+            return false;
+        }
+        if self.main_axis_is_parallel_to_inline_axis_of_item(index) {
+            return !self.is_row_layout()
+                && self.available_space_for_items.unwrap().main == AvailableSize::Indefinite
+                && self.should_treat_main_size_as_auto(index);
+        }
+        self.flex_item_details[index].inputs.preferred_aspect_ratio.is_some()
             && self.should_treat_main_size_as_auto(index)
     }
 
@@ -1544,9 +1549,9 @@ impl<'pass> FlexFormattingContext<'pass> {
             CssPixels::from_raw(i32::MAX)
         };
 
-        let inline_size = if self.should_treat_size_as_auto(
+        let inline_size = if self.sizing().should_treat_inline_size_as_auto(
             sizing_context::SizedBox::new(node, &self.flex_item_details[index].cells),
-            SizingAxis::Inline,
+            self.available_space.unwrap(),
         ) || style.width().is_fit_content()
         {
             self.calculate_fit_content_size(index, SizingAxis::Inline, self.available_space_for_items.unwrap().space)
@@ -2026,16 +2031,25 @@ impl<'pass> FlexFormattingContext<'pass> {
         }
     }
 
+    // https://drafts.csswg.org/css-align-3/#gap-percent
+    // INTEROP: A percentage gap resolves against zero where the container's size in its axis is indefinite, for its
+    //          layout as for its intrinsic size contributions, as in other engines.
     fn main_gap(&self) -> CssPixels {
-        self.container
-            .main_gap
-            .to_px(self.inner_main_size_used(&self.container_cells))
+        let basis = if self.has_definite_main_size_used(&self.container_cells) {
+            self.inner_main_size_used(&self.container_cells)
+        } else {
+            CssPixels::default()
+        };
+        self.container.main_gap.to_px(basis)
     }
 
     fn cross_gap(&self) -> CssPixels {
-        self.container
-            .cross_gap
-            .to_px(self.inner_cross_size_used(&self.container_cells))
+        let basis = if self.has_definite_cross_size_used(&self.container_cells) {
+            self.inner_cross_size_used(&self.container_cells)
+        } else {
+            CssPixels::default()
+        };
+        self.container.cross_gap.to_px(basis)
     }
 
     // https://www.w3.org/TR/css-flexbox-1/#algo-line-break
@@ -3274,7 +3288,15 @@ impl<'pass> FlexFormattingContext<'pass> {
                     - item.borders_and_padding.cross_before
                     - item.margins.cross_after
                     - item.borders_and_padding.cross_after;
-                let offset = match alignment.position_for(free_space, OverflowSafety::Unsafe) {
+                // https://drafts.csswg.org/css-flexbox-1/#algo-cross-align
+                // Align all flex items along the cross-axis per align-self, if neither of the item's cross-axis
+                // margins are auto.
+                let position = if item.margins.cross_before_is_auto || item.margins.cross_after_is_auto {
+                    SelfPosition::Edge(alignment.container_start)
+                } else {
+                    alignment.position_for(free_space, OverflowSafety::Unsafe)
+                };
+                let offset = match position {
                     SelfPosition::Baseline => {
                         // resolve_baseline_aligned_items() adjusts participating items from the line's low edge.
                         self.flex_lines[line_index].has_baseline_aligned_items = true;
@@ -4154,12 +4176,11 @@ impl<'pass> FlexFormattingContext<'pass> {
             return None;
         }
         self.flex_item_details[index].inputs.preferred_aspect_ratio?;
-        let main_size = if self.has_definite_main_size_used(&self.container_cells) {
-            self.flex_items[index]
-                .main_size
-                .unwrap_or(self.flex_items[index].flex_base_size)
-        } else {
-            self.flex_items[index].flex_base_size
+        let item = &self.flex_items[index];
+        let main_size = match item.main_size {
+            None => self.inner_main_size(index),
+            Some(size) if self.has_definite_main_size_used(&self.container_cells) => size,
+            Some(_) => item.flex_base_size,
         };
         Some(self.cross_size_from_main_size_and_aspect_ratio(index, main_size))
     }

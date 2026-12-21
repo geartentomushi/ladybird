@@ -21,6 +21,15 @@ namespace Web::WebIDL {
 // NB: The buffer source is an ArrayBuffer, a DataView or a typed array, which the Rust bindings lend.
 WEB_API ErrorOr<ByteBuffer> get_buffer_source_copy(void* buffer_source);
 
+// NB: Defined in Libraries/LibWeb/Bindings/Rust/src/webidl/buffers.rs, for objects that C++ lends.
+extern "C" {
+WEB_API bool web_webidl_write_to_buffer_source(void* buffer_source, u8 const* bytes, size_t length);
+WEB_API bool web_webidl_buffer_source_is_detached(void* buffer_source);
+WEB_API bool web_webidl_array_buffer_is_detached(void* array_buffer);
+WEB_API bool web_webidl_array_buffer_is_detachable(void* array_buffer);
+WEB_API void web_webidl_detach_array_buffer(void* array_buffer);
+}
+
 // NB: The Rust bindings invoke callback functions, in Libraries/LibWeb/Bindings/Rust/src/bindings/callback.rs.
 extern "C" {
 // Invokes the callback function, whose return type is a promise type, without arguments and without a callback this

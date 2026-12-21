@@ -74,9 +74,10 @@ public:
     ~StyleRuleCache();
 
     // Take in what the effective rules of a later sheet define.
-    void add_rules_from_sheet(StyleSheetState&, CascadeOrigin);
+    void add_rules_from_sheet(StyleSheetState& sheet, CascadeOrigin cascade_origin) { add_rules_from_sheet(*m_cache, sheet, cascade_origin); }
+    static void add_rules_from_sheet(StyleEngineFFI::StyleRuleCache&, StyleSheetState&, CascadeOrigin);
     // Take in what another cache collected, as if from a later sheet.
-    void add_rules_from_cache(StyleRuleCache const&);
+    void add_rules_from_cache(StyleEngineFFI::StyleRuleCache const&);
 
     bool has_functions() const;
     bool has_starting_style_rules() const;
@@ -108,6 +109,8 @@ public:
     void remove_a_css_style_sheet(StyleSheetState&, StyleEngineUpdate = StyleEngineUpdate::Record);
     void move_sheet(StyleSheetState&, StyleScope& destination);
     void attach_sheet_to_style_engine(StyleSheetState&);
+    // The sheet that follows the sheet in cascade order, or null.
+    StyleSheetState* following_sheet(StyleSheetState&);
     enum class Alternate : u8 {
         No,
         Yes,
@@ -236,7 +239,6 @@ private:
     void add_sheet(StyleSheetState&, StyleEngineUpdate);
     void remove_sheet(StyleSheetState&, StyleEngineUpdate);
     void insert_sheet_in_tree_order(StyleSheetState&);
-    StyleSheetState* following_sheet(StyleSheetState&);
 
     Vector<NonnullRefPtr<StyleSheetState>> m_style_sheets;
     Vector<InjectedStyleSheet> m_injected_style_sheets;

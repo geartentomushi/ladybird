@@ -62,9 +62,10 @@ public:
 
     ~ServiceWorkerScriptFetch();
 
-    static NonnullRefPtr<ServiceWorkerScriptFetch> start(BrowsingSession&, Job, Client, Function<void(Result)> on_complete);
-    static NonnullRefPtr<ServiceWorkerScriptFetch> start_for_imported_script(BrowsingSession&, URL::URL import_url, Web::ServiceWorker::ServiceWorkerScriptResource const& entry, Job, Client, Function<void(Result)> on_complete);
+    static NonnullRefPtr<ServiceWorkerScriptFetch> create(Job, Client, Function<void(Result)> on_complete);
+    static NonnullRefPtr<ServiceWorkerScriptFetch> create_for_imported_script(URL::URL import_url, Web::ServiceWorker::ServiceWorkerScriptResource const& entry, Job, Client, Function<void(Result)> on_complete);
 
+    void start(BrowsingSession&);
     void cancel();
 
 private:
@@ -74,8 +75,6 @@ private:
     };
 
     ServiceWorkerScriptFetch(Job, Client, IsTopLevel, Function<void(Result)> on_complete);
-
-    void start_fetching(BrowsingSession&, NonnullRefPtr<Web::Fetch::Infrastructure::Request>);
 
     void process_response(NonnullRefPtr<Web::Fetch::Infrastructure::Response const>, Web::Fetch::Engine::LocalBodyPresentation);
     void read_body(NonnullRefPtr<Web::Fetch::Infrastructure::Response const>, Web::Fetch::Engine::LocalBodyPresentation);
@@ -87,6 +86,7 @@ private:
     Client m_client;
     IsTopLevel m_is_top_level { IsTopLevel::Yes };
     bool m_blocked_by_content_security_policy { false };
+    RefPtr<Web::Fetch::Infrastructure::Request> m_pending_request;
     RefPtr<FetchController> m_fetch;
     Function<void(Result)> m_on_complete;
     bool m_cancelled { false };

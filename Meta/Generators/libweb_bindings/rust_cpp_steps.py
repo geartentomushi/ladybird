@@ -875,19 +875,11 @@ def cpp_core_slot_value(
                     value = dictionary_member_slot_value(member)
                     if is_buffer_source(value.core_type, context):
                         includes.add("LibJS/HostClassBuilder.h")
-                        includes.add("LibJS/Runtime/ArrayBuffer.h")
-                        includes.add("LibJS/Runtime/DataView.h")
-                        includes.add("LibJS/Runtime/TypedArray.h")
-                        member_type = value.core_type
+                        includes.add("LibJS/Runtime/Object.h")
                         object_slot = plus(member_offsets[id(member)], int(value.has_presence))
                         object_ = f"JS::HostABI::object_from_abi(reinterpret_cast<JSObject*>({base_slot(object_slot)}))"
-                        cases = " ".join(
-                            f"if (auto* buffer = as_if<JS::{type_.name}>(*{object_})) return GC::Ref {{ *buffer }};"
-                            for type_ in member_type.flattened_member_types()
-                        )
                         declared = cpp_type(member, context)
-                        variant = cpp_type_for_idl_type(member_type, context)
-                        expression = f"[&]() -> {variant} {{ {cases} VERIFY_NOT_REACHED(); }}()"
+                        expression = f"GC::Ref<JS::Object> {{ *{object_} }}"
                         if value.has_presence:
                             expression = f"({base_slot(member_offsets[id(member)])} ? {declared} {{ {expression} }} : {declared} {{}})"
                         values.append(expression)
