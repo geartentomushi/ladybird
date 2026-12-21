@@ -78,14 +78,6 @@ impl SheetEngineState {
         self.flags.set(if value { flags | flag } else { flags });
     }
 
-    pub(super) fn owner_count(&self) -> usize {
-        self.owners.len()
-    }
-
-    pub(super) fn owner(&self, index: usize) -> NodeRef {
-        self.owners.get(index)
-    }
-
     pub(super) fn owner_node(&self) -> Option<NodeRef> {
         // SAFETY: The state of the sheet traces its owner node.
         unsafe { NodeRef::from_member(&self.owner_node) }
@@ -163,11 +155,11 @@ impl NativeStyleSheet {
         engine.owners.push(owner);
         let mut positions = self.owner_positions.take();
         if let Some(positions) = &mut positions {
-            positions.insert(owner.pointer().compressed(), (engine.owner_count() - 1) as u32);
-        } else if engine.owner_count() > OWNERS_FOUND_BY_WALKING {
+            positions.insert(owner.pointer().compressed(), (engine.owners.len() - 1) as u32);
+        } else if engine.owners.len() > OWNERS_FOUND_BY_WALKING {
             positions = Some(Box::new(
-                (0..engine.owner_count())
-                    .map(|index| (engine.owner(index).pointer().compressed(), index as u32))
+                (0..engine.owners.len())
+                    .map(|index| (engine.owners.get(index).pointer().compressed(), index as u32))
                     .collect(),
             ));
         }
@@ -179,7 +171,7 @@ impl NativeStyleSheet {
             return;
         };
         let engine = &self.engine;
-        let last = engine.owner(engine.owner_count() - 1);
+        let last = engine.owners.get(engine.owners.len() - 1);
         engine.owners.swap_remove(index);
         let mut positions = self.owner_positions.take();
         if let Some(map) = &mut positions {
@@ -187,7 +179,7 @@ impl NativeStyleSheet {
             if last != owner {
                 map.insert(last.pointer().compressed(), index as u32);
             }
-            if engine.owner_count() == 0 {
+            if engine.owners.is_empty() {
                 positions = None;
             }
         }
@@ -197,8 +189,7 @@ impl NativeStyleSheet {
     /// The sheet whose program the rules of this one are compiled in: an imported sheet's rules cascade in the program
     /// of the outermost sheet importing it. A constructed sheet keeps its numbers per document, so it is its own.
     pub(super) fn compiled_sheet(&self) -> Option<Rc<NativeStyleSheet>> {
-        // SAFETY: Every native sheet is one an Rc owns.
-        let mut sheet = unsafe { NativeStyleSheet::retained_from_raw(self) };
+        let mut sheet = self.retained();
         while !sheet.constructed() && sheet.engine.engine_sheet_id.get() == 0 {
             sheet = sheet.parent()?;
         }
@@ -220,16 +211,40 @@ impl NativeStyleSheet {
         has_import || self.parent().is_some()
     }
 
-    /// The document of the first owner, or else of the owner node, or none.
-    pub(super) fn owning_document(&self) -> Option<NodeRef> {
-        if self.engine.owner_count() != 0 {
-            return Some(self.engine.owner(0).document());
-        }
-        self.engine.owner_node().map(NodeRef::document)
+    pub(super) fn has_document_owner(&self) -> bool {
+        (0..self.engine.owners.len()).any(|index| self.engine.owners.get(index).is_document())
     }
 
-    pub(super) fn owner_node(&self) -> Option<NodeRef> {
-        self.engine.owner_node()
+    /// Calls `callback` with the sheet each import rule of the sheet in effect loaded, in order.
+    pub(super) fn for_each_loaded_import(&self, mut callback: impl FnMut(&NativeStyleSheet)) {
+        // "Any @import rules must precede all other valid at-rules and style rules in a style sheet (ignoring @charset
+        // and @layer statement rules) and must not have any other valid at-rules or style rules between it and
+        // previous @import rules, or else the @import rule is invalid."
+        // https://drafts.csswg.org/css-cascade-5/#at-import
+        let mut imports = Vec::new();
+        let mut seen_namespace = false;
+        let _ = self.rules().visit_rules(&mut |rule| {
+            match rule.rule_type() {
+                NativeRuleType::Import if !seen_namespace => imports.push(rule.identity()),
+                NativeRuleType::Import => {}
+                NativeRuleType::Namespace => seen_namespace = true,
+                _ => return std::ops::ControlFlow::Break(()),
+            }
+            std::ops::ControlFlow::Continue(())
+        });
+        for identity in imports {
+            if let Some(imported) = self.imported_sheet(identity) {
+                callback(&imported);
+            }
+        }
+    }
+
+    /// The document of the first owner, or else of the owner node, or none.
+    pub(super) fn owning_document(&self) -> Option<NodeRef> {
+        if !self.engine.owners.is_empty() {
+            return Some(self.engine.owners.get(0).document());
+        }
+        self.engine.owner_node().map(NodeRef::document)
     }
 
     pub(super) fn occurrence_id(&self) -> u64 {

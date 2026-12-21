@@ -83,6 +83,27 @@ pub(crate) struct BlockEllipsisText {
     pub(crate) runs: Vec<(usize, u8)>,
 }
 
+/// Which ruby track a fragment of a ruby base or annotation lays out in, for justification to widen it.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum RubyUnit {
+    /// A ruby column with annotations, by its order on the line.
+    Column(u32),
+    /// A ruby base with no annotation.
+    Base(Node),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct RubyTrack {
+    pub(crate) ruby: Node,
+    pub(crate) unit: RubyUnit,
+    /// The track of the unit the fragment is in, or none for an annotation spanning all of them.
+    pub(crate) slot: Option<usize>,
+    pub(crate) slots: usize,
+    /// Whether bases and readings are centered in their widened tracks rather than kept at their start.
+    pub(crate) centered: bool,
+    pub(crate) base: bool,
+}
+
 #[derive(Clone, PartialEq)]
 pub(crate) struct LineBoxFragmentData {
     pub(crate) record: inline_content::FragmentRecord,
@@ -100,6 +121,8 @@ pub(crate) struct LineBoxFragmentData {
     pub(crate) has_soft_wrap_opportunity_after: bool,
     /// Shaping boundaries and internal soft wraps needed to shorten text for a standard block ellipsis.
     pub(crate) block_ellipsis_text: Option<Box<BlockEllipsisText>>,
+    pub(super) is_ruby_annotation: bool,
+    pub(super) ruby_track: Option<RubyTrack>,
     pub(crate) is_fully_truncated: bool,
     /// Whether the fragment is fully truncated because a text-overflow ellipsis took its place. Such a fragment only
     /// paints nothing: It's still on its line, so it still counts toward the line's height and baseline.
@@ -197,6 +220,8 @@ impl LineBoxFragmentData {
             has_text_overflow_ellipsis: false,
             has_soft_wrap_opportunity_after: false,
             block_ellipsis_text: None,
+            is_ruby_annotation: false,
+            ruby_track: None,
             is_fully_truncated: false,
             is_hidden_by_text_overflow: false,
             trailing_whitespace: TrailingWhitespace::default(),

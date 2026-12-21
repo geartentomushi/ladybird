@@ -274,6 +274,7 @@ void Application::send_extension_actions_to_ui()
             .tabs = move(tabs),
             .pinned = extension_registry().is_pinned_to_toolbar(extension->id()),
             .is_page_action = extension->action_namespace() == "pageAction"sv,
+            .has_options_page = extension->options_url().has_value(),
         });
     }
     m_extension_toolbar_icons.keep_only(load_serials);
@@ -670,6 +671,8 @@ OwnPtr<WebView::PictureInPictureWindow> Application::create_picture_in_picture_w
     auto& owner_view = static_cast<View&>(requesting_page.view());
     auto initial_state = owner_view.initial_state_for_related_view();
     initial_state.owner_view_id = owner_view.view_id();
+    // The UI shows the view in a window of its own, which has a page host of its own.
+    initial_state.page_host_id = {};
     initial_state.is_tab = false;
     initial_state.scales_frames_to_fit = true;
     auto screen_size = owner_view.screen_size();
@@ -685,6 +688,7 @@ OwnPtr<WebView::ExtensionPopup> Application::create_extension_popup(WebView::Vie
     auto& owner = static_cast<View&>(owner_view);
     auto initial_state = owner.initial_state_for_related_view();
     initial_state.owner_view_id = owner.view_id();
+    initial_state.page_host_id = {};
     initial_state.is_tab = false;
     initial_state.is_extension_popup = true;
     auto device_pixel_ratio = initial_state.device_pixel_ratio;

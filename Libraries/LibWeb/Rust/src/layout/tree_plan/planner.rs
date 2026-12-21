@@ -33,7 +33,6 @@ use crate::layout::node_data::{
     pseudo_kind_of,
 };
 use crate::layout::node_facts;
-use crate::layout::ruby_formatting_context;
 use crate::layout::tree_builder::{
     ComputedContentType, ElementLayoutKind, FfiPseudoElement, PseudoElementDecision, PseudoElementFacts,
     node_kind_for_display, node_kind_for_element_box_kind, pseudo_element_decision, used_display_of_box,
@@ -2609,13 +2608,6 @@ impl<'a> Planner<'a> {
                     && construction_facts
                         & crate::css::style::bridge::element_construction_fact::CONTENT_VISIBILITY_AUTO_IS_RELEVANT
                         == 0));
-        let lays_out_ruby_columns = self
-            .tree
-            .style_of(node)
-            .is_some_and(ruby_formatting_context::lays_out_ruby_columns);
-        let is_ruby_annotation_level = kind == NodeKind::BlockContainer
-            && self.tree.ruby_internal_display(node)
-                == Some(crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER);
         // https://drafts.csswg.org/css-tables-3/#fixup-algorithm
         // 1. Remove irrelevant boxes:
         // The following boxes are discarded as if they were display:none:
@@ -2754,8 +2746,6 @@ impl<'a> Planner<'a> {
                         NodeKind::InlineNode | NodeKind::ListItemBox | NodeKind::FrameSetBox | NodeKind::FieldSetBox
                     )
                     && flags & NodeFlag::UsesButtonLayout as u32 == 0
-                    && !lays_out_ruby_columns
-                    && !is_ruby_annotation_level
                     && facts & box_fact::TABULAR_CONTAINER == 0
                     && !is_table_column_group
                     && !may_reference_clip_path
@@ -2875,11 +2865,6 @@ impl<'a> Planner<'a> {
         self.in_column_group_list = enclosing_in_column_group_list;
         let is_unit_list = std::mem::replace(&mut self.in_unit_list, enclosing_in_unit_list);
         self.fix_up_tables_in_child_list(node, is_unit_list);
-        if lays_out_ruby_columns {
-            self.tree.wrap_ruby_columns(node, engine);
-        } else if is_ruby_annotation_level {
-            self.tree.wrap_ruby_annotation_units(node, engine);
-        }
     }
 
     /// Fixes up the parts of tables in the child list of `node`, which the walk planned all of, see
@@ -4377,21 +4362,6 @@ fn row_box_shape(arena: &LayoutNodeArena, row: NodeSlotId) -> Option<BoxShape> {
     })
 }
 
-fn ruby_column_parent(element: StyleNodeID, arena: &LayoutNodeArena, engine: &RetainedState) -> bool {
-    let mut parent = arena.flat_tree_parent(element);
-    while let Some(ancestor) = parent {
-        let Some(record) = engine.element_layout_inputs(ancestor).record else {
-            break;
-        };
-        let style = crate::css::computed_value_views::ComputedValuesView::of(record.payloads);
-        if !style.display().is_contents() {
-            return ruby_formatting_context::lays_out_ruby_columns(style);
-        }
-        parent = arena.flat_tree_parent(ancestor);
-    }
-    false
-}
-
 /// Reads what the walk needs of `element` to plan its box. `layout_svg_resource_with_forced_root` and
 /// `layout_svg_pattern` select the construction mode for the root of an SVG resource.
 fn prepare_element(
@@ -4466,13 +4436,6 @@ fn prepare_element(
         ElementLayoutKind::SvgMarker => Some(NodeKind::SVGMarkerBox),
         ElementLayoutKind::Normal => match node_kind_for_element_box_kind(box_kind, kind_display, summary.appearance) {
             Some(NodeKind::ListItemBox) if uses_button_layout => Some(NodeKind::BlockContainer),
-            Some(NodeKind::InlineNode)
-                if kind_display.is_internal_ruby()
-                    && kind_display.internal == crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER
-                    && ruby_column_parent(element, arena, engine) =>
-            {
-                Some(NodeKind::BlockContainer)
-            }
             kind => kind,
         },
     };

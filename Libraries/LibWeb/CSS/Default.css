@@ -514,20 +514,25 @@ rb {
     display: ruby-base;
 }
 
-rt {
-    display: ruby-text;
-}
-
 rtc {
     display: ruby-text-container;
 }
 
-rtc, :not(rtc) > rt {
-    font-size: 50%;
+rt {
+    display: ruby-text;
 }
 
 rtc, rt {
-    line-height: normal;
+    font-size: 50%;
+    text-indent: 0;
+}
+
+rtc > rt {
+    font-size: inherit;
+}
+
+ruby, rb, rt, rtc {
+    unicode-bidi: isolate;
 }
 
 html|*:link {

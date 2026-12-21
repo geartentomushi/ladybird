@@ -785,10 +785,10 @@ impl CustomPropertyRegistry {
                     keyword::INHERIT => inherited_value(),
                     // Unset is the same as inherit for an inherited property, and every unregistered
                     // custom property inherits.
-                    // FIXME: Roll revert and revert-layer back to a declaration of the custom property from
-                    //        a lower cascade layer or origin when there is one, instead of treating them as
-                    //        unset.
-                    keyword::UNSET | keyword::REVERT | keyword::REVERT_LAYER => {
+                    // FIXME: Roll revert, revert-layer and revert-rule back to a declaration of the custom property
+                    //        from a lower cascade layer, origin or rule when there is one, instead of treating them
+                    //        as unset.
+                    keyword::UNSET | keyword::REVERT | keyword::REVERT_LAYER | keyword::REVERT_RULE => {
                         if registration.is_some_and(|registration| !registration.inherits) {
                             initial()
                         } else {
@@ -1486,7 +1486,8 @@ pub(crate) fn single_css_wide_keyword(tokens: &[ComponentValue]) -> Option<&[u16
         || keyword.eq_ignore_ascii_case("initial")
         || keyword.eq_ignore_ascii_case("unset")
         || keyword.eq_ignore_ascii_case("revert")
-        || keyword.eq_ignore_ascii_case("revert-layer"))
+        || keyword.eq_ignore_ascii_case("revert-layer")
+        || keyword.eq_ignore_ascii_case("revert-rule"))
     .then_some(keyword)
 }
 
@@ -1908,11 +1909,12 @@ fn resolve_css_wide_keyword(
             .map(RetainedString::units)
             .map_or(TokenResolution::Invalid, TokenResolution::from_source);
     }
-    // FIXME: Roll `revert` and `revert-layer` back to a declaration of the custom property from a lower cascade layer
-    //        or origin when there is one, instead of treating them as `unset`.
+    // FIXME: Roll `revert`, `revert-layer` and `revert-rule` back to a declaration of the custom property from a lower
+    //        cascade layer, origin or rule when there is one, instead of treating them as `unset`.
     let is_unset = keyword.eq_ignore_ascii_case("unset")
         || keyword.eq_ignore_ascii_case("revert")
-        || keyword.eq_ignore_ascii_case("revert-layer");
+        || keyword.eq_ignore_ascii_case("revert-layer")
+        || keyword.eq_ignore_ascii_case("revert-rule");
     if keyword.eq_ignore_ascii_case("inherit")
         || is_unset && registration.is_none_or(|registration| registration.inherits)
     {
@@ -2866,7 +2868,10 @@ fn evaluate_named_style_feature(
     let query = trim_whitespace(query);
 
     if let Some(keyword) = single_css_wide_keyword(query) {
-        if keyword.eq_ignore_ascii_case("revert") || keyword.eq_ignore_ascii_case("revert-layer") {
+        if keyword.eq_ignore_ascii_case("revert")
+            || keyword.eq_ignore_ascii_case("revert-layer")
+            || keyword.eq_ignore_ascii_case("revert-rule")
+        {
             return ConditionEvaluation::Match(false);
         }
         let expected = if keyword.eq_ignore_ascii_case("initial")

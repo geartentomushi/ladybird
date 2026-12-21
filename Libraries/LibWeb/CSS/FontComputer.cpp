@@ -778,8 +778,8 @@ NonnullRefPtr<FontFaceSnapshot const> FontComputer::font_face_snapshot() const
         palettes.set({}, { {}, collect_font_palettes(*m_document, m_document->style_scope(), rule_cache) });
         m_document->style_computer().for_each_shadow_root([&](DOM::ShadowRoot& root) {
             auto const& scope = root.style_scope();
-            auto const* parent = scope.parent_style_scope();
-            palettes.set(scope.style_engine_tree_scope(), { parent ? parent->style_engine_tree_scope() : TreeScopeID {}, collect_font_palettes(*m_document, scope, rule_cache) });
+            auto parent = scope.parent_style_scope();
+            palettes.set(scope.style_engine_tree_scope(), { parent.has_value() ? parent->style_engine_tree_scope() : TreeScopeID {}, collect_font_palettes(*m_document, scope, rule_cache) });
         });
     }
     m_font_face_snapshot = FontFaceSnapshot::create(m_environment_generation, move(table), font_feature_values_by_scope(), move(palettes));

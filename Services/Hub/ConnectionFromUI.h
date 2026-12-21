@@ -88,7 +88,6 @@ private:
     virtual void crash_compositor_process() override;
     virtual void launch_devtools_client() override;
     virtual void reset_private_browsing_session() override;
-    virtual void notify_compositor_gpu_presentation_unavailable() override;
     virtual void ui_info_changed(Hub::UIInfo info) override;
     virtual Messages::HubServer::ProcessSnapshotsResponse process_snapshots() override;
     virtual Messages::HubServer::TerminateProcessResponse terminate_process(u64 child_id) override;
@@ -133,6 +132,7 @@ private:
     virtual void pip_did_close(u64 view_id, bool video_keeps_playing) override;
     virtual void extension_action_clicked(u64 owner_view_id, String extension_id) override;
     virtual Messages::HubServer::ExtensionButtonMenuItemsResponse extension_button_menu_items(u64 owner_view_id, String extension_id) override;
+    virtual void open_extension_options_page(u64 owner_view_id, String extension_id) override;
     virtual void set_extension_pinned(String extension_id, bool pinned) override;
     virtual void extension_popup_did_show(u64 view_id) override;
     virtual void extension_popup_dismissed(u64 view_id) override;
@@ -200,12 +200,15 @@ private:
     virtual void view_set_pinned(u64 view_id, bool pinned) override;
     virtual void view_set_current_tab_of_window(u64 view_id, bool current_tab_of_window) override;
     virtual void view_set_presents_from_cpu_memory(u64 view_id, bool presents_from_cpu_memory) override;
-    virtual void view_set_hosts_remote_layer(u64 view_id, bool hosts_remote_layer) override;
+    virtual void page_host_create(u64 page_host_id) override;
+    virtual void page_host_destroy(u64 page_host_id) override;
+    virtual void page_host_show_view(u64 page_host_id, Optional<u64> view_id) override;
+    virtual void page_host_begin_synchronized_resize(u64 page_host_id, u64 token) override;
+    virtual void page_host_await_synchronized_resize_frame(u64 page_host_id, u64 token, Gfx::IntSize size) override;
+    virtual void page_host_commit_synchronized_resize(u64 page_host_id, u64 token) override;
+    virtual void view_set_page_host(u64 view_id, Optional<u64> page_host_id) override;
     virtual void view_set_wants_frame_notifications(u64 view_id, bool wants_frame_notifications) override;
     virtual void view_take_frame_snapshot(u64 view_id, u64 request_id) override;
-    virtual void view_begin_synchronized_resize(u64 view_id, u64 token) override;
-    virtual void view_await_synchronized_resize_frame(u64 view_id, u64 token, Gfx::IntSize size) override;
-    virtual void view_commit_synchronized_resize(u64 view_id, u64 token) override;
     virtual void view_set_has_system_focus(u64 view_id, bool has_system_focus) override;
     virtual void view_open_url_in_new_tab(u64 view_id, URL::URL url, Web::HTML::ActivateTab activate_tab) override;
     virtual void view_open_url_in_new_window(u64 view_id, URL::URL url, WebView::IsPrivate is_private) override;
@@ -231,7 +234,7 @@ private:
     virtual void view_learn_misspelling(u64 view_id, Utf16String word) override;
     virtual void view_do_context_menu_media_action(u64 view_id, WebView::ContextMenuMediaAction action) override;
     virtual void view_copy_context_menu_image(u64 view_id) override;
-    virtual void view_click_extension_menu_item(u64 view_id, u64 item_id) override;
+    virtual void view_click_extension_menu_item(u64 view_id, u64 item_id, u32 modifiers) override;
     virtual void view_set_context_menu_media_playback_rate(u64 view_id, double playback_rate) override;
     virtual void view_debug_request(u64 view_id, ByteString request, ByteString argument) override;
     virtual void view_dump_gc_graph(u64 view_id) override;

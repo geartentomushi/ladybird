@@ -1728,14 +1728,6 @@ impl LayoutNodeArena {
         self.layout_commit_count += 1;
     }
 
-    pub(crate) fn reset_cached_intrinsic_sizes(&mut self, node: NodeSlotId) {
-        debug_assert!(
-            !self.layout_pass_is_running(),
-            "a node's intrinsic sizes became stale while a layout pass ran"
-        );
-        self.memo_invalidations.note_intrinsic_sizes_dropped(node.slot_index());
-    }
-
     /// What writes did to the boxes the layout stage's run memos hold entries of since the stage last took it.
     pub(crate) fn take_memo_invalidations(&mut self) -> super::memo_invalidations::MemoInvalidations {
         for state in self.text_slots.released_states.take_rows() {
@@ -3577,15 +3569,6 @@ impl LayoutNodeArena {
         }
         let slot = self.bound_row(element);
         if !slot.is_invalid() {
-            if self.style_view(slot).is_some_and(|style| {
-                style.display().internal == crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER
-            }) && let Some(owner) = self.ruby_annotation_owner(element)
-            {
-                self.mark_layout_tree_update(
-                    Some(owner),
-                    super::tree_update_marks::FfiLayoutTreeUpdateMark::NODE_INSERT,
-                );
-            }
             self.mark_row_for_relayout(element, slot, !viewport_propagation_source && !rebuilds_layout_tree);
         }
     }
@@ -4151,8 +4134,7 @@ impl LayoutNodeArena {
     }
 
     /// The element an SVG reference resolves to, named by the atom its URL fragment interned to.
-    /// `SVGGraphicsElement::resolve_fragment_identifier_to_element` asks the document first and the
-    /// shadow tree the referring element sits in second, so the lookup is made in that order.
+    /// The document is asked first and the shadow tree the referring element sits in second.
     pub(crate) fn element_by_svg_reference(&self, referrer: StyleNodeID, name: u32) -> Option<StyleNodeID> {
         let name = crate::css::style::index::StyleAtomID(name);
         if name.is_none() {
@@ -4620,30 +4602,11 @@ impl LayoutNodeArena {
 
     fn reinherit_anonymous_style_record(
         &mut self,
-        node: NodeSlotId,
+        _node: NodeSlotId,
         record: u64,
         parent: u64,
         column_source: Option<u64>,
     ) -> DerivedStyleRecord {
-        let parent_node = self.data(node).parent.get();
-        let child = self.data(node).first_child.get();
-        if !parent_node.is_invalid()
-            && !child.is_invalid()
-            && super::node_facts::node_is_ruby_column(self.data(parent_node), self.style_view(parent_node))
-            && self.style_view(child).is_some_and(|style| {
-                matches!(
-                    style.display().internal,
-                    crate::css::css_enums::display_internal::RUBY_TEXT
-                        | crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER
-                )
-            })
-        {
-            return self.derive_anonymous_style_record(
-                parent,
-                AnonymousStyleKind::RubyAnnotation,
-                AnonymousStyleOverrides::default(),
-            );
-        }
         self.with_style_engine(|engine| engine.reinherited_anonymous_style_record(record, parent, column_source))
     }
 
@@ -7165,16 +7128,15 @@ impl LayoutNodeArena {
         invalidation: AncestorInvalidation,
         intrinsic_sizes: AncestorIntrinsicSizes,
     ) {
-        self.invalidate_one(node, invalidation);
-        let mut ancestor_intrinsic_sizes = intrinsic_sizes;
-        if intrinsic_sizes == AncestorIntrinsicSizes::Reset
-            && super::node_facts::kind_is_box(self.data(node).kind.get())
-        {
-            self.reset_cached_intrinsic_sizes(node);
-            if self.box_contributes_to_no_ancestor_intrinsic_size(node) {
-                ancestor_intrinsic_sizes = AncestorIntrinsicSizes::Kept;
-            }
-        }
+        let reset_intrinsic_sizes = intrinsic_sizes == AncestorIntrinsicSizes::Reset
+            && super::node_facts::kind_is_box(self.data(node).kind.get());
+        self.invalidate_one(node, invalidation, reset_intrinsic_sizes);
+        let ancestor_intrinsic_sizes =
+            if reset_intrinsic_sizes && self.box_contributes_to_no_ancestor_intrinsic_size(node) {
+                AncestorIntrinsicSizes::Kept
+            } else {
+                intrinsic_sizes
+            };
         self.invalidate_ancestors_for_change_below(node, invalidation, ancestor_intrinsic_sizes);
     }
 
@@ -7199,14 +7161,11 @@ impl LayoutNodeArena {
         invalidation: AncestorInvalidation,
         intrinsic_sizes: AncestorIntrinsicSizes,
     ) -> AncestorIntrinsicSizes {
-        self.invalidate_one(ancestor, invalidation);
-        if intrinsic_sizes == AncestorIntrinsicSizes::Reset
-            && super::node_facts::kind_is_box(self.data(ancestor).kind.get())
-        {
-            self.reset_cached_intrinsic_sizes(ancestor);
-            if self.content_does_not_size_box(ancestor) {
-                return AncestorIntrinsicSizes::Kept;
-            }
+        let reset_intrinsic_sizes = intrinsic_sizes == AncestorIntrinsicSizes::Reset
+            && super::node_facts::kind_is_box(self.data(ancestor).kind.get());
+        self.invalidate_one(ancestor, invalidation, reset_intrinsic_sizes);
+        if reset_intrinsic_sizes && self.content_does_not_size_box(ancestor) {
+            return AncestorIntrinsicSizes::Kept;
         }
         intrinsic_sizes
     }
@@ -7224,14 +7183,12 @@ impl LayoutNodeArena {
             .is_some_and(|style| style.is_absolutely_positioned())
     }
 
-    pub(super) fn invalidate_one(&mut self, node: NodeSlotId, invalidation: AncestorInvalidation) {
-        if invalidation == AncestorInvalidation::StructuralChange {
-            self.memo_invalidations.note_structural_inline_change(node);
-        }
-        self.bump_fragment_cache_epoch(node);
-    }
-
-    pub(super) fn bump_fragment_cache_epoch(&mut self, node: NodeSlotId) {
+    pub(super) fn invalidate_one(
+        &mut self,
+        node: NodeSlotId,
+        invalidation: AncestorInvalidation,
+        reset_intrinsic_sizes: bool,
+    ) {
         let epoch = self.unpublished_facts_mut(node).fragment_cache_epoch;
         *epoch = epoch.wrapping_add(1);
         let epoch = *epoch;
@@ -7242,7 +7199,8 @@ impl LayoutNodeArena {
             !self.layout_pass_is_running(),
             "a node's committed fragments became stale while a layout pass ran"
         );
-        self.memo_invalidations.note_fragment_cache_epoch_bumped(node);
+        self.memo_invalidations
+            .note_fragment_cache_epoch_bumped(node, invalidation, reset_intrinsic_sizes);
     }
 
     pub(crate) fn invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(&mut self, node: NodeSlotId) {
@@ -8435,7 +8393,7 @@ mod tests {
         )));
 
         let owed = LayoutChange::StyleNodeChanged {
-            old: Some(element),
+            old: element,
             new: None,
             generated_for: Default::default(),
         }
@@ -9329,6 +9287,7 @@ mod tests {
                     alignment: Some(AbsposAxisAlignment::Stretch),
                 },
                 position_area_original_rect: None,
+                grid_area_original_rect: None,
             },
             resolved_anchor_insets: None,
             resolved_anchor_sizes: Default::default(),
@@ -9441,7 +9400,7 @@ mod tests {
             Some(inline_measurement)
         );
 
-        arena.reset_cached_intrinsic_sizes(first.slot);
+        arena.invalidate_one(first.slot, super::AncestorInvalidation::ContentChange, true);
         assert_eq!(
             scratch
                 .intrinsic_size_caches

@@ -9,8 +9,9 @@
 
 use std::ffi::c_void;
 
-use liburl_rust::url::ExcludeFragment;
+use liburl_rust::url::{ExcludeFragment, ExtensionFlavor};
 use libwebcommon_rust::fetch::data_url::process_data_url;
+use libwebcommon_rust::fetch::request_body::RequestBody;
 use serde_json::{Value, json};
 
 use crate::ffi_bytes::FfiBytes;
@@ -25,6 +26,7 @@ use super::cookies::{self, CookieAccess, CookieToSet, JarCookie, JarRules, Outco
 use super::dns;
 use super::extension_files::FileReader;
 use super::installed::InstallPrompt;
+use super::management;
 use super::manifest::{ContentScriptWorld, RunAt};
 use super::menus::{ExtensionMenus, MenuContext, PageAccess};
 use super::parse_url;
@@ -69,6 +71,8 @@ pub struct FfiExtension {
     cookies: Option<CookieAccess>,
     /// The lookups of dns.resolve() that wait for their answer.
     pending_dns_lookups: usize,
+    /// The URL that opens once the user removes the extension, which runtime.setUninstallURL() sets.
+    uninstall_url: Option<String>,
 }
 
 /// Text that an extension controls, as the browser prints it to the terminal: on one line, without control characters.
@@ -300,6 +304,7 @@ fn ffi_extension_of(registry: &ExtensionRegistry, extension: Extension) -> *mut 
         menus,
         cookies,
         pending_dns_lookups: 0,
+        uninstall_url: None,
     }))
 }
 
@@ -378,6 +383,43 @@ pub unsafe extern "C" fn web_extensions_registry_take_forgotten_origins(
     abort_on_panic(|| {
         for origin in registry.take_forgotten_origins() {
             report(ctx, on_origin, &origin);
+        }
+    });
+}
+
+/// Calls `on_key` with the first storage key that the origins of extensions can have, then with the first storage key
+/// after all of theirs, so that a store finds theirs in the range of its index between the two.
+///
+/// # Safety
+/// `on_key` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_storage_key_range(ctx: *mut c_void, on_key: OnString) {
+    abort_on_panic(|| {
+        let scheme = ExtensionFlavor::Firefox.scheme();
+        report(ctx, on_key, &format!("{scheme}://"));
+        // NB: '0' is the character after '/', so every key that starts with "<scheme>://" sorts before this one.
+        report(ctx, on_key, &format!("{scheme}:/0"));
+    });
+}
+
+/// # Safety
+/// `registry` must be live, and `storage_keys` must point to `count` strings that lend their bytes for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_find_orphaned_origins(
+    registry: &mut ExtensionRegistry,
+    storage_keys: *const FfiBytes,
+    count: usize,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller passes `count` strings.
+        let storage_keys: &[FfiBytes] = unsafe { ak::slice_from_raw_parts(storage_keys, count) };
+        let storage_keys: Vec<String> = storage_keys
+            .iter()
+            // SAFETY: The caller lends the bytes.
+            .map(|storage_key| unsafe { storage_key.to_string_lossy() })
+            .collect();
+        if let Err(error) = registry.find_orphaned_origins(&storage_keys) {
+            eprintln!("Kept the site data of all extension origins at this start: {error}");
         }
     });
 }
@@ -577,6 +619,61 @@ pub unsafe extern "C" fn web_extensions_registry_installed(
             })
             .collect();
         report(ctx, on_list, &serde_json::Value::Array(list).to_string());
+    });
+}
+
+/// Runs management.getSelf(), getAll() or get() for the extension, which tell of the loaded extensions and of the
+/// installed ones, with the arguments as JSON. Calls `on_result` with the result as JSON, or `on_error`.
+///
+/// # Safety
+/// `registry` and `caller` must be live, `extensions` must point to `count` live extensions, the strings must lend their
+/// bytes for the call, and the callbacks must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_management_request(
+    registry: &ExtensionRegistry,
+    caller: &FfiExtension,
+    extensions: *const *const FfiExtension,
+    count: usize,
+    function: FfiBytes,
+    arguments_json: FfiBytes,
+    ctx: *mut c_void,
+    on_result: OnString,
+    on_error: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (function, arguments_json) = unsafe { (function.to_string_lossy(), arguments_json.to_string_lossy()) };
+        // SAFETY: The caller passes `count` live extensions.
+        let extensions: &[*const FfiExtension] = unsafe { ak::slice_from_raw_parts(extensions, count) };
+        // NB: Every extension may describe itself, as in other browsers.
+        let result = if function == "getSelf" || caller.extension.manifest.permissions.has("management") {
+            api::read_arguments("management", &function, &arguments_json).and_then(|arguments| {
+                let loaded: Vec<management::LoadedExtension> = extensions
+                    .iter()
+                    // SAFETY: The caller passes live extensions.
+                    .map(|extension| unsafe { &**extension })
+                    .map(|extension| management::LoadedExtension {
+                        extension: &extension.extension,
+                        base_url: &extension.base_url,
+                        options_url_path: extension.options_url_path.as_deref(),
+                        is_installed: registry.is_loaded_from_installed_package(&extension.extension.id),
+                    })
+                    .collect();
+                management::handle(
+                    &caller.extension.id,
+                    &function,
+                    &arguments,
+                    &loaded,
+                    &registry.installed(),
+                )
+            })
+        } else {
+            Err("The extension does not have the management permission".to_owned())
+        };
+        match result {
+            Ok(value) => report(ctx, on_result, &value.to_string()),
+            Err(error) => report(ctx, on_error, &error),
+        }
     });
 }
 
@@ -1546,6 +1643,7 @@ pub unsafe extern "C" fn web_extensions_extension_handle_api_request(
             optional_permissions: &extension.extension.manifest.optional_permissions,
             user_settings: user_settings.as_ref(),
             system_languages: &system_languages,
+            uninstall_url: Some(&mut extension.uninstall_url),
         };
         let answer = api::handle_request(context, &namespace, &function, &arguments_json);
         let (kind, port_id, string) = match answer {
@@ -1574,6 +1672,23 @@ pub unsafe extern "C" fn web_extensions_extension_handle_api_request(
         };
         // SAFETY: The caller passes a callback for `ctx`.
         unsafe { on_answer(ctx, kind, port_id, FfiBytes::from_slice(string.as_bytes())) };
+    });
+}
+
+/// Calls `on_url` with the URL that runtime.setUninstallURL() set, if there is one.
+///
+/// # Safety
+/// `extension` must be live, and `on_url` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_extension_uninstall_url(
+    extension: &FfiExtension,
+    ctx: *mut c_void,
+    on_url: OnString,
+) {
+    abort_on_panic(|| {
+        if let Some(url) = &extension.uninstall_url {
+            report(ctx, on_url, url);
+        }
     });
 }
 
@@ -1689,6 +1804,51 @@ pub unsafe extern "C" fn web_extensions_extension_web_navigation_recipients(
     });
 }
 
+/// Whether the parser start of the document of a navigation of the tab to the URL waits for the onCommitted listeners
+/// of the extension, see web_navigation::holds_parser_start(). An empty `principal_url` is none. `documents` are as for
+/// web_extensions_extension_web_navigation_recipients().
+///
+/// # Safety
+/// `extension` must be live, the URL must lend its bytes for the call, and `documents` must point to `document_count`
+/// pairs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_extension_holds_parser_start(
+    extension: &mut FfiExtension,
+    url: FfiBytes,
+    principal_url: FfiBytes,
+    tab_id: u64,
+    documents: *const u64,
+    document_count: usize,
+) -> bool {
+    abort_on_panic(|| {
+        let Some(web_navigation) = extension.web_navigation.as_mut() else {
+            return false;
+        };
+        // SAFETY: The caller lends the bytes and the pairs.
+        let (url, principal_url, documents) = unsafe {
+            (
+                url.to_string_lossy(),
+                principal_url.to_string_lossy(),
+                ak::slice_from_raw_parts(documents, document_count.saturating_mul(2)),
+            )
+        };
+        let principal_url = (!principal_url.is_empty()).then_some(principal_url.as_str());
+        let documents: Vec<DocumentKey> = documents
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[namespace_id, local_id]| (namespace_id, local_id))
+            .collect();
+        web_navigation.retain_documents(&documents);
+        let tabs = &extension.tabs;
+        // NB: A listener may inject into an about:blank or about:srcdoc document through the document that it
+        //     inherits its origin from, with matchAboutBlank.
+        super::web_navigation::holds_parser_start(web_navigation, &url, || {
+            tabs.may_inject_into(&url, principal_url, true, Some(tab_id))
+        })
+    })
+}
+
 /// A frame of a tab, for webNavigation.getFrame() and webNavigation.getAllFrames().
 #[repr(C)]
 pub struct FfiFrame {
@@ -1782,6 +1942,16 @@ pub struct FfiWebRequest {
     /// The frame that the request is for, and its parent, or -1.
     pub frame_id: i64,
     pub parent_frame_id: i64,
+    /// The body of the request, for onBeforeRequest: the names and values of a form in turn,
+    /// `request_body_form_data_count` of them; or the first bytes of the body, of `request_body_size` in all; or why
+    /// the form could not be read, or empty.
+    pub has_request_body_form_data: bool,
+    pub request_body_form_data: *const FfiBytes,
+    pub request_body_form_data_count: usize,
+    pub has_request_body_bytes: bool,
+    pub request_body_bytes: FfiBytes,
+    pub request_body_size: u64,
+    pub request_body_error: FfiBytes,
 }
 
 /// A header of a request or a response.
@@ -1970,6 +2140,51 @@ pub unsafe extern "C" fn web_extensions_extension_web_request_url_patterns(
     });
 }
 
+/// # Safety
+/// `extension` must be live, and `on_pattern` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_extension_web_request_body_url_patterns(
+    extension: &FfiExtension,
+    ctx: *mut c_void,
+    on_pattern: OnString,
+) {
+    abort_on_panic(|| {
+        let Some(web_requests) = extension.web_requests.as_ref() else {
+            return;
+        };
+        for pattern in web_requests.request_body_url_patterns() {
+            report(ctx, on_pattern, &pattern);
+        }
+    });
+}
+
+/// The body of the request, as RequestServer described it, if it did so within the bounds that it keeps to.
+///
+/// # Safety
+/// The request must lend its bytes for the call.
+unsafe fn request_body_of(request: &FfiWebRequest) -> Option<RequestBody> {
+    // SAFETY: The caller lends the bytes.
+    let (form_data, bytes, error) = unsafe {
+        (
+            ak::slice_from_raw_parts(request.request_body_form_data, request.request_body_form_data_count)
+                .iter()
+                .map(|bytes| bytes.as_slice())
+                .collect::<Vec<_>>(),
+            request.request_body_bytes.as_slice(),
+            request.request_body_error.as_slice(),
+        )
+    };
+    if !request.has_request_body_form_data && !request.has_request_body_bytes && error.is_empty() {
+        return None;
+    }
+    RequestBody::from_parts(
+        request.has_request_body_form_data.then_some(form_data.as_slice()),
+        request.has_request_body_bytes.then_some(bytes),
+        request.request_body_size,
+        (!error.is_empty()).then_some(error),
+    )
+}
+
 /// As web_extensions_extension_web_navigation_recipients().
 ///
 /// # Safety
@@ -2022,6 +2237,12 @@ pub unsafe extern "C" fn web_extensions_extension_web_request_recipients(
                 headers_of(request.response_headers, request.response_header_count),
             )
         };
+        // SAFETY: The caller lends the bytes.
+        let request_body = unsafe { request_body_of(request) }.map(|request_body| {
+            web_request::request_body_json(&request_body, &|bytes| {
+                String::from_utf16_lossy(&ak::encode_base64(bytes, ak::Base64Alphabet::Base64, false).to_utf16())
+            })
+        });
         let request = RequestInfo {
             web_request_id: request.web_request_id,
             url: &url,
@@ -2038,6 +2259,7 @@ pub unsafe extern "C" fn web_extensions_extension_web_request_recipients(
             parent_frame_id: request.parent_frame_id,
             redirect_url: (!redirect_url.is_empty()).then_some(redirect_url.as_str()),
             error: (!error.is_empty()).then_some(error.as_str()),
+            request_body: request_body.as_ref(),
         };
         for recipient in web_requests.recipients(&event, &request) {
             let (namespace_id, local_id) = recipient.document;
@@ -2568,6 +2790,27 @@ pub extern "C" fn web_extensions_window_model_placement(
     })
 }
 
+/// The position in the strip of the UI of the window with the key that the tab moves to, for the index among the tabs
+/// of that window that extensions see.
+#[unsafe(no_mangle)]
+pub extern "C" fn web_extensions_window_model_strip_position(
+    model: &WindowModel,
+    tab_id: u64,
+    window_key: u64,
+    index: u32,
+) -> u32 {
+    abort_on_panic(|| {
+        let mut moves = [tabs::TabMove {
+            tab_id,
+            from_key: window_key,
+            to_key: window_key,
+            index,
+        }];
+        model.to_strip_positions(&mut moves);
+        moves[0].index
+    })
+}
+
 /// 0 if there is none.
 #[unsafe(no_mangle)]
 pub extern "C" fn web_extensions_window_model_window_with_key(model: &WindowModel, key: u64) -> u64 {
@@ -2642,7 +2885,7 @@ pub struct FfiTabsAction {
     /// The zoom factor that SetZoom sets, or 0 for the default one.
     pub zoom: f64,
     pub bypass_cache: bool,
-    /// The tabs that Remove closes.
+    /// The tabs that Remove closes, or that an Error names as ones that the Hub does not know.
     pub tab_ids: *const u64,
     pub tab_id_count: usize,
     /// The JSON of a Result, the message of an Error, or the JSON of the message that DeliverMessage sends.
@@ -2783,9 +3026,14 @@ pub unsafe extern "C" fn web_extensions_extension_handle_tabs_request(
             tab: (sender_tab_id != 0).then_some(sender_tab_id),
             window: (sender_window_id != 0).then_some(sender_window_id),
         };
-        let mut answer = extension
-            .tabs
-            .handle_request(&function, &arguments_json, &tabs, model.windows(), caller);
+        let (mut answer, unknown_tab_ids) =
+            match extension
+                .tabs
+                .handle_request(&function, &arguments_json, &tabs, model.windows(), caller)
+            {
+                Ok(action) => (Ok(action), Vec::new()),
+                Err(error) => (Err(error.message), error.unknown_tab_ids),
+            };
         if let Ok(tabs::Action::Ui(tabs::UiRequest::MoveTabs(moves))) = &mut answer {
             model.to_strip_positions(moves);
         }
@@ -2878,32 +3126,21 @@ pub unsafe extern "C" fn web_extensions_extension_handle_tabs_request(
                 })
                 .collect(),
             // NB: A move of tab 0 is that of the tab that Create opens. Its index counts the tabs that extensions see, as
-            //     that of tabs.move() does, so it becomes a position in the strip of the UI the same way.
+            //     that of tabs.move() does. It becomes a position in the strip of the UI once the tab is open, with
+            //     web_extensions_window_model_strip_position(), as the strip may change before.
             Ok(tabs::Action::Create {
                 placement: Some(placement),
                 ..
-            }) => {
-                let mut moves: Vec<tabs::TabMove> = placement
-                    .index
-                    .map(|index| tabs::TabMove {
-                        tab_id: 0,
-                        from_key: placement.window_key,
-                        to_key: placement.window_key,
-                        index,
-                    })
-                    .into_iter()
-                    .collect();
-                model.to_strip_positions(&mut moves);
-                moves
-                    .iter()
-                    .map(|step| FfiTabMove {
-                        tab_id: step.tab_id,
-                        from_key: step.from_key,
-                        to_key: step.to_key,
-                        index: step.index,
-                    })
-                    .collect()
-            }
+            }) => placement
+                .index
+                .map(|index| FfiTabMove {
+                    tab_id: 0,
+                    from_key: placement.window_key,
+                    to_key: placement.window_key,
+                    index,
+                })
+                .into_iter()
+                .collect(),
             _ => Vec::new(),
         };
         let urls: Vec<FfiBytes> = match &answer {
@@ -2926,6 +3163,8 @@ pub unsafe extern "C" fn web_extensions_extension_handle_tabs_request(
             Err(message) => {
                 action.kind = FfiTabsActionKind::Error;
                 action.string = FfiBytes::from_slice(message.as_bytes());
+                action.tab_ids = unknown_tab_ids.as_ptr();
+                action.tab_id_count = unknown_tab_ids.len();
             }
             Ok(tabs::Action::Create {
                 url,

@@ -375,27 +375,6 @@ impl FfiLayoutTreeUpdateMark {
 }
 
 impl LayoutNodeArena {
-    pub(super) fn ruby_annotation_owner(&self, node: StyleNodeID) -> Option<StyleNodeID> {
-        use crate::css::css_enums::display_internal;
-        let is_level = |element| {
-            let row = self.bound_row(element);
-            !row.is_invalid()
-                && self.style_view(row).is_some_and(|style| {
-                    style.display().is_internal_ruby()
-                        && style.display().internal == display_internal::RUBY_TEXT_CONTAINER
-                })
-        };
-        let level = if is_level(node) {
-            node
-        } else {
-            self.layout_parent_with_box(node).filter(|&parent| is_level(parent))?
-        };
-        self.layout_parent_with_box(level).filter(|&parent| {
-            self.style_view(self.bound_row(parent))
-                .is_some_and(super::ruby_formatting_context::lays_out_ruby_columns)
-        })
-    }
-
     /// Marks the node `node` names, or the document for `None`, for the next layout tree build to rebuild, as the DOM
     /// side does where a node changes, for a node that has a box: its box is invalidated as
     /// [`Self::apply_layout_tree_update_mark`] does. What only the DOM side knows

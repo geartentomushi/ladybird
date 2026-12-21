@@ -5379,18 +5379,24 @@
       "line-width"
     ]
   },
+  "ruby-align": {
+    "style-group": "InheritedListTableValues",
+    "animation-type": "discrete",
+    "inherited": true,
+    "initial": "space-around",
+    "requires-computation": "never",
+    "valid-types": [
+      "ruby-align"
+    ]
+  },
   "ruby-position": {
-    "style-group": "InheritedTextValues",
-    "affects-layout": true,
+    "style-group": "InheritedListTableValues",
     "animation-type": "discrete",
     "inherited": true,
     "initial": "alternate",
     "requires-computation": "never",
-    "valid-identifiers": [
-      "alternate",
-      "over",
-      "under",
-      "inter-character"
+    "valid-types": [
+      "ruby-position"
     ]
   },
   "rule": {

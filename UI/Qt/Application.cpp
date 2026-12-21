@@ -106,6 +106,7 @@
 
 #if defined(AK_OS_WINDOWS)
 #    include <UI/Qt/DefaultBrowserWindows.h>
+#    include <UI/Qt/SpellCheckerWindows.h>
 #endif
 
 #if !defined(AK_OS_WINDOWS)
@@ -555,6 +556,9 @@ ErrorOr<NonnullOwnPtr<Application>> Application::create(Main::Arguments const& a
     auto transports = TRY(IPC::TransportHandle::create_pair());
     application->m_connection_from_ui = Hub::ConnectionFromUI::construct(TRY(transports.first.create_transport()));
     application->m_hub_connection = adopt_ref(*new HubConnection(TRY(transports.second.create_transport())));
+#    if defined(AK_OS_WINDOWS)
+    hub().set_spell_checker(create_platform_spell_checker());
+#    endif
 
     // The Hub reads the platform's preferences from us when it needs them, but open pages only learn of a change once
     // the Hub sends the preference again.
@@ -1371,7 +1375,7 @@ Vector<String> Application::platform_preferred_languages() const
 Optional<Gfx::GpuDeviceIdentity> Application::platform_presentation_gpu_device() const
 {
 #ifdef LADYBIRD_QT_USE_VULKAN_WINDOW
-    return WebContentView::presentation_gpu_device();
+    return PageHost::presentation_gpu_device();
 #else
     return {};
 #endif
@@ -1380,7 +1384,7 @@ Optional<Gfx::GpuDeviceIdentity> Application::platform_presentation_gpu_device()
 Vector<u64> Application::platform_presentation_drm_format_modifiers() const
 {
 #ifdef LADYBIRD_QT_USE_VULKAN_WINDOW
-    return WebContentView::presentation_drm_format_modifiers();
+    return PageHost::presentation_drm_format_modifiers();
 #else
     return {};
 #endif

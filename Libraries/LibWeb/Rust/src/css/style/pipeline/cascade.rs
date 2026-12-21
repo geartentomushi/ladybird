@@ -82,7 +82,10 @@ fn rolled_back(reverted: &[Reverting], priority: &CascadePriority) -> bool {
 
 /// Whether a declaration of `operator` rolls the cascade back.
 fn is_revert(operator: CascadeOperator) -> bool {
-    matches!(operator, CascadeOperator::Revert | CascadeOperator::RevertLayer)
+    matches!(
+        operator,
+        CascadeOperator::Revert | CascadeOperator::RevertLayer | CascadeOperator::RevertRule
+    )
 }
 
 /// The best declaration of one custom property so far, in a cascade offered blocks in any order.
@@ -379,7 +382,9 @@ impl Cascade {
                         // https://drafts.csswg.org/css-cascade-5/#default
                         // `revert` and `revert-layer` roll the cascaded value back to what lower
                         // declarations they do not roll back past cascade to.
-                        operator @ (CascadeOperator::Revert | CascadeOperator::RevertLayer) => {
+                        operator @ (CascadeOperator::Revert
+                        | CascadeOperator::RevertLayer
+                        | CascadeOperator::RevertRule) => {
                             self.reverting_names.push((declaration.name, (priority, operator)));
                         }
                         CascadeOperator::Declared => {
@@ -587,7 +592,7 @@ impl Cascade {
                         RetainedStyleValueData::from_owned(crate::css::style_value::StyleValueData::GuaranteedInvalid),
                         None,
                     )),
-                    CascadeOperator::Revert | CascadeOperator::RevertLayer => {
+                    CascadeOperator::Revert | CascadeOperator::RevertLayer | CascadeOperator::RevertRule => {
                         unreachable!("a reverting custom declaration rolls back above")
                     }
                 }
@@ -833,11 +838,12 @@ impl super::compute::CascadeBelow for CascadeBelow<'_> {
         &self,
         property: u16,
         counterpart: Option<u16>,
-        reverted: &[(CascadePriority, CascadeOperator)],
+        reverted: &mut SmallVec<[Reverting; 2]>,
     ) -> Option<(CascadePriority, Winner)> {
-        let mut reverted: SmallVec<[Reverting; 2]> = reverted.into();
+        // NB: The rollbacks the lookup meets below stay in `reverted`, so that the caller sees every declaration they
+        //     roll back past.
         self.cascade
-            .longhand_below(self.state, self.node, property, counterpart, &mut reverted)
+            .longhand_below(self.state, self.node, property, counterpart, reverted)
     }
 
     fn declared_only(&self) -> Option<&DeclaredOnly> {

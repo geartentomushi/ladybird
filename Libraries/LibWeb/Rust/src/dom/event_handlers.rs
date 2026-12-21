@@ -666,7 +666,7 @@ fn set_other_world_event_handler_attribute(
 /// interface mixin.
 /// https://html.spec.whatwg.org/multipage/webappapis.html#globaleventhandlers
 /// https://html.spec.whatwg.org/multipage/webappapis.html#windoweventhandlers
-const EVENT_HANDLER_CONTENT_ATTRIBUTES: [(&str, &str); 120] = [
+const EVENT_HANDLER_CONTENT_ATTRIBUTES: [(&str, &str); 121] = [
     ("onabort", "abort"),
     ("onanimationcancel", "animationcancel"),
     ("onanimationend", "animationend"),
@@ -725,6 +725,7 @@ const EVENT_HANDLER_CONTENT_ATTRIBUTES: [(&str, &str); 120] = [
     ("onmouseout", "mouseout"),
     ("onmouseover", "mouseover"),
     ("onmouseup", "mouseup"),
+    ("onmousewheel", "mousewheel"),
     ("onpaste", "paste"),
     ("onpause", "pause"),
     ("onplay", "play"),
@@ -789,7 +790,7 @@ const EVENT_HANDLER_CONTENT_ATTRIBUTES: [(&str, &str); 120] = [
     ("onunload", "unload"),
 ];
 
-const GLOBAL_EVENT_HANDLER_COUNT: usize = 100;
+const GLOBAL_EVENT_HANDLER_COUNT: usize = 101;
 
 /// The event handler content attributes that an element has.
 #[derive(Clone, Copy, PartialEq, Eq)]

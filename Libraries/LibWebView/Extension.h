@@ -151,6 +151,15 @@ struct ExtensionFrame {
 };
 
 // A request that the webRequest listeners of extensions may see.
+// The body of a request, for onBeforeRequest, as RequestServer read it: the names and values of a form in turn, or the
+// first bytes of the body, of size in all, or why the form could not be read.
+struct ExtensionWebRequestBody {
+    Optional<Vector<ByteString>> form_data;
+    Optional<ByteBuffer> bytes;
+    u64 size { 0 };
+    Optional<ByteString> error;
+};
+
 struct ExtensionWebRequest {
     u64 id { 0 };
     URL::URL url;
@@ -179,6 +188,8 @@ struct ExtensionWebRequest {
     bool is_of_background_page { false };
     // The child process that made the request, as the Hub knows it from the connection, if any.
     Optional<u64> child_id_of_requester {};
+    // The body of the request, for onBeforeRequest, if a listener asked for it.
+    Optional<ExtensionWebRequestBody> request_body {};
 };
 
 // What a blocking webRequest listener asked for.
@@ -346,6 +357,8 @@ public:
     ExtensionActionAnswer handle_action_request(StringView namespace_name, StringView function_name, StringView arguments_json, ReadonlySpan<u64> tab_ids);
     // The name of the API of the extension's toolbar button, if it has one: action, browserAction or pageAction.
     Optional<String> action_namespace() const;
+    // The URL that runtime.setUninstallURL() set, which opens once the user removes the extension.
+    Optional<String> uninstall_url() const;
     // What the extension's toolbar button shows for the tab, or for any tab without values of its own.
     Optional<ExtensionActionState> action_state(Optional<u64> tab_id) const;
     Vector<u64> action_tabs() const;
@@ -409,6 +422,9 @@ public:
     // The match patterns of the URLs whose requests a webRequest listener of a page of the extension may see, or of
     // more URLs.
     Vector<String> web_request_url_patterns() const;
+    // The match patterns of the URLs of the requests whose body an onBeforeRequest listener of a page of the extension
+    // reads, or of more URLs.
+    Vector<String> web_request_body_url_patterns() const;
     // Whether a blocking webRequest listener that the background page had in its last session matches the event of the
     // request to the URL, which then waits until that page added its listeners again. See
     // ExtensionRegistry::prime_web_request_listeners().
@@ -436,6 +452,10 @@ public:
     // the JSON of the event's arguments. The documents are those of the extension that are active, and it forgets the
     // listeners of any other.
     void for_each_web_navigation_recipient(StringView event_name, ExtensionNavigation const&, ReadonlySpan<Web::HTML::CrossProcessId> documents, Function<void(Web::HTML::CrossProcessId, String arguments_json)> const&);
+    // Whether the parser start of the document of a navigation of the tab to the URL, which inherits its origin from the
+    // document with the principal URL if there is one, waits for the onCommitted listeners of the extension's documents,
+    // which are its active ones.
+    bool holds_parser_start(URL::URL const&, Optional<URL::URL> const& principal_url, u64 tab_id, ReadonlySpan<Web::HTML::CrossProcessId> documents);
     // Runs webNavigation.getFrame() or webNavigation.getAllFrames() for a document of the extension, with its arguments
     // as a JSON array, on the frames of all tabs. Gives the JSON of the result, or the error.
     ExtensionAPIAnswer handle_web_navigation_frames_request(StringView function_name, StringView arguments_json, ReadonlySpan<ExtensionFrame>) const;

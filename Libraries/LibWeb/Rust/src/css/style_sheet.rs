@@ -115,6 +115,11 @@ impl NativeStyleSheet {
         }
     }
 
+    pub(crate) fn retained(&self) -> Rc<Self> {
+        // SAFETY: Every native sheet is made by NativeStyleSheet::new(), so an Rc owns it.
+        unsafe { Self::retained_from_raw(self) }
+    }
+
     pub fn flag(&self, flag: NativeStyleSheetFlag) -> bool {
         self.flags.get() & flag as u8 != 0
     }
@@ -164,10 +169,7 @@ impl NativeStyleSheet {
         let removed = match imported {
             None => self.imports.borrow_mut().remove(&rule_identity),
             Some(imported) => {
-                // SAFETY: Every native sheet is one an Rc owns.
-                imported
-                    .parent
-                    .set(Rc::downgrade(&unsafe { Self::retained_from_raw(self) }));
+                imported.parent.set(Rc::downgrade(&self.retained()));
                 self.imports.borrow_mut().insert(rule_identity, imported);
                 None
             }
@@ -192,8 +194,12 @@ impl NativeStyleSheet {
         self.identity
     }
 
-    pub(crate) fn companion(&self) -> *const c_void {
+    pub fn companion(&self) -> *const c_void {
         self.companion.get()
+    }
+
+    pub(crate) fn media(&self) -> &MediaList {
+        &self.media
     }
 
     pub(crate) fn media_matches(&self) -> bool {
@@ -896,32 +902,21 @@ pub unsafe extern "C" fn rust_style_sheets_visit_font_face_rules(
     }
 }
 
-/// Publish the layer order of the host's ordered, active author sheets.
-///
-/// # Safety
-/// Sheets must be live, and `host` a live document host, on its document's thread. prepare must
-/// flush host changes without destroying them. The engine is not borrowed during prepare.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_style_sheet_publish_layer_order(
-    sheets: *const *const NativeStyleSheet,
-    count: usize,
+/// Publishes the layer order of `sheets`, the ordered, active author sheets of `tree_scope`, and answers whether they
+/// name layers. `prepare` flushes what the host defers, without the engine borrowed.
+pub(crate) fn publish_layer_order(
+    sheets: &[Rc<NativeStyleSheet>],
     host: &crate::render_state::DocumentHost,
     tree_scope: u32,
     previously_had_layers: bool,
-    context: *mut c_void,
-    prepare: unsafe extern "C" fn(*mut c_void),
+    prepare: impl FnOnce(),
 ) -> bool {
-    let sheets = if count == 0 {
-        &[][..]
-    } else {
-        unsafe { ak::slice_from_raw_parts(sheets, count) }
-    };
-    let names = cascade_layer_order(sheets.iter().map(|&sheet| unsafe { &*sheet }.rule_sheet()));
+    let names = cascade_layer_order(sheets.iter().map(|sheet| sheet.rule_sheet()));
     let has_layers = names.len() > 1;
     // Unlayered attachment needs no topology transaction, but removing the last named layer
     // must clear the engine's old ranks.
     if has_layers || previously_had_layers {
-        unsafe { prepare(context) };
+        prepare();
         host.write_rules(crate::css::style::rule_writes::RuleWrite::LayerOrder { tree_scope, names });
         // NB: A @position-try name with rules in several layers resolves by the layer order, which a media query can
         //     move without any rule moving.

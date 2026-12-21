@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use super::geometry::ContentBlockSizeMeasurement;
 use super::*;
 
 pub(crate) struct AtomicRootInlineSizeResolution {
@@ -2231,10 +2232,11 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         );
         // NB: This measures the block size of the contents of the box. A flex or grid container whose max-height is an
         //     intrinsic size keyword would otherwise resolve it inside, which asks for this measurement again.
-        input.sizing.root_is_measured_for_its_content_block_size = matches!(
+        input.sizing.content_block_size_measurement = matches!(
             formatting_context::independent_formatting_context_type(node, &self.pass),
             formatting_context::FormattingContextType::Flex | formatting_context::FormattingContextType::Grid
-        );
+        )
+        .then_some(ContentBlockSizeMeasurement::WithLayout);
         let result = formatting_context::lay_out_measurement_root_for_its_result(self.pass, node, root, input);
         result
             .content_block_size_for_aspect_ratio_minimum
@@ -3887,10 +3889,6 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
                     "MATH LAYOUT",
                     intrinsic_sizing::content_sizes_of_unbreakable_context(self.pass, &scope(), constraints),
                 ),
-                formatting_context::FormattingContextType::RubyColumn => (
-                    "RUBY COLUMN",
-                    intrinsic_sizing::content_sizes_of_unbreakable_context(self.pass, &scope(), constraints),
-                ),
             }
         };
         if !sizes.dependencies.block_size {
@@ -3954,7 +3952,12 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
             formatting_context::lay_out_shape_for_its_result(self.pass, shape)
         } else {
             let _trace = self.pass.layout_trace().intrinsic_size_miss(node, kind);
-            self.measure_block_size_with_normal_layout(node, inline_size, constraints)
+            self.measure_block_size_with_normal_layout(
+                node,
+                inline_size,
+                constraints,
+                ContentBlockSizeMeasurement::SizeOnly,
+            )
         };
         let value = clamp_to_max_dimension_value(result.automatic_content_block_size);
         self.max_content_block_size_cache_put(
@@ -4004,7 +4007,15 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         let shape = self
             .child_run_shapes
             .and_then(|child_run_shapes| child_run_shapes.child_run_shape_at(node, inline_size, constraints))
-            .unwrap_or_else(|| self.normal_layout_measurement_shape(node, inline_size, None, constraints));
+            .unwrap_or_else(|| {
+                self.normal_layout_measurement_shape(
+                    node,
+                    inline_size,
+                    None,
+                    constraints,
+                    ContentBlockSizeMeasurement::SizeOnly,
+                )
+            });
         (!formatting_context::shape_would_reuse_stored_run(&self.pass, &shape)).then_some(shape)
     }
 
@@ -4014,6 +4025,7 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         inline_size: CssPixels,
         block_size: Option<CssPixels>,
         constraints: ContainingBlockConstraints,
+        measurement: ContentBlockSizeMeasurement,
     ) -> formatting_context::ChildRunShape {
         let mut root = used_values::cells_before_sizing(&self.pass, node, constraints);
         root.has_definite_block_size = block_size.is_some();
@@ -4029,11 +4041,26 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
             constraints,
             ParticipationInParentFormattingContext::Root,
         );
-        input.sizing.root_is_measured_for_its_content_block_size = block_size.is_none()
-            && matches!(
-                formatting_context::independent_formatting_context_type(node, &self.pass),
+        // A root that passes on its containing block's percentage basis may need to lay out
+        // its descendants to discover a dependency of the measurement on that basis.
+        input.sizing.content_block_size_measurement =
+            match formatting_context::independent_formatting_context_type(node, &self.pass) {
                 formatting_context::FormattingContextType::Flex | formatting_context::FormattingContextType::Grid
-            );
+                    if block_size.is_none() =>
+                {
+                    Some(
+                        if self.facts(node).document_in_quirks_mode()
+                            || self.passes_percentage_block_size_through_to_children(node)
+                        {
+                            ContentBlockSizeMeasurement::WithLayout
+                        } else {
+                            measurement
+                        },
+                    )
+                }
+
+                _ => None,
+            };
         formatting_context::ChildRunShape::of_measurement_root(&self.pass, node, root, input)
     }
 
@@ -4056,7 +4083,12 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         {
             return None;
         }
-        let result = self.measure_block_size_with_normal_layout(node, inline_size, constraints);
+        let result = self.measure_block_size_with_normal_layout(
+            node,
+            inline_size,
+            constraints,
+            ContentBlockSizeMeasurement::WithLayout,
+        );
         Some((
             result.baselines.derive(),
             natural_block_size.unwrap_or(result.automatic_content_block_size),
@@ -4068,10 +4100,11 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         node: Node,
         inline_size: CssPixels,
         constraints: ContainingBlockConstraints,
+        measurement: ContentBlockSizeMeasurement,
     ) -> formatting_context::ChildLayoutResult {
         formatting_context::lay_out_shape_for_its_result(
             self.pass,
-            self.normal_layout_measurement_shape(node, inline_size, None, constraints),
+            self.normal_layout_measurement_shape(node, inline_size, None, constraints, measurement),
         )
     }
 
@@ -4085,7 +4118,13 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
     ) -> (CssPixels, formatting_context::DerivedBaselines) {
         let result = formatting_context::lay_out_shape_for_its_result(
             self.pass,
-            self.normal_layout_measurement_shape(node, inline_size, block_size, constraints),
+            self.normal_layout_measurement_shape(
+                node,
+                inline_size,
+                block_size,
+                constraints,
+                ContentBlockSizeMeasurement::WithLayout,
+            ),
         );
         (result.automatic_content_block_size, result.baselines.derive())
     }
@@ -4099,7 +4138,13 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
     ) -> Option<CssPixels> {
         formatting_context::lay_out_shape_for_its_result(
             self.pass,
-            self.normal_layout_measurement_shape(node, inline_size, block_size, constraints),
+            self.normal_layout_measurement_shape(
+                node,
+                inline_size,
+                block_size,
+                constraints,
+                ContentBlockSizeMeasurement::WithLayout,
+            ),
         )
         .orthogonal_flow_baselines?
         .first

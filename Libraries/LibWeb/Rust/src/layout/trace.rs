@@ -316,7 +316,6 @@ impl<'a> LayoutTraceTarget<'a> {
                 FormattingContextType::Table => "table",
                 FormattingContextType::Svg => "svg",
                 FormattingContextType::Math => "math",
-                FormattingContextType::RubyColumn => "ruby-column",
                 FormattingContextType::ReplacedWithChildren => "replaced-with-children",
                 FormattingContextType::InternalReplaced => "internal-replaced",
                 FormattingContextType::FrameSet => "frameset",

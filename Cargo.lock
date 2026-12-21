@@ -2097,6 +2097,7 @@ dependencies = [
  "flapc",
  "iced-x86",
  "libc",
+ "libjs_abi",
  "libjs_runtime_macros",
 ]
 
@@ -2402,6 +2403,7 @@ dependencies = [
  "libgc_api",
  "libgfx_rust",
  "libipc_rust",
+ "libjs_abi",
  "libmedia_rust",
  "libmediaclient_rust",
  "libtextcodec_rust",
@@ -3261,6 +3263,7 @@ dependencies = [
  "libhttp_rust",
  "libipc_rust",
  "liburl_rust",
+ "libwebcommon_rust",
  "libwebsocket_rust",
  "rustc-demangle",
  "serde_json",

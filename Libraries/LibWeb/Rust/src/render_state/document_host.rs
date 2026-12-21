@@ -14,12 +14,10 @@ use super::{
     ArenaChange, ArenaFacts, ChangeQueue, EngineFacts, ForcedRead, Landing, Moves, NoFrameInFlight, Owed, RenderState,
     RenderWait, RowWrite, StateFacts, on_render_side, post_to_render_side,
 };
-use crate::cow_map::CowSet;
 use crate::css::style::rule_writes::{PublishedRules, RuleWrite};
 use crate::css::style::style_job::{SealedStyleInputs, StyleJobAnswer};
 use crate::css::style::tree::StyleNodeID;
 use crate::css::transition::HoverTransitions;
-use crate::layout::node_data::NodeSlotId;
 use crate::layout::row_reads::{MeasuredOverflow, RowIdentities, RowSnapshot, RowStyles};
 use crate::layout::tree_update_marks::{LayoutTreeUpdateMarkWrite, LayoutTreeUpdateMarks};
 use crate::layout::{FlownRound, HostTables, RowsVersion};
@@ -1501,18 +1499,14 @@ impl DocumentHost {
         ))
     }
 
-    /// Answers `read` from the rows as of every write the host made, as [`Self::read_rows`] does, handing it the text
-    /// rows that do not yet carry the text they render.
-    pub(crate) fn read_rows_with_rendered_text<R>(
+    /// Reads the snapshot and its paint data as of every write the host made, without measuring overflow.
+    pub(crate) fn read_rows_with_snapshot<R>(
         &self,
         wait: impl RenderWait,
-        read: impl FnOnce(&PaintSource<'_>, &CowSet<NodeSlotId>) -> R,
+        read: impl FnOnce(&RowSnapshot, &PaintSource<'_>) -> R,
     ) -> R {
         let rows = self.rows_as_of_writes(wait, MeasuredOverflow::None);
-        read(
-            &PaintSource::over_rows(&rows.paintable, &self.absolute_rects),
-            rows.text_awaiting_render(),
-        )
+        read(&rows, &PaintSource::over_rows(&rows.paintable, &self.absolute_rects))
     }
 
     /// The rows as of every write the host made: the ones the host has where it knows they still read as the arena,
@@ -2020,6 +2014,19 @@ mod tests {
         host.ask(ScriptForcedRead::for_test(), |_| ());
         assert_eq!(host.known_layout_up_to_date_unless_built(), Some(true));
         (host, viewport)
+    }
+
+    #[test]
+    fn assigning_a_first_identity_clears_old_marks_without_rebinding_rows() {
+        let (host, _) = host_with_fresh_layout();
+        let id = StyleNodeID::element(5);
+        host.write_marks(LayoutTreeUpdateMarkWrite::Merge(id, true, 0));
+        assert!(host.read_marks(|marks| marks.needs(id)));
+
+        crate::layout::layout_changes::style_node_changed(&host, None, Some(id), &[]);
+        assert!(!host.read_marks(|marks| marks.needs(id)));
+        assert!(host.changes.is_empty());
+        assert_eq!(host.known_layout_up_to_date_unless_built(), Some(true));
     }
 
     #[test]

@@ -401,6 +401,8 @@ pub struct RecordsContext<'c, 't> {
     pattern_depth: u8,
     pattern_budget: Option<&'c NestedPatternBudget>,
     pub frame: &'c ReplayFrame<'c>,
+    /// The part of each scrollbar to draw, or none for all of it.
+    pub scrollbar_part: Option<ScrollbarPart>,
 }
 
 impl<'c, 't> RecordsContext<'c, 't> {
@@ -411,6 +413,7 @@ impl<'c, 't> RecordsContext<'c, 't> {
             pattern_depth: 0,
             pattern_budget: None,
             frame,
+            scrollbar_part: None,
         }
     }
 }
@@ -462,25 +465,58 @@ pub fn thumb_rect_kept_inside_track(mut thumb_rect: IntRect, track_rect: IntRect
     thumb_rect
 }
 
-/// A scrollbar at the geometry the frame presents it with, in the colors given.
-fn presented_scrollbar_with_colors(
-    gutter_rect: FloatRect,
-    thumb_rect: FloatRect,
-    expansion: f32,
-    opacity: f32,
-    thumb_color: Color,
-    thumb_outline_color: Color,
-    track_color: Color,
+/// A part of a scrollbar. The layer of a scrollbar shows each from a surface of its own, so that a thumb that moves
+/// along its track is painted into neither again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ScrollbarPart {
+    Gutter,
+    Thumb,
+}
+
+/// The scrollbar a command paints, as the frame presents it: at the geometry the frame shows it with, or where the
+/// frame does not show it, at the geometry recorded, with its thumb where `scroll_offsets` put it.
+pub(crate) fn scrollbar_presented_by_frame(
+    scrollbars: &[ScrollbarShownByFrame],
+    scroll_offsets: &[FloatPoint],
+    command: &PaintScrollBar,
 ) -> PresentedScrollbar {
-    let track_alpha_faded_in_by_expansion = (f32::from(track_color.alpha()) * expansion).round();
-    PresentedScrollbar {
-        gutter_rect,
-        thumb_rect,
-        thumb_color,
-        thumb_outline_color,
-        track_color: track_color.with_alpha(track_alpha_faded_in_by_expansion as u8),
-        opacity,
+    if let Some(scrollbar) = scrollbar_shown_by_frame(scrollbars, command) {
+        let track_alpha_faded_in_by_expansion = (f32::from(command.track_color.alpha()) * scrollbar.expansion).round();
+        return PresentedScrollbar {
+            gutter_rect: scrollbar.gutter_rect,
+            thumb_rect: scrollbar.thumb_rect,
+            thumb_color: command.thumb_color,
+            thumb_outline_color: command.thumb_outline_color,
+            track_color: command.track_color.with_alpha(track_alpha_faded_in_by_expansion as u8),
+            opacity: scrollbar.opacity,
+        };
     }
+    let scroll_offset_in_device_pixels = device_offset_for_index(scroll_offsets, command.scroll_node_index);
+    let mut thumb_rect = command.thumb_rect;
+    if command.vertical {
+        let thumb_shift = (-f64::from(scroll_offset_in_device_pixels.y) * command.scroll_size) as i32;
+        thumb_rect.y = thumb_rect.y.saturating_add(thumb_shift);
+    } else {
+        let thumb_shift = (-f64::from(scroll_offset_in_device_pixels.x) * command.scroll_size) as i32;
+        thumb_rect.x = thumb_rect.x.saturating_add(thumb_shift);
+    }
+    PresentedScrollbar {
+        gutter_rect: command.gutter_rect.to_float(),
+        thumb_rect: thumb_rect_kept_inside_track(thumb_rect, command.track_rect, command.vertical).to_float(),
+        thumb_color: command.thumb_color,
+        thumb_outline_color: command.thumb_outline_color,
+        track_color: command.track_color,
+        opacity: 1.0,
+    }
+}
+
+/// The scrollbar with nothing to paint but `part`.
+fn only_part_of_scrollbar(mut scrollbar: PresentedScrollbar, part: ScrollbarPart) -> PresentedScrollbar {
+    match part {
+        ScrollbarPart::Gutter => scrollbar.thumb_rect = FloatRect::default(),
+        ScrollbarPart::Thumb => scrollbar.track_color = scrollbar.track_color.with_alpha(0),
+    }
+    scrollbar
 }
 
 fn tile_raster_cache_key(tile_records: &[u8], tile_size: IntSize, raster_scale: i32) -> u64 {
@@ -802,44 +838,13 @@ fn play_record_resolving_frame_state<'t, Painter: ReplayPainter + ?Sized>(
             }
         }
         DisplayListCommandType::PaintScrollBar => {
-            let mut command = read_command::<PaintScrollBar>(payload);
-            let shown_by_frame = scrollbar_shown_by_frame(context.frame.scrollbars, &command);
-            let scrollbar = match shown_by_frame {
-                Some(scrollbar) => presented_scrollbar_with_colors(
-                    scrollbar.gutter_rect,
-                    scrollbar.thumb_rect,
-                    scrollbar.expansion,
-                    scrollbar.opacity,
-                    command.thumb_color,
-                    command.thumb_outline_color,
-                    command.track_color,
-                ),
-                None => {
-                    let scroll_offset_in_device_pixels =
-                        device_offset_for_index(context.frame.scroll_offsets, command.scroll_node_index);
-                    if command.vertical {
-                        let thumb_shift = (-f64::from(scroll_offset_in_device_pixels.y) * command.scroll_size) as i32;
-                        command.thumb_rect.y = command.thumb_rect.y.saturating_add(thumb_shift);
-                    } else {
-                        let thumb_shift = (-f64::from(scroll_offset_in_device_pixels.x) * command.scroll_size) as i32;
-                        command.thumb_rect.x = command.thumb_rect.x.saturating_add(thumb_shift);
-                    }
-                    PresentedScrollbar {
-                        gutter_rect: command.gutter_rect.to_float(),
-                        thumb_rect: thumb_rect_kept_inside_track(
-                            command.thumb_rect,
-                            command.track_rect,
-                            command.vertical,
-                        )
-                        .to_float(),
-                        thumb_color: command.thumb_color,
-                        thumb_outline_color: command.thumb_outline_color,
-                        track_color: command.track_color,
-                        opacity: 1.0,
-                    }
-                }
-            };
-            canvas.painter.paint_scrollbar(&scrollbar);
+            let command = read_command::<PaintScrollBar>(payload);
+            let scrollbar =
+                scrollbar_presented_by_frame(context.frame.scrollbars, context.frame.scroll_offsets, &command);
+            canvas.painter.paint_scrollbar(&match context.scrollbar_part {
+                Some(part) => only_part_of_scrollbar(scrollbar, part),
+                None => scrollbar,
+            });
         }
         DisplayListCommandType::DrawCompositedContext => {
             let command = read_command::<DrawCompositedContext>(payload);
@@ -1115,6 +1120,8 @@ pub struct ReplaySelection<'a> {
     pub records_are_of_one_plane: bool,
     /// Whether nothing applies the effects and clips the replay leaves to the compositor, so that they cull nothing.
     pub composites_nothing_left_out: bool,
+    /// The part of each scrollbar the replay draws, or none for all of it.
+    pub scrollbar_part: Option<ScrollbarPart>,
     /// The effect geometry of the list for the replays of one frame that share the scroll offsets and the raster root
     /// of this one, which the first of them to need it works out for them all.
     pub effect_geometry_shared_among_replays: Option<&'a EffectGeometrySharedAmongReplays>,
@@ -1646,6 +1653,7 @@ impl<Painter: ReplayPainter + ?Sized> ReplayDriver<'_, Painter> {
                                     pattern_depth: 0,
                                     pattern_budget: None,
                                     frame: self.frame,
+                                    scrollbar_part: self.selection.scrollbar_part,
                                 };
                                 replay_records(content, &records_context, &mut self.canvas);
                             }
@@ -1831,6 +1839,7 @@ impl<Painter: ReplayPainter + ?Sized> ReplayDriver<'_, Painter> {
             pattern_depth: 0,
             pattern_budget: None,
             frame: self.frame,
+            scrollbar_part: self.selection.scrollbar_part,
         };
         Painter::execute_run(&mut self.canvas, run_index, records, &records_context);
     }
@@ -2638,6 +2647,7 @@ mod tests {
                 pattern_depth: 0,
                 pattern_budget: None,
                 frame: &frame,
+                scrollbar_part: None,
             },
             &mut ReplayCanvas::new(painter, start),
         );

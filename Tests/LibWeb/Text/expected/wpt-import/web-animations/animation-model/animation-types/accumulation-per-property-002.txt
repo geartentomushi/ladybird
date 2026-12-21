@@ -1,8 +1,8 @@
 Harness status: OK
 
-Found 387 tests
+Found 390 tests
 
-379 Pass
+382 Pass
 8 Fail
 Pass	Setup
 Pass	isolation (type: discrete) has testAccumulation function
@@ -187,6 +187,9 @@ Pass	quotes: ""“" "”" "‘" "’"" onto ""‘" "’" "“" "”""
 Pass	resize (type: discrete) has testAccumulation function
 Pass	resize: "horizontal" onto "both"
 Pass	resize: "both" onto "horizontal"
+Pass	ruby-align (type: discrete) has testAccumulation function
+Pass	ruby-align: "center" onto "start"
+Pass	ruby-align: "start" onto "center"
 Pass	ruby-position (type: discrete) has testAccumulation function
 Pass	ruby-position: "over" onto "under"
 Pass	ruby-position: "under" onto "over"

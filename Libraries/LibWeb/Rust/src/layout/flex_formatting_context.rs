@@ -739,7 +739,8 @@ impl<'pass> FlexFormattingContext<'pass> {
                 .as_ref()
                 .unwrap()
                 .sizing
-                .root_is_measured_for_its_content_block_size
+                .content_block_size_measurement
+                .is_some()
             && !self
                 .available_space_for_items
                 .unwrap()
@@ -2847,18 +2848,15 @@ impl<'pass> FlexFormattingContext<'pass> {
         }
         // Otherwise, for each flex line:
         for line_index in 0..self.flex_lines.len() {
-            // FIXME: 1. Collect all the flex items whose inline-axis is parallel to the main-axis, whose align-self is baseline,
-            //           and whose cross-axis margins are both non-auto. Find the largest of the distances between each item’s baseline
-            //           and its hypothetical outer cross-start edge, and the largest of the distances between each item’s baseline
-            //           and its hypothetical outer cross-end edge, and sum these two values.
-
+            // 1. Collect all the flex items whose inline-axis is parallel to the main-axis, whose align-self is
+            //    baseline, and whose cross-axis margins are both non-auto. Find the largest of the distances between
+            //    each item’s baseline and its hypothetical outer cross-start edge, and the largest of the distances
+            //    between each item’s baseline and its hypothetical outer cross-end edge, and sum these two values.
+            // NB: Items aligned by their first and by their last baseline make separate baseline-sharing groups, so each
+            //     group sums its own distances.
+            let (baseline_extent, largest) = self.baseline_extent_and_largest_uncollected_size(line_index);
             // 2. Among all the items not collected by the previous step, find the largest outer hypothetical cross size.
-            let largest = self.flex_lines[line_index]
-                .items
-                .iter()
-                .map(|index| self.flex_items[index].hypothetical_cross_size_with_margins())
-                .max()
-                .unwrap_or_default();
+            let largest = largest.max(baseline_extent);
             // 3. The used cross-size of the flex line is the largest of the numbers found in the previous two steps and zero.
             self.flex_lines[line_index].cross_size = largest.max(CssPixels::default());
         }
@@ -2876,7 +2874,8 @@ impl<'pass> FlexFormattingContext<'pass> {
                 .as_ref()
                 .unwrap()
                 .sizing
-                .root_is_measured_for_its_content_block_size
+                .content_block_size_measurement
+                .is_some()
         {
             let (min, min_property) = self.container_computed_cross_min_size();
             let cross_min = if crate::layout::sizing_context::is_plain_auto(min) {
@@ -3407,6 +3406,93 @@ impl<'pass> FlexFormattingContext<'pass> {
 
     // https://drafts.csswg.org/css-align-3/#synthesize-baseline
     // NB: An item in another writing mode has no baseline in this container's axis, so it synthesizes one.
+    /// The sum of the largest distances from the baselines of the line's baseline-aligned items to their hypothetical
+    /// outer cross-start and cross-end edges, largest across the baseline-sharing groups, with the largest outer
+    /// hypothetical cross size of the line's other items.
+    fn baseline_extent_and_largest_uncollected_size(&self, line_index: usize) -> (CssPixels, CssPixels) {
+        // NB: A negative margin can make a distance negative, so each group's maxima start from its first item.
+        let mut collected: [Option<(CssPixels, CssPixels)>; 2] = [None, None];
+        let mut largest = CssPixels::default();
+        for index in self.flex_lines[line_index].items.iter() {
+            let outer = self.flex_items[index].hypothetical_cross_size_with_margins();
+            let Some(baseline) = self.measured_baseline_from_cross_start(index) else {
+                largest = largest.max(outer);
+                continue;
+            };
+            let group = &mut collected[usize::from(self.item_aligns_by_last_baseline(index))];
+            let after = outer - baseline;
+            *group = Some(group.map_or((baseline, after), |(before_max, after_max)| {
+                (before_max.max(baseline), after_max.max(after))
+            }));
+        }
+        let extent = collected
+            .iter()
+            .flatten()
+            .map(|(before, after)| *before + *after)
+            .max()
+            .unwrap_or_default()
+            .max(CssPixels::default());
+        (extent, largest)
+    }
+
+    /// The distance from the item's hypothetical outer cross-start edge to its baseline, as the item lays out at its
+    /// used main size, for the items whose baselines size the line: those with a horizontal inline axis that
+    /// participate in baseline alignment in a vertical cross axis.
+    fn measured_baseline_from_cross_start(&self, index: usize) -> Option<CssPixels> {
+        if self.cross_axis_is_horizontal()
+            || self.run.pass.frame.is_transposed()
+            || !self.item_participates_in_baseline_alignment(index)
+        {
+            return None;
+        }
+        // NB: The measurement lays the item out with an indefinite block size, which an item with a definite cross size
+        //     may lay out differently (a percentage block size inside it resolves only against the definite size), so
+        //     such an item sizes the line by its outer size.
+        if self.has_definite_cross_size(index) {
+            return None;
+        }
+        let item = &self.flex_items[index];
+        let mut metrics = self.flex_item_details[index].cells;
+        Self::size_item_cells_for_its_run(
+            &self.flex_item_details[index].inputs,
+            self.main_axis_is_horizontal(),
+            self.container_cells.content_inline_size(),
+            &mut metrics,
+            item.main_size,
+            Some(item.hypothetical_cross_size),
+        );
+        let collapsed = metrics.uses_collapsing_borders_model();
+        if self.item_baseline_is_synthesized(index) {
+            return Some(
+                metrics.margin_box_top(collapsed) + item.hypothetical_cross_size + metrics.border_box_bottom(collapsed),
+            );
+        }
+        let baseline_set = if self.item_aligns_by_last_baseline(index) {
+            formatting_context::BaselineSet::Last
+        } else {
+            formatting_context::BaselineSet::First
+        };
+        // NB: Where the measurement gives no baselines to go by, the item's laid-out baseline may still come from its
+        //     contents (a size-contained box keeps them), so it sizes the line by its outer size. So does an item the
+        //     measurement lays out at another block size than its hypothetical cross size (where a minimum size or an
+        //     aspect ratio sizes it), as its contents may then lay out differently.
+        let (content_baselines, measured_block_size) = self.sizing().content_baselines_at_inline_size(
+            item.box_,
+            item.main_size?,
+            self.item_containing_block_constraints(),
+        )?;
+        if measured_block_size != item.hypothetical_cross_size {
+            return None;
+        }
+        Some(formatting_context::box_baseline_with_content_baselines(
+            &self.run.pass,
+            item.box_,
+            &metrics,
+            baseline_set,
+            content_baselines,
+        ))
+    }
+
     fn item_baseline_is_synthesized(&self, index: usize) -> bool {
         if self.run.pass.frame.is_transposed() {
             // NB: An item has a baseline across its block axis, so only in the cross axis that its block axis runs
@@ -4200,12 +4286,7 @@ impl<'pass> FlexFormattingContext<'pass> {
             )
     }
 
-    fn calculate_cross_content_contribution(
-        &self,
-        index: usize,
-        resolve_percentage_min_max_sizes: bool,
-        max_content: bool,
-    ) -> CssPixels {
+    fn calculate_cross_content_contribution(&self, index: usize, max_content: bool) -> CssPixels {
         let cross_size_auto = self.should_treat_cross_size_as_auto(index)
             || self.cross_size_is_cyclic_percentage_of_aspect_ratio_item(index);
         let mut size = if cross_size_auto {
@@ -4233,15 +4314,12 @@ impl<'pass> FlexFormattingContext<'pass> {
             );
         }
         let min = self.computed_cross_min_size(index);
-        let max = self.computed_cross_max_size(index);
-        let clamp_min = if !min.is_auto() && (resolve_percentage_min_max_sizes || !min.contains_percentage()) {
+        let clamp_min = if !min.is_auto() {
             self.specified_cross_min_size(index)
         } else {
             CssPixels::default()
         };
-        let clamp_max = if !self.should_treat_max_size_as_none(index, true)
-            && (resolve_percentage_min_max_sizes || !max.contains_percentage())
-        {
+        let clamp_max = if !self.should_treat_max_size_as_none(index, true) {
             self.specified_cross_max_size(index)
         } else {
             CssPixels::from_raw(i32::MAX)
@@ -4313,7 +4391,7 @@ impl<'pass> FlexFormattingContext<'pass> {
     fn resolve_own_auto_block_size_from_max_content_main_size(&mut self) {
         let sizing = &self.layout_input.as_ref().unwrap().sizing;
         let resolution_space = self.own_automatic_block_size_resolution_space;
-        if resolution_space.is_none() && !sizing.root_is_measured_for_its_content_block_size {
+        if resolution_space.is_none() && sizing.content_block_size_measurement.is_none() {
             return;
         }
         if self.main_axis_is_horizontal() {
@@ -4350,7 +4428,7 @@ impl<'pass> FlexFormattingContext<'pass> {
     fn block_size_was_handed_over(&self) -> bool {
         let layout_input = self.layout_input.as_ref().unwrap();
         matches!(layout_input.available_space.inline_size, AvailableSize::Definite(_))
-            && !layout_input.sizing.root_is_measured_for_its_content_block_size
+            && layout_input.sizing.content_block_size_measurement.is_none()
     }
 
     /// Whether this run measures the content block size of a multi-line column container with an automatic block size.
@@ -4363,7 +4441,8 @@ impl<'pass> FlexFormattingContext<'pass> {
                 .as_ref()
                 .unwrap()
                 .sizing
-                .root_is_measured_for_its_content_block_size
+                .content_block_size_measurement
+                .is_some()
             && !matches!(
                 self.layout_input.as_ref().unwrap().available_space.block_size,
                 AvailableSize::Definite(_)
@@ -4444,7 +4523,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         let sizing = &self.layout_input.as_ref().unwrap().sizing;
         if let Some(resolution_space) = self.own_automatic_block_size_resolution_space {
             self.resolve_own_auto_block_size(self.automatic_block_size_from_line_cross_sizes(), resolution_space);
-        } else if sizing.root_is_measured_for_its_content_block_size {
+        } else if sizing.content_block_size_measurement.is_some() {
             self.set_container_cross_size(self.automatic_block_size_from_line_cross_sizes());
         }
     }
@@ -4576,47 +4655,29 @@ impl<'pass> FlexFormattingContext<'pass> {
     }
 
     // https://drafts.csswg.org/css-flexbox-1/#intrinsic-cross-sizes
-    fn calculate_intrinsic_cross_size_of_flex_container(&mut self) -> CssPixels {
+    fn calculate_intrinsic_cross_size_of_flex_container(&self) -> CssPixels {
         let min_content = self.available_space_for_items.unwrap().cross == AvailableSize::MinContent;
-        // The min-content/max-content cross size of a single-line flex container
-        // is the largest min-content contribution/max-content contribution (respectively) of its flex items.
-        if self.is_single_line() {
-            let calculate_largest = |context: &Self, resolve_percentages: bool| {
-                (0..context.flex_items.len())
-                    .map(|index| context.calculate_cross_content_contribution(index, resolve_percentages, !min_content))
-                    .max()
-                    .unwrap_or_default()
-            };
-            let first = calculate_largest(self, false);
-            self.set_container_cross_size(first);
-            return calculate_largest(self, true);
+        // A single line and a multi-line column under a min-content constraint both take
+        // the largest contribution. Percentage min/max sizes use the available space and
+        // percentage bases already assigned to the items, so we need only one pass.
+        if self.is_single_line() || (!self.is_row_layout() && min_content) {
+            let largest = (0..self.flex_items.len())
+                .map(|index| self.calculate_cross_content_contribution(index, !min_content))
+                .max()
+                .unwrap_or_default();
+            // NB: Baseline-aligned items also need room for the offsets that align their baselines, as in layout.
+            if self.is_single_line() {
+                let baseline_extent = if self.flex_lines.is_empty() {
+                    CssPixels::default()
+                } else {
+                    self.baseline_extent_and_largest_uncollected_size(0).0
+                };
+                return largest.max(baseline_extent);
+            }
+            return largest;
         }
-        // row multi-line flex container cross-size
 
-        // The min-content/max-content cross size is the sum of the flex line cross sizes resulting from
-        // sizing the flex container under a cross-axis min-content constraint/max-content constraint (respectively).
-
-        // NOTE: We fall through to the ad-hoc section below.
-        if !self.is_row_layout() && min_content {
-            // column multi-line flex container cross-size
-
-            // The min-content cross size is the largest min-content contribution among all of its flex items.
-            let calculate_largest = |context: &Self, resolve_percentages: bool| {
-                (0..context.flex_items.len())
-                    .map(|index| context.calculate_cross_content_contribution(index, resolve_percentages, false))
-                    .max()
-                    .unwrap_or_default()
-            };
-            let first = calculate_largest(self, false);
-            self.set_container_cross_size(first);
-            return calculate_largest(self, true);
-        }
-        // The max-content cross size is the sum of the flex line cross sizes resulting from
-        // sizing the flex container under a cross-axis max-content constraint,
-        // using the largest max-content cross-size contribution among the flex items
-        // as the available space in the cross axis for each of the flex items during layout.
-
-        // NOTE: We fall through to the ad-hoc section below.
+        // Otherwise sum the flex line cross sizes, including the gaps between lines.
         let mut sum = self
             .flex_lines
             .iter()
@@ -4668,19 +4729,33 @@ impl<'pass> FlexFormattingContext<'pass> {
             )
         };
         self.generate_items(constraints);
-        let mut context_under_max_content = self.clone();
-        let min = self.content_inline_size_of_generated_items(layout_input_under(AvailableSize::MinContent));
-        let max = context_under_max_content
-            .content_inline_size_of_generated_items(layout_input_under(AvailableSize::MaxContent));
+        let min_input = layout_input_under(AvailableSize::MinContent);
+        let max_input = layout_input_under(AvailableSize::MaxContent);
+        // Whether an item needs its flexed main size depends on the item and the container's
+        // main axis. The two measurements of the cross axis can share that decision.
+        let needs_main_sizes = self.main_axis_is_horizontal()
+            || (0..self.flex_items.len()).any(|index| self.cross_content_contribution_observes_used_main_size(index));
+        // Flexing changes the items. When we only read their cross-size contributions, keep
+        // the same items for max-content and just give them the new available space.
+        let min = if needs_main_sizes {
+            self.clone().content_inline_size_after_flexing(min_input)
+        } else {
+            self.take_layout_input(min_input);
+            self.calculate_intrinsic_cross_size_of_flex_container()
+        };
+        let max = if needs_main_sizes || !self.is_single_line() {
+            self.content_inline_size_after_flexing(max_input)
+        } else {
+            self.take_layout_input(max_input);
+            self.calculate_intrinsic_cross_size_of_flex_container()
+        };
         sizing_context::ContentSizes { min, max }
     }
 
-    fn content_inline_size_of_generated_items(&mut self, layout_input: LayoutInput) -> CssPixels {
+    fn content_inline_size_after_flexing(&mut self, layout_input: LayoutInput) -> CssPixels {
         self.take_layout_input(layout_input.clone());
         if self.main_axis_is_horizontal() {
-            self.determine_flex_base_sizes_and_hypothetical_main_sizes();
-            self.collect_flex_items_into_flex_lines();
-            self.resolve_flexible_lengths();
+            self.flex_items_for_intrinsic_inline_size();
             return self.calculate_intrinsic_main_size_of_flex_container();
         }
         if !self.is_single_line() && layout_input.available_space.inline_size == AvailableSize::MaxContent {
@@ -4692,16 +4767,14 @@ impl<'pass> FlexFormattingContext<'pass> {
                 .any(|index| self.flex_item_details[index].inputs.preferred_aspect_ratio.is_some())
             {
                 let widest = (0..self.flex_items.len())
-                    .map(|index| self.calculate_cross_content_contribution(index, true, true))
+                    .map(|index| self.calculate_cross_content_contribution(index, true))
                     .max()
                     .unwrap_or_default();
                 let mut space = layout_input.available_space;
                 space.inline_size = AvailableSize::Definite(widest);
                 self.determine_available_space_for_items(space);
             }
-            self.determine_flex_base_sizes_and_hypothetical_main_sizes();
-            self.collect_flex_items_into_flex_lines();
-            self.resolve_flexible_lengths();
+            self.flex_items_for_intrinsic_inline_size();
             for index in 0..self.flex_items.len() {
                 self.determine_hypothetical_cross_size_of_item(index);
             }
@@ -4709,17 +4782,15 @@ impl<'pass> FlexFormattingContext<'pass> {
             self.handle_align_content_stretch();
             return self.calculate_intrinsic_cross_size_of_flex_container();
         }
-        if (0..self.flex_items.len()).any(|index| self.cross_content_contribution_observes_used_main_size(index)) {
-            self.determine_flex_base_sizes_and_hypothetical_main_sizes();
-            self.collect_flex_items_into_flex_lines();
-            self.resolve_flexible_lengths();
-        }
+        self.flex_items_for_intrinsic_inline_size();
         self.calculate_intrinsic_cross_size_of_flex_container()
     }
 
-    fn prepare_items(&mut self, layout_input: LayoutInput) {
-        self.generate_items_and_determine_available_space(layout_input);
+    fn flex_items_for_intrinsic_inline_size(&mut self) {
+        self.determine_main_size_of_container();
         self.determine_flex_base_sizes_and_hypothetical_main_sizes();
+        self.collect_flex_items_into_flex_lines();
+        self.resolve_flexible_lengths();
     }
 
     fn generate_items_and_determine_available_space(&mut self, layout_input: LayoutInput) {
@@ -4751,7 +4822,7 @@ impl<'pass> FlexFormattingContext<'pass> {
         self.determine_available_space_for_items(layout_input.available_space);
     }
 
-    fn determine_flex_base_sizes_and_hypothetical_main_sizes(&mut self) {
+    fn determine_main_size_of_container(&mut self) {
         // https://drafts.csswg.org/css-flexbox-1/#definite-sizes
         // 3. If a single-line flex container has a definite cross size,
         //    the automatic preferred outer cross size of any stretched flex items is the flex container’s inner cross size
@@ -4783,7 +4854,9 @@ impl<'pass> FlexFormattingContext<'pass> {
         // Determine the main size of the flex container using the rules of the formatting context in which it participates.
         // NOTE: The automatic block size of a block-level flex container is its max-content size.
         self.resolve_own_auto_block_size_from_max_content_main_size();
+    }
 
+    fn determine_flex_base_sizes_and_hypothetical_main_sizes(&mut self) {
         // 3. Determine the flex base size and hypothetical main size of each item
         // NB: An item's automatic minimum size is never more than its specified size suggestion, so it can't raise a
         //     flex base size that's at least that suggestion. A flex-basis smaller than the item's width or height,
@@ -4843,14 +4916,33 @@ impl<'pass> FlexFormattingContext<'pass> {
         layout_input: LayoutInput,
         own_automatic_block_size_resolution_space: Option<AvailableSpace>,
     ) {
+        let measure_only =
+            layout_input.sizing.content_block_size_measurement == Some(geometry::ContentBlockSizeMeasurement::SizeOnly);
         self.own_automatic_block_size_resolution_space = own_automatic_block_size_resolution_space;
-        self.prepare_items(layout_input);
+        self.generate_items_and_determine_available_space(layout_input);
+        self.determine_main_size_of_container();
+
+        // A single-line column has its measured block size already, unless the content can
+        // grow a block size transferred through an aspect ratio.
+        if measure_only
+            && !self.main_axis_is_horizontal()
+            && self.is_single_line()
+            && !self.facts(self.run.box_).has_preferred_aspect_ratio()
+        {
+            return;
+        }
+        self.determine_flex_base_sizes_and_hypothetical_main_sizes();
 
         // 5. Collect flex items into flex lines:
         // After this step no additional items are to be added to flex_lines or any of its items!
         self.collect_flex_items_into_flex_lines();
         self.resolve_own_auto_block_size_from_largest_line();
         self.grow_block_size_transferred_through_aspect_ratio_to_content();
+        // A wrapping column needs its lines, but flexing the items on those lines cannot
+        // change its measured block size.
+        if measure_only && !self.main_axis_is_horizontal() {
+            return;
+        }
         // 6. Resolve the flexible lengths
         self.resolve_flexible_lengths();
         self.cap_scrollbar_gutters_after_flexing();
@@ -4865,6 +4957,11 @@ impl<'pass> FlexFormattingContext<'pass> {
         self.calculate_cross_size_of_each_flex_line();
         // 9. Handle 'align-content: stretch'.
         self.handle_align_content_stretch();
+        // Steps 11 to 14 size and position the items within the lines whose sizes we already know.
+        if measure_only {
+            self.resolve_own_auto_block_size_from_line_cross_sizes();
+            return;
+        }
         // 10. Collapse visibility:collapse items.
         // FIXME: This
 

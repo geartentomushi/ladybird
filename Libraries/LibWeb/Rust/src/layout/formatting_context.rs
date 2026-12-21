@@ -722,7 +722,6 @@ pub(crate) fn lay_out_pending_abspos_children(
 #[derive(Clone)]
 pub(crate) struct PlacedChild {
     pub(crate) geometry: fragment_tree::FragmentGeometry,
-    pub(super) ruby_annotation_bounds: Option<ruby_formatting_context::AnnotationBounds>,
     pub(super) spanner_containing_block: Option<Node>,
     /// What the parent decided about the child before placing it, which placing it adds the placement to.
     pub(crate) facts_decided_by_parent: run_state::FactsDecidedByParent,
@@ -744,7 +743,6 @@ impl PlacedChild {
     pub(crate) fn new(geometry: fragment_tree::FragmentGeometry) -> Self {
         Self {
             geometry,
-            ruby_annotation_bounds: None,
             spanner_containing_block: None,
             facts_decided_by_parent: run_state::FactsDecidedByParent::default(),
             offset_from_relatively_positioned_inline_ancestors: FfiCssPixelPoint::default(),
@@ -758,15 +756,13 @@ impl PlacedChild {
     /// A child laid out as `layout` shows it, with the lines its run laid out in it, before its parent decided anything
     /// about it.
     pub(crate) fn of_layout(layout: &ChildLayout) -> Self {
-        let mut placed = Self::new(fragment_tree::FragmentGeometry {
+        Self::new(fragment_tree::FragmentGeometry {
             cells: layout.cells(),
             line_data: match layout {
                 ChildLayout::SizedInParentRun { .. } => None,
                 ChildLayout::Laid(layout) => layout.line_data().cloned(),
             },
-        });
-        placed.ruby_annotation_bounds = layout.result().and_then(|result| result.ruby_annotation_bounds);
-        placed
+        })
     }
 
     /// A box that `run` lays out in `cells`, which hold it in the run's frame, with `lines`, before its parent decided
@@ -1982,7 +1978,6 @@ pub enum FormattingContextType {
     Table,
     Svg,
     Math,
-    RubyColumn,
     ReplacedWithChildren,
     InternalReplaced,
     FrameSet,
@@ -2010,7 +2005,6 @@ pub(crate) struct ChildLayoutResult {
     pub automatic_content_block_size: CssPixels,
     pub automatic_line_clamp_max_lines: Option<u32>,
     pub baselines: CachedBaselines,
-    pub(super) ruby_annotation_bounds: Option<ruby_formatting_context::AnnotationBounds>,
     /// For a table wrapper, the inline size its table box gives it.
     pub table_wrapper_content_inline_size: Option<CssPixels>,
     pub table_box_in_wrapper_border_box_block_size: Option<CssPixels>,
@@ -2461,12 +2455,6 @@ pub(crate) fn formatting_context_type_created_by_node_data(
         });
     }
     let display = style.map(|style| style.display());
-    if node_facts::node_is_ruby_column(data, style) {
-        return Some(FormattingContextType::RubyColumn);
-    }
-    if ruby_formatting_context::is_paired_annotation_level(data, style) {
-        return Some(FormattingContextType::RubyColumn);
-    }
     // NB: A flex or grid fieldset lays out its legend and anonymous content box in a block formatting context.
     //     Flex or grid layout applies only to the anonymous content box.
     if data.kind.get() == crate::layout::node_data::NodeKind::FieldSetBox
@@ -2614,7 +2602,6 @@ struct FormattingContextAlgorithms<'pass> {
     table: Option<table_formatting_context::TableFormattingContext<'pass>>,
     svg: Option<svg_formatting_context::SvgFormattingContext<'pass>>,
     math: Option<math_formatting_context::MathFormattingContext<'pass>>,
-    ruby_column: ruby_formatting_context::RubyColumnFormattingContext,
     replaced_with_children: replaced_with_children_formatting_context::ReplacedWithChildrenFormattingContext,
     internal_replaced: InternalReplacedFormattingContext,
     frameset: frameset_formatting_context::FrameSetFormattingContext,
@@ -2656,7 +2643,6 @@ impl<'pass> FormattingContextAlgorithms<'pass> {
                 run,
                 root_cells_in_own_frame,
             )),
-            FormattingContextType::RubyColumn => &mut self.ruby_column,
             FormattingContextType::ReplacedWithChildren => &mut self.replaced_with_children,
             FormattingContextType::InternalReplaced => &mut self.internal_replaced,
             FormattingContextType::FrameSet => &mut self.frameset,
@@ -2838,16 +2824,6 @@ fn apply_root_sizing_directives(
                 input.containing_block_constraints,
                 run_cache_may_reuse_this_run_at_other_available_inline_sizes,
             );
-            if let Some(inline_size) = input.sizing.ruby_justification_inline_size.get() {
-                debug_assert_eq!(fc_type, FormattingContextType::RubyColumn);
-                sized_root.cells.set_content_inline_size(inline_size);
-            }
-            if let Some(widths) = &input.sizing.ruby_annotation_column_widths {
-                debug_assert_eq!(fc_type, FormattingContextType::RubyColumn);
-                sized_root
-                    .cells
-                    .set_content_inline_size(ruby_formatting_context::total_column_width(widths));
-            }
             let body_input = body_input_with_inner_available_space(sized_root.cells, input);
             let inline_definite_space = AvailableSpace {
                 inline_size: AvailableSize::definite(sized_root.cells.content_inline_size()),
@@ -3923,7 +3899,7 @@ pub(super) fn empty_root_needs_no_formatting_context_algorithm(
         }
         FormattingContextType::Flex => {
             !float_flex_container_resolves_its_own_automatic_block_size(input)
-                && !input.sizing.root_is_measured_for_its_content_block_size
+                && input.sizing.content_block_size_measurement.is_none()
         }
         _ => false,
     }
@@ -4128,7 +4104,6 @@ fn result_in_parent_frame(
         }
         result.automatic_content_block_size = content_inline_size;
         result.baselines = CachedBaselines::default();
-        result.ruby_annotation_bounds = None;
         result.content_block_size_for_aspect_ratio_minimum = None;
         // NB: The block size of a table box in its parent's frame is its inline size in the frame of its wrapper.
         if result.table_box_in_wrapper_border_box_block_size.is_some() {

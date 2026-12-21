@@ -343,9 +343,6 @@ style_boundary! {
         release_starting_style => ReleaseStartingStyle { node: StyleNodeID };
         begin_style_record_view_epoch => BeginStyleRecordViewEpoch;
         end_style_record_view_epoch => EndStyleRecordViewEpoch;
-        set_element_scroll_state => SetElementScrollState {
-            node: StyleNodeID, stuck: u8, snapped: u8, scrollable: u8, scrolled: u8
-        };
         set_element_size_container_query_facts => SetElementSizeContainerQueryFacts {
             node: StyleNodeID, is_queried_container: bool, depends_on_size_container_query: bool
         };
@@ -355,9 +352,6 @@ style_boundary! {
         record_size_container_query_dependents => RecordSizeContainerQueryDependents { container: StyleNodeID };
         evaluate_size_containers_needing_evaluation_after_layout => @published
             EvaluateSizeContainersNeedingEvaluationAfterLayout;
-        set_counter_style_environment_identity => SetCounterStyleEnvironmentIdentity {
-            tree_scope: TreeScopeID, identity: u64
-        };
         set_held_style_record => SetHeldStyleRecord { node: StyleNodeID, record: HeldHostRecord }
             => engine.set_held_style_record(node, record.0);
         set_held_pseudo_style_record => SetHeldPseudoStyleRecord {
@@ -374,7 +368,11 @@ style_boundary! {
 
     // NB: The writes that only Rust makes, which the host has no entry for.
     rust_writes {
+        SetElementScrollState { node: StyleNodeID, stuck: u8, snapped: u8, scrollable: u8, scrolled: u8 } =>
+            engine.set_element_scroll_state(node, stuck, snapped, scrollable, scrolled);
         SetHtmlElementNamespace { namespace_atom: StyleAtomID } => engine.set_html_element_namespace(namespace_atom);
+        SetCounterStyleEnvironmentIdentity { tree_scope: TreeScopeID, identity: u64 } =>
+            engine.set_counter_style_environment_identity(tree_scope, identity);
         FinishSheetRulesReplacement { sheet: SheetID, declaration_block: u32 } =>
             engine.finish_sheet_rules_replacement(sheet, declaration_block);
         AttachSheet { sheet: SheetID, tree_scope: TreeScopeID, before_sheet: Option<SheetID> } =>
