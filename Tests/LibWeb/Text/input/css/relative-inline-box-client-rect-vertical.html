@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<style>
+    div { font: 20px/30px monospace; height: 200px; width: 200px; }
+    span { position: relative; inset-block-start: 20px; inset-inline-start: 10px; }
+</style>
+<div style="writing-mode: horizontal-tb"><b>x</b><span>a</span></div>
+<div style="writing-mode: vertical-rl"><b>x</b><span>a</span></div>
+<div style="writing-mode: vertical-lr"><b>x</b><span>a</span></div>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        for (const div of document.querySelectorAll("div")) {
+            const span = div.querySelector("span");
+            const offset = span.getBoundingClientRect();
+            span.style.position = "static";
+            const unpositioned = span.getBoundingClientRect();
+            span.style.position = "";
+            println(`${div.style.writingMode}: dx=${offset.x - unpositioned.x} dy=${offset.y - unpositioned.y}`);
+        }
+    });
+</script>

@@ -40,6 +40,11 @@ Status tags:
 - **Verification**: CapCut loaded 8/8 times on the parent commit and crashed 8/8 times on the reverted commit. All three sites loaded 8/8 times on the sync branch with the revert applied.
 - **Still needed**: Upstream has not changed or reverted the shared register code generation through [`b602bf0970`](https://github.com/LadybirdBrowser/ladybird/commit/b602bf0970e1a245a82ab153089bf2cf2644fe65). Its later codegen changes, such as recording binary operator destinations and emitting array literals in one place, were kept on top of the revert.
 
+### Fork sync follow-up — Move relatively positioned inline boxes the right way in `vertical-lr` *(Active)*
+- **Issue**: In `vertical-lr` text, `getBoundingClientRect()` reported a relatively positioned inline box (and ruby bases inside one) shifted the opposite way from where it was painted.
+- **Why it existed**: The inline box rectangles had the offset added before each line was mirrored into place, so the mirroring flipped the offset too.
+- **Fix**: Keep the offset apart for vertical text and add it once the rectangle is physical, as text fragments already do. Matches Chrome.
+
 ### [PR #300](https://github.com/geartentomushi/ladybird/pull/300) — Give form submissions priority over javascript: URL results *(Active)*
 - **Issue**: When a `javascript:` URL submitted a form and returned HTML, the frame could load that HTML before the form response.
 - **Why it existed**: Scheduling the form submission canceled queued `javascript:` URLs but missed the one already running.
