@@ -329,7 +329,7 @@ fn compile_rules_into(
     //               hold an implicit scope. Walking the whole sheet for each one makes a script that inserts many rules
     //               into a big sheet quadratic.
     let has_implicit_scope = match top_level_rule {
-        Some(rule) => crate::css::rule::read::rust_rule_has_implicit_scope(rule),
+        Some(rule) => crate::css::rule::read::rule_has_implicit_scope(rule),
         None => crate::css::rule::read::rule_list_has_implicit_scope(sheet.rules()),
     };
     if has_implicit_scope {

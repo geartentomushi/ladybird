@@ -1350,7 +1350,7 @@ Status tags:
 - **Issue**: Ruby annotations appeared beside the base text rather than above or below it.
 - **Why it existed**: The inline layout treated the bases and annotations as one sequence.
 - **Fix**: Pair horizontal ruby bases and readings in document order, including individual readings within an explicit annotation container, without counting intervening whitespace. Place annotations on the side selected by `ruby-position`. Share a wide spanning annotation’s excess width among its base columns and add justification opportunities at base boundaries so the bases align with their unannotated counterparts on a justified line.
-- **Sync follow-up**: Upstream now inlinifies the descendants of ruby boxes itself; the fork keeps that off in sideways writing modes, which its ruby layout does not support.
+- **Sync follow-up (trimmed)**: Upstream now inlinifies the descendants of ruby boxes itself, so the fork's own inlinification was dropped for upstream's. The fork only keeps it off in sideways writing modes, which its ruby layout does not support.
 
 ### [PR #283](https://github.com/geartentomushi/ladybird/pull/283) — Center text emphasis marks without letter spacing *(Active)*
 - **Issue**: Letter spacing shifted emphasis marks away from the centers of the characters they decorate.
