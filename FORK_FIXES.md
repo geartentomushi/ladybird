@@ -1534,6 +1534,11 @@ Status tags:
 
 ## Loading, Compatibility & Web APIs
 
+### [PR #356](https://github.com/geartentomushi/ladybird/pull/356) — Read stream bodies without recursing per chunk *(Active)*
+- **Issue**: Reading a stream body made of many small chunks, such as `new Response(stream).text()` on 40,000 empty chunks, crashed the page (WPT `/fetch/api/response/many-empty-chunks-crash.html`).
+- **Why it existed**: Reading all bytes went one level deeper on the stack for every chunk already queued. The spec warns about this, and the stack was always close to its limit; the Dec 21 upstream sync made each level slightly larger, which pushed it over.
+- **Fix**: Read the next chunk in a loop instead of recursing, so stack use no longer grows with the chunk count.
+
 ### [PR #306](https://github.com/geartentomushi/ladybird/pull/306) — Resolve empty password and federated credential lookups with null *(Active)*
 - **Issue**: Login pages such as Facebook and Instagram got an internal error when asking for saved credentials.
 - **Why it existed**: Ladybird treated password and federated credential lookups as unimplemented, even when no credentials were stored.
