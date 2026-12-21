@@ -214,6 +214,11 @@ Status tags:
 - **Upstream**: `1b1e4481f90` sends cancellation and the serialized reason to the worker, which aborts the fetch event's request.
 - **Retained behavior**: Forward cancellation to the worker after response headers arrive if its response body is still streaming.
 
+### Honor request abortion in Cache.add() and Cache.addAll() *(Active)*
+- **Issue**: Adding a request to a cache could fail with a TypeError if it was already aborted, or hang if it was aborted while receiving the response.
+- **Why it existed**: Cache.addAll() kept only the internal request, losing its AbortSignal. Shared cache storage now waits for the full response body before committing, so an abandoned download can leave the cache operation pending.
+- **Fix**: Keep the signal through body delivery, reject with AbortError, and stop the batch without storing a partial response.
+
 ### [PR #125](https://github.com/geartentomushi/ladybird/pull/125) — Preserve service worker navigation client IDs and CORS filtering *(Partially superseded)*
 - **Issue**: A service worker only saw a page's subresource requests. Navigating a page or iframe inside its scope (an offline page, an app shell, a redirect) never reached the worker's `fetch` handler.
 - **Why it existed**: The "handle fetch" step was only run for subresource requests. Also, the browser process refused any navigation response that the page's own process produced, because only the network was allowed to produce one.
