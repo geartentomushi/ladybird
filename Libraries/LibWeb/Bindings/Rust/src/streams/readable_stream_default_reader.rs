@@ -197,11 +197,13 @@ impl ReadableStreamDefaultReader {
             realm,
             reader,
             bytes: core::cell::RefCell::new(Vec::new()),
+            reading: Cell::new(false),
+            read_again: Cell::new(false),
             steps,
         });
 
         // 2. Perform ! ReadableStreamDefaultReaderRead(reader, readRequest).
-        readable_stream_default_reader_read(vm, reader, ReadRequest::ReadLoop(read_request));
+        ReadLoop::read(read_request, vm);
     }
 }
 
@@ -283,6 +285,10 @@ pub(crate) struct ReadLoop {
     reader: Ref<ReadableStreamDefaultReader>,
     #[gc(untraced)]
     bytes: core::cell::RefCell<Vec<u8>>,
+    /// Whether ReadableStreamDefaultReaderRead() is on the stack for this loop.
+    reading: Cell<bool>,
+    /// Whether the chunk steps asked to read again while reading was true.
+    read_again: Cell<bool>,
     steps: ReadAllBytesSteps,
 }
 
@@ -314,12 +320,29 @@ impl ReadLoop {
         // SAFETY: Appending the bytes to bytes neither runs script nor allocates a cell.
         unsafe { BufferSource::TypedArray(array).with_bytes(|bytes| this.bytes.borrow_mut().extend_from_slice(bytes)) };
 
-        // FIXME: As the spec suggests, implement this non-recursively - instead of directly. It is not too big of a
-        //        deal currently as we enqueue the entire blob buffer in one go, meaning that we only recurse a single
-        //        time. Once we begin queuing up more than one chunk at a time, we may run into stack overflow problems.
-        //
         // 3. Read-loop given reader, bytes, successSteps, and failureSteps.
-        readable_stream_default_reader_read(vm, this.reader, ReadRequest::ReadLoop(this));
+        Self::read(this, vm);
+    }
+
+    /// Performs ! ReadableStreamDefaultReaderRead(reader, readRequest) for this loop.
+    /// NB: The spec notes that read-loop's recursion can overflow the stack when chunks are already queued, since
+    ///     each read then runs the chunk steps synchronously. So a read from within the chunk steps only flags that
+    ///     the outermost read should read again.
+    fn read(this: Gc<EmbedderCell<Self>>, vm: &Vm) {
+        if this.reading.get() {
+            this.read_again.set(true);
+            return;
+        }
+
+        this.reading.set(true);
+        loop {
+            this.read_again.set(false);
+            readable_stream_default_reader_read(vm, this.reader, ReadRequest::ReadLoop(this));
+            if !this.read_again.get() {
+                break;
+            }
+        }
+        this.reading.set(false);
     }
 
     // close steps
