@@ -2,8 +2,8 @@ Harness status: OK
 
 Found 1780 tests
 
-1669 Pass
-111 Fail
+1676 Pass
+104 Fail
 Pass	idl_test setup
 Pass	idl_test validation
 Pass	Partial interface Document: original interface defined
