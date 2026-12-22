@@ -447,16 +447,28 @@ impl LineBoxData {
                 marker.inline_offset - previous.inline_offset
             });
         }
+        let takes_line_room = self.place_ruby_columns_for_bidi(&mut order);
         let mut offset = self.indent;
         if self.direction == direction::RTL {
             // Edges of collapsed whitespace can advance the line without emitting a fragment.
             offset += (self.inline_length - logical_end).max(CssPixels::default());
         }
+        let mut annotation_offset = None;
         for (visual_index, placement) in order.into_iter().enumerate() {
-            self.fragments[placement.index].inline_offset = offset + placement.left;
+            let at = if takes_line_room[visual_index] {
+                annotation_offset = None;
+                offset
+            } else {
+                *annotation_offset.get_or_insert(offset)
+            };
+            self.fragments[placement.index].inline_offset = at + placement.left;
             self.fragments[placement.index].bidi_visual_index =
                 u32::try_from(visual_index).expect("fragment indices fit in 32 bits");
-            offset += placement.advance;
+            if takes_line_room[visual_index] {
+                offset += placement.advance;
+            } else {
+                annotation_offset = Some(at + placement.advance);
+            }
         }
         for (empty_index, target_index, is_left) in relocated_edges.unwrap_or_default() {
             let target = &self.fragments[target_index];
@@ -470,6 +482,42 @@ impl LineBoxData {
             self.fragments[empty_index].bidi_visual_index = visual_index;
         }
         self.bidi_reordered = true;
+    }
+
+    /// Lets the bases of each ruby column carry the column's room in the line, and returns which placements take room.
+    /// NB: Ruby layout puts annotations over or under their bases, but bidi reordering can split a column's bases from
+    ///     its annotations, so annotations keep only their places next to each other. A column whose annotations are
+    ///     wider than its bases widens the line after its visually last base instead.
+    fn place_ruby_columns_for_bidi(&self, order: &mut [BidiFragmentPlacement]) -> Vec<bool> {
+        let mut takes_line_room = vec![true; order.len()];
+        // NB: Line fitting pulls the advance after a column's logically last fragment back by the column's overlap.
+        for placement in order.iter_mut() {
+            for &(overlap, _) in &self.fragments[placement.index].ruby_overlap {
+                placement.advance += overlap;
+            }
+        }
+        for last_index in 0..self.fragments.len() {
+            for &(overlap, first) in &self.fragments[last_index].ruby_overlap {
+                let columns = first..=last_index;
+                let is_annotation =
+                    |placement: &BidiFragmentPlacement| self.fragments[placement.index].is_ruby_annotation;
+                let Some(last_base) = order
+                    .iter()
+                    .rposition(|placement| columns.contains(&placement.index) && !is_annotation(placement))
+                else {
+                    continue;
+                };
+                let mut annotations = CssPixels::default();
+                for (position, placement) in order.iter().enumerate() {
+                    if columns.contains(&placement.index) && is_annotation(placement) {
+                        annotations += placement.advance;
+                        takes_line_room[position] = false;
+                    }
+                }
+                order[last_base].advance += (annotations - overlap).max(CssPixels::default());
+            }
+        }
+        takes_line_room
     }
 
     fn place_bidi_inline_box_edges(

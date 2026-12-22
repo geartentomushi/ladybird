@@ -531,8 +531,8 @@ rtc > rt {
     font-size: inherit;
 }
 
-ruby, rb, rt, rtc {
-    unicode-bidi: isolate;
+rtc, rt {
+    line-height: normal;
 }
 
 html|*:link {

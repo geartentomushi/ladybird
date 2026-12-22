@@ -793,7 +793,8 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         let edges = item.margin_start + item.border_start + item.padding_start;
         self.line_mut(index).advance_inline_length(edges);
         let start = self.line(index).inline_length;
-        let column = column.append(item.inline_size, |items, annotation| {
+        let first_fragment = self.line(index).fragments.len();
+        let mut column = column.append(item.inline_size, |items, annotation| {
             let first = self.line(index).fragments.len();
             for child in items {
                 use inline_level_iterator::ItemType;
@@ -825,7 +826,9 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             line.inline_length -= overlap;
             if let Some(last) = line.fragments.last_mut() {
                 last.bidi_edges.1 -= overlap;
+                last.ruby_overlap.push((overlap, first_fragment));
             }
+            column.overlap = overlap;
             column.tag_tracks(&mut line.fragments, self.ruby_columns.len() as u32);
         }
         self.ruby_columns.push(column);
@@ -1451,6 +1454,17 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         }
     }
 
+    /// Whether `node`, an atomic inline, is top- or bottom-aligned inside a ruby box, where ruby layout places it.
+    fn aligns_to_ruby_line(&self, node: Node) -> bool {
+        line_relative_alignment(self.style(node)).is_some()
+            && ruby::aligns_within_ruby(&self.context().pass, self.context().containing_block, node)
+    }
+
+    fn line_relative_alignment_of(&self, node: Node) -> Option<u8> {
+        let alignment = line_relative_alignment(self.style(node))?;
+        (!ruby::aligns_within_ruby(&self.context().pass, self.context().containing_block, node)).then_some(alignment)
+    }
+
     // https://drafts.csswg.org/css2/#line-height
     fn line_relative_aligned_subtree_root(&self, style_source: Node) -> Option<(Node, u8)> {
         // An aligned subtree contains its inline-level box and the aligned subtrees of all children except any
@@ -1460,7 +1474,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         let containing_block = self.context().containing_block;
         let mut node = style_source;
         while !node.is_invalid() && node != containing_block {
-            if let Some(alignment) = line_relative_alignment(self.style(node)) {
+            if let Some(alignment) = self.line_relative_alignment_of(node) {
                 return Some((node, alignment));
             }
             let parent = self.context().parent_node(node);
@@ -1584,7 +1598,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         }
         let mut ancestor = self.context().parent_node(style_source);
         while !ancestor.is_invalid() && ancestor != containing_block && self.facts(ancestor).is_fragmented_inline() {
-            if line_relative_alignment(self.style(ancestor)).is_some() {
+            if self.line_relative_alignment_of(ancestor).is_some() {
                 break;
             }
             shifts.push((ancestor, self.vertical_shift_of_inline_box(ancestor)));
@@ -1742,6 +1756,11 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                     }
                     ancestor_shift -= shift;
                 }
+                continue;
+            }
+            if self.line(line_index).fragments[fragment_index].is_atomic_inline
+                && self.aligns_to_ruby_line(style_source)
+            {
                 continue;
             }
             let alignment_style = self.alignment_style(style_source, style);
@@ -2087,11 +2106,14 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         let unclamped_line_block_size = self.max_block_size_on_current_line.max(strut_block_size);
         let registers_clamp_line =
             !self.only_finds_line_breaks && (has_fragments || self.line(line_index).has_forced_break);
+        // NB: Ruby annotations only grow the line once it is aligned, so measuring such a line waits for its final
+        //     block end.
         let register_after_start_trim = registers_clamp_line
             && self.context().parent.measures_automatic_line_clamp()
-            && self.context().text_box_trim_sides().start
-            && !self.is_continuation
-            && self.lines_known_to_hold_no_content.is_some();
+            && (!self.ruby_columns.is_empty()
+                || (self.context().text_box_trim_sides().start
+                    && !self.is_continuation
+                    && self.lines_known_to_hold_no_content.is_some()));
         if registers_clamp_line && !register_after_start_trim {
             self.context().prepare_line_for_line_clamp(
                 line_index,
@@ -2432,8 +2454,11 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                         space.min(self.current_block_offset - fragment.block_offset - fragment.block_length + inset)
                     })
             };
+            // NB: Content after a line clamp point is hidden, so the line before it has no next line to share
+            //     leading with.
+            let clamps_after_line = self.context().parent.line_clamp_reached();
             let mut line = self.line_mut(line_index);
-            let available_after = if line.has_break {
+            let available_after = if line.has_break && !clamps_after_line {
                 let style = self.containing_style();
                 let inset = if has_atomic_reading {
                     CssPixels::default()
@@ -2618,9 +2643,21 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             let metrics = self.fragment_alignment_metrics(line_index, fragment_index, style);
             let containing_block = self.context().containing_block;
             let fragment_inline_offset = if self.context().atomic_items_are_right_to_left {
+                // NB: A ruby column lays out its annotations after its bases, then pulls the line back by how far they
+                //     overlap, so mirroring puts its annotations that much past the column's start.
+                let ruby_overlap = if self.line(line_index).fragments[fragment_index].is_ruby_annotation {
+                    self.ruby_columns
+                        .iter()
+                        .filter(|column| column.fragments().contains(&fragment_index))
+                        .min_by_key(|column| column.fragments().len())
+                        .map_or(CssPixels::default(), |column| column.overlap)
+                } else {
+                    CssPixels::default()
+                };
                 self.line(line_index).inline_length
                     - snapshot.inline_offset
                     - self.line(line_index).fragments[fragment_index].inline_length
+                    + ruby_overlap
             } else if self.line(line_index).direction == direction::RTL {
                 // https://drafts.csswg.org/css-text-3/#text-indent-property
                 // "The indent is treated as a margin applied to the start edge of the line box."
@@ -2631,7 +2668,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 snapshot.inline_offset
             };
             let new_inline_offset = inline_offset + fragment_inline_offset;
-            let own_alignment_is_line_relative = line_relative_alignment(style).is_some();
+            let own_alignment_is_line_relative = self.line_relative_alignment_of(snapshot.style_source).is_some();
             let aligned_subtree = has_line_relative_aligned_subtree
                 .then(|| self.line_relative_aligned_subtree_root(snapshot.style_source))
                 .flatten();
@@ -2677,7 +2714,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 && self.facts(ancestor).is_fragmented_inline()
                 && ancestor != containing_block
             {
-                if line_relative_alignment(self.style(ancestor)).is_some() {
+                if self.line_relative_alignment_of(ancestor).is_some() {
                     inline_box_alignments.push(InlineBoxAlignment {
                         box_: ancestor,
                         vertical_shift: CssPixels::default(),
@@ -2760,7 +2797,9 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 }
                 continue;
             }
-            if self.fragment_extends_line_box(line_index, &text, fragment_index) {
+            if self.fragment_extends_line_box(line_index, &text, fragment_index)
+                && !(snapshot.is_atomic_inline && self.aligns_to_ruby_line(snapshot.style_source))
+            {
                 extend_aligned_subtree_or_line_box(
                     &mut aligned_subtrees,
                     (&mut earliest, &mut latest),

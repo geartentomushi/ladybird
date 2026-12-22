@@ -4076,9 +4076,12 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         // NB: A text control's natural height comes from its rows, but its baselines still come from its text.
         let natural_block_size = self.auto_content_size(node).height;
         let is_text_control = facts.is_text_input() || facts.data().kind.get() == NodeKind::TextAreaBox;
+        // https://drafts.csswg.org/css-contain-2/#containment-size
+        // NB: A size-contained box sizes as if it had no contents, but its contents still give it its baselines.
+        let keeps_content_baselines = is_text_control || facts.node_has_size_containment();
         if self.establishes_orthogonal_flow(node)
             || facts.is_replaced_box()
-            || (natural_block_size.is_some() && !is_text_control)
+            || (natural_block_size.is_some() && !keeps_content_baselines)
             || (!self.has_children(node) && !self.has_size_without_children(node))
         {
             return None;

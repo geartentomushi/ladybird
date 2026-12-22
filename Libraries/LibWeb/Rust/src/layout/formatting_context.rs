@@ -1248,7 +1248,13 @@ pub(crate) fn box_baseline_with_content_dominant_baselines(
     let collapsed = metrics.uses_collapsing_borders_model();
 
     // https://drafts.csswg.org/css2/#propdef-vertical-align
-    if facts.vertical_align_applies() && style.vertical_align_is_keyword() {
+    if facts.vertical_align_applies()
+        && style.vertical_align_is_keyword()
+        && !(matches!(
+            style.vertical_align_keyword(),
+            vertical_align::TOP | vertical_align::BOTTOM
+        ) && super::ruby::aligns_within_ruby(pass, pass.in_flow_containing_block(box_), box_))
+    {
         match style.vertical_align_keyword() {
             vertical_align::TOP => {
                 // Top: Align the top of the aligned subtree with the top of the line box.

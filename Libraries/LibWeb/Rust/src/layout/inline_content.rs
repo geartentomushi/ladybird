@@ -661,6 +661,8 @@ pub struct FragmentRecord {
     pub is_text_overflow_ellipsis: bool,
     pub is_atomic_inline: bool,
     pub(crate) text_emphasis_auto_under: bool,
+    /// Whether the fragment is ruby annotation text, which runs in its own inline flow above or below its base.
+    pub(crate) is_ruby_annotation: bool,
     pub white_space_collapse: u8,
     pub(super) alignment_data: FragmentAlignmentData,
     pub line_index: u32,

@@ -120,6 +120,22 @@ impl Level {
     }
 }
 
+// https://drafts.csswg.org/css-ruby-1/#ruby-layout
+// NB: A ruby column is laid out as a unit, with its annotations placed against its base, so top and bottom alignment
+//     inside a ruby box align to the ruby's own line rather than to the whole line box, which baseline alignment
+//     approximates.
+pub(super) fn aligns_within_ruby(pass: &LayoutPass<'_>, block: Node, node: Node) -> bool {
+    let mut ancestor = pass.parent(node);
+    while !ancestor.is_invalid() && ancestor != block {
+        let display = StyleValues::for_node(pass, ancestor).display();
+        if display.is_internal_ruby() || display.is_ruby_inside() {
+            return true;
+        }
+        ancestor = pass.parent(ancestor);
+    }
+    false
+}
+
 pub(super) fn inside_annotation(pass: &LayoutPass<'_>, block: Node, mut node: Node) -> bool {
     while !node.is_invalid() && node != block {
         let display = StyleValues::for_node(pass, node).display();
@@ -187,8 +203,20 @@ impl Run {
         self.items.push(item);
     }
 
-    fn is_separator(&self) -> bool {
-        self.level.anonymous && !self.items.is_empty() && self.items.iter().all(|item| item.is_collapsible_whitespace)
+    fn is_whitespace_only(&self) -> bool {
+        !self.items.is_empty() && self.items.iter().all(|item| item.is_collapsible_whitespace)
+    }
+
+    // https://drafts.csswg.org/css-ruby-1/#anon-gen-inter-ruby-ws
+    // Only white space directly inside the ruby structure separates its boxes; white space wrapped in an inline box
+    // is content.
+    fn is_separator(&self, context: &InlineFormattingContext<'_>) -> bool {
+        self.level.anonymous
+            && self.is_whitespace_only()
+            && self
+                .items
+                .iter()
+                .all(|item| context.parent_node(item.node) == self.level.level_box)
     }
 
     fn trim(&mut self) {
@@ -250,11 +278,11 @@ impl Group {
             if is_empty(&self.runs[index]) {
                 continue;
             }
-            if self.runs[index].is_separator() {
+            if self.runs[index].is_separator(context) {
                 // NB: Separators between two annotation containers of one ruby belong to neither, so look past them.
                 let next = self.runs[index + 1..]
                     .iter()
-                    .find(|run| !run.is_separator() && !is_empty(run));
+                    .find(|run| !run.is_separator(context) && !is_empty(run));
                 if previous_level_box.is_none()
                     || next.is_none()
                     || next.is_some_and(|next| next.level.annotation && !previous_annotation)
@@ -314,6 +342,7 @@ fn append_segment(context: &InlineFormattingContext<'_>, output: &mut Vec<Item>,
             // Different levels of annotations alternate between over and under.
             under = match context.style(level.level_box).ruby_position() {
                 ruby_position::ALTERNATE => row > 1 && !under,
+                crate::css::computed_values::RUBY_POSITION_ALTERNATE_UNDER => row == 1 || !under,
                 ruby_position::UNDER => true,
                 _ => false,
             };
@@ -324,8 +353,8 @@ fn append_segment(context: &InlineFormattingContext<'_>, output: &mut Vec<Item>,
             if run.level.anonymous && run.items.is_empty() {
                 continue;
             }
-            let separator = run.is_separator();
-            if !separator {
+            let separator = run.is_separator(context);
+            if !separator && !(run.level.anonymous && run.is_whitespace_only()) {
                 run.trim();
             }
             let cell = Cell {
@@ -362,7 +391,12 @@ fn append_segment(context: &InlineFormattingContext<'_>, output: &mut Vec<Item>,
             }
             spans.append(&mut cells);
             count += 1;
-        } else if cells.iter().any(|cell| cell.level.annotation) {
+        } else if cells
+            .iter()
+            .any(|cell| cell.level.annotation || (!cell.level.anonymous && !cell.items.is_empty()))
+        {
+            // NB: A ruby base element stays one unit on the line even without annotations, as the base level only
+            //     breaks between bases.
             output.push(Item::ruby(Column {
                 container,
                 cells,
@@ -608,6 +642,8 @@ pub(super) fn group_items(
 #[derive(Clone)]
 pub(super) struct LineColumn {
     pub container: Node,
+    /// How far the column's annotations overlap its bases, past the bases in the logical order of its line.
+    pub overlap: CssPixels,
     cells: Vec<LineCell>,
     count: usize,
 }
@@ -659,6 +695,7 @@ impl Column {
             .collect();
         LineColumn {
             container: self.container,
+            overlap: CssPixels::default(),
             cells,
             count: self.count,
         }
@@ -666,6 +703,23 @@ impl Column {
 }
 
 impl LineColumn {
+    /// The fragments of the column's cells.
+    pub fn fragments(&self) -> Range<usize> {
+        let start = self
+            .cells
+            .iter()
+            .map(|cell| cell.fragments.start)
+            .min()
+            .unwrap_or_default();
+        let end = self
+            .cells
+            .iter()
+            .map(|cell| cell.fragments.end)
+            .max()
+            .unwrap_or_default();
+        start..end
+    }
+
     /// Tags the fragments of the column with the tracks they lay out in, for justification to widen.
     pub fn tag_tracks(&self, fragments: &mut [line_box_fragment::LineBoxFragmentData], column: u32) {
         let slots = self.count.max(1);
@@ -706,12 +760,22 @@ pub(super) fn text_insets(style: StyleValues<'_>) -> (CssPixels, CssPixels) {
     )
 }
 
+fn annotation_content_height(style: StyleValues<'_>) -> CssPixels {
+    line_builder::font_metric_in_whole_pixels(style.font_ascent())
+        + line_builder::font_metric_in_whole_pixels(style.font_descent())
+}
+
+fn annotation_half_leading(style: StyleValues<'_>) -> CssPixels {
+    ((style.line_height() - annotation_content_height(style)) / 2).max(CssPixels::default())
+}
+
 fn bounds(
     context: &InlineFormattingContext<'_>,
     share: (bool, bool),
     fragments: &[line_box_fragment::LineBoxFragmentData],
     baseline: CssPixels,
     style: StyleValues<'_>,
+    (ink, metrics): (bool, bool),
 ) -> (CssPixels, CssPixels) {
     let insets = |style| {
         if !share.0 && !share.1 {
@@ -727,6 +791,9 @@ fn bounds(
     let mut top = baseline - line_builder::font_metric_in_whole_pixels(style.font_ascent()) + over;
     let mut bottom = baseline + line_builder::font_metric_in_whole_pixels(style.font_descent()) - under;
     for fragment in fragments {
+        if ruby_line_alignment(context, fragment).is_some() {
+            continue;
+        }
         if fragment.is_atomic_inline {
             let cells = fragment.box_cells();
             top = top.min(fragment.block_offset - cells.margin_top - cells.border_box_top(false));
@@ -741,7 +808,90 @@ fn bounds(
             };
             top = top.min(fragment.block_offset + over);
             bottom = bottom.max(fragment.block_offset + fragment.block_length - under);
+            // NB: Glyphs from a fallback font can reach past the primary font's metrics; reserve the same room
+            //     that emphasis marks on this text would get.
+            if let (true, Some(glyphs)) = (metrics, &fragment.glyphs) {
+                // NB: Like a line box with line-height: normal, an annotation makes room for every font its text uses.
+                let font_metrics = text_emphasis::Metrics::new(&glyphs.font);
+                let baseline = fragment.block_offset + fragment.baseline;
+                if !share.0 {
+                    top = top.min(baseline - font_metrics.ascent);
+                }
+                if !share.1 {
+                    bottom = bottom.max(baseline + font_metrics.descent);
+                }
+            }
+            if let (true, Some(glyphs), Some(computed)) = (
+                ink,
+                &fragment.glyphs,
+                context.pass.computed_values_view_if_styled(fragment.style_source),
+            ) {
+                let baseline = fragment.block_offset + fragment.baseline;
+                let extent = |under| {
+                    text_emphasis::base_font_extent(computed, &glyphs.font, &glyphs.glyphs, under, glyphs.is_upright)
+                };
+                if !share.0 {
+                    top = top.min(baseline - extent(false));
+                }
+                if !share.1 {
+                    bottom = bottom.max(baseline + extent(true));
+                }
+            }
         }
+    }
+    (top, bottom)
+}
+
+/// The top or bottom alignment of `fragment`, an atomic inline inside a ruby box.
+fn ruby_line_alignment(
+    context: &InlineFormattingContext<'_>,
+    fragment: &line_box_fragment::LineBoxFragmentData,
+) -> Option<u8> {
+    let style = context.style(fragment.style_source);
+    (fragment.is_atomic_inline && style.vertical_align_is_keyword())
+        .then(|| style.vertical_align_keyword())
+        .filter(|keyword| matches!(*keyword, vertical_align::TOP | vertical_align::BOTTOM))
+}
+
+// https://drafts.csswg.org/css2/#line-height
+// Top- and bottom-aligned boxes inside a ruby box align to the edges of their row of the ruby, which grows to fit them.
+fn align_to_ruby_line(
+    context: &InlineFormattingContext<'_>,
+    fragments: &mut [line_box_fragment::LineBoxFragmentData],
+    (mut top, mut bottom): (CssPixels, CssPixels),
+) -> (CssPixels, CssPixels) {
+    let size = |fragment: &line_box_fragment::LineBoxFragmentData| {
+        let cells = fragment.box_cells();
+        let before = cells.margin_top + cells.border_box_top(false);
+        (
+            before,
+            before + cells.content_block_size + cells.margin_bottom + cells.border_box_bottom(false),
+        )
+    };
+    for fragment in fragments.iter() {
+        let Some(alignment) = ruby_line_alignment(context, fragment) else {
+            continue;
+        };
+        let (_, extent) = size(fragment);
+        if alignment == vertical_align::TOP {
+            bottom = bottom.max(top + extent);
+        } else {
+            top = top.min(bottom - extent);
+        }
+    }
+    for fragment in fragments.iter_mut() {
+        let Some(alignment) = ruby_line_alignment(context, fragment) else {
+            continue;
+        };
+        let (before, extent) = size(fragment);
+        let block_offset = if alignment == vertical_align::TOP {
+            top + before
+        } else {
+            bottom - extent + before
+        };
+        let delta = block_offset - fragment.block_offset;
+        fragment.accumulated_vertical_shift += delta;
+        fragment.block_offset = block_offset;
     }
     (top, bottom)
 }
@@ -784,13 +934,14 @@ impl LineColumn {
         leading: (CssPixels, CssPixels),
     ) -> Option<(CssPixels, CssPixels)> {
         let range = self.cells.first()?.fragments.start..self.cells.last()?.fragments.end;
-        let origin = line
-            .fragments
-            .get(range)?
-            .iter()
-            .filter(|f| !f.is_fully_truncated)
+        let fragments = line.fragments.get(range)?.iter().filter(|f| !f.is_fully_truncated);
+        // NB: Bidi reordering leaves the room of a column to its bases, so they start it.
+        let origin = fragments
+            .clone()
+            .filter(|f| line.bidi_reordered && !f.is_ruby_annotation)
             .map(|f| f.inline_offset - f.bidi_edges.0)
-            .min()?;
+            .min()
+            .or_else(|| fragments.map(|f| f.inline_offset - f.bidi_edges.0).min())?;
         let base_baseline = baselines.boxes.get(&self.container).map_or(baseline, |entry| entry.0);
         let share_before = leading.0 > CssPixels::default();
         let share_after = leading.1 > CssPixels::default();
@@ -800,7 +951,13 @@ impl LineColumn {
             &[],
             base_baseline,
             context.style(self.container),
+            (false, false),
         );
+        let atomic_base = self.cells.iter().filter(|cell| !cell.level.annotation).any(|cell| {
+            line.fragments[cell.fragments.clone()]
+                .iter()
+                .any(|fragment| fragment.is_atomic_inline)
+        });
         let mut readings = (None::<CssPixels>, None::<CssPixels>);
         for row in self.cells.chunk_by(|a, b| a.row == b.row) {
             let level = row[0].level;
@@ -823,7 +980,33 @@ impl LineColumn {
                 let style = context.style(box_);
                 align(fragments, origin + cell.offset - start, cell.extra, style);
                 let baseline = baselines.boxes.get(&box_).map_or(base_baseline, |entry| entry.0);
-                let (first, last) = bounds(context, share, fragments, baseline, style);
+                // NB: An annotation's glyphs can reach past its font's metrics toward base text, but not into the box
+                //     of an atomic base.
+                let inset_sides = match (level.annotation, level.under) {
+                    (true, true) => (share.0 && !atomic_base, share.1),
+                    (true, false) => (share.0, share.1 && !atomic_base),
+                    (false, _) => share,
+                };
+                let (mut first, mut last) = bounds(
+                    context,
+                    inset_sides,
+                    fragments,
+                    baseline,
+                    style,
+                    (!level.annotation, level.annotation),
+                );
+                // https://drafts.csswg.org/css-ruby-1/#line-height
+                // An annotation's line-height, not just its glyphs, sets how far it stacks from the base.
+                if level.annotation {
+                    let half_leading = annotation_half_leading(style);
+                    if !share.0 {
+                        first -= half_leading;
+                    }
+                    if !share.1 {
+                        last += half_leading;
+                    }
+                }
+                (first, last) = align_to_ruby_line(context, fragments, (first, last));
                 let (before, after) = if box_ == context.containing_block {
                     Default::default()
                 } else {

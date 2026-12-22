@@ -3686,6 +3686,19 @@ impl<'context> InlineFormattingContext<'context> {
         })
     }
 
+    // https://drafts.csswg.org/css-ruby-1/#break-between
+    // "The annotations are ignored when determining soft wrap opportunities for the base level."
+    fn base_level_is_empty_or_ends_in_whitespace_that_wraps(&self, line: &line_box::LineBoxData) -> bool {
+        line.fragments
+            .iter()
+            .rev()
+            .find(|fragment| !fragment.is_ruby_annotation)
+            .is_none_or(|fragment| {
+                fragment.ends_in_whitespace()
+                    && self.style(fragment.style_source).text_wrap_mode() == text_wrap_mode::WRAP
+            })
+    }
+
     pub(crate) fn overflow_break_applies(&self, text_node: Node) -> bool {
         self.overflow_break_applies_to_style(self.style(self.parent_node(text_node)))
     }
@@ -4833,7 +4846,7 @@ impl<'context> InlineFormattingContext<'context> {
                             .line_data()
                             .line_boxes
                             .last()
-                            .is_none_or(|line| self.line_is_empty_or_ends_in_whitespace_that_wraps(line))
+                            .is_none_or(|line| self.base_level_is_empty_or_ends_in_whitespace_that_wraps(line))
                     {
                         line_builder.break_if_needed(iterator.unbreakable_run_inline_size(self, &item, false));
                         line_builder.note_soft_wrap_opportunity();

@@ -45,6 +45,16 @@ Status tags:
 - **Why it existed**: The inline box rectangles had the offset added before each line was mirrored into place, so the mirroring flipped the offset too.
 - **Fix**: Keep the offset apart for vertical text and add it once the rectangle is physical, as text fragments already do. Matches Chrome.
 
+### Fork sync follow-up — Fix ruby regressions from upstream's ruby layout *(Active)*
+- **Issue**: After upstream's new ruby layout ([`55ff522b43`](https://github.com/LadybirdBrowser/ladybird/commit/55ff522b43)), 47 WPT tests that passed on the fork failed: text emphasis references drawn with ruby, right-to-left ruby, `ruby-position: alternate under`, line breaking between bases, ruby in multicol and `line-clamp`, and `rt` line spacing.
+- **Why it existed**: Upstream's layout misses cases the fork's old ruby code handled: annotations took room in bidi-reordered lines, `rt` kept an inherited `line-height`, the UA sheet gave ruby `unicode-bidi: isolate` (Chrome computes `normal`), soft wraps looked at annotation text, emphasis marks painted from the wrong origin inside annotations, `vertical-align: top`/`bottom` inside ruby aligned to the whole line, a clamped last line borrowed leading from the hidden line after it, and annotations overlapped atomic bases by their font's ink inset.
+- **Fix**: Keep annotations out of bidi line room and lay out each column from its bases, add `rtc, rt { line-height: normal }` to the UA sheet and force isolation in layout instead, parse `alternate under`, check soft wraps on base text only, paint annotation emphasis from the annotation's own origin, align `top`/`bottom` atomics to their ruby row, stop a clamped line from sharing leading with hidden lines, and keep annotation insets toward text bases only.
+
+### Fork sync follow-up — Keep the baselines of size-contained flex items *(Active)*
+- **Issue**: A size-contained multicol flex item no longer took part in baseline alignment, failing `contain-size-multicol-003.html`.
+- **Why it existed**: Upstream's flex line sizing ([`748b0f0e59`](https://github.com/LadybirdBrowser/ladybird/commit/748b0f0e59)) skips measuring baselines for any item with a natural block size, and size containment gives one.
+- **Fix**: Still measure content baselines for size-contained items, which size as if empty but keep their contents' baselines.
+
 ### [PR #300](https://github.com/geartentomushi/ladybird/pull/300) — Give form submissions priority over javascript: URL results *(Active)*
 - **Issue**: When a `javascript:` URL submitted a form and returned HTML, the frame could load that HTML before the form response.
 - **Why it existed**: Scheduling the form submission canceled queued `javascript:` URLs but missed the one already running.

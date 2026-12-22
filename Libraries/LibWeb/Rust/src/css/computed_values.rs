@@ -2556,11 +2556,16 @@ pub(crate) struct GroupFieldDescriptor {
     pub(crate) kind: GroupFieldKind,
 }
 
+/// The `ruby-position` code for `alternate under`, past the codes of its keywords.
+pub(crate) const RUBY_POSITION_ALTERNATE_UNDER: u8 = 3;
+
 #[derive(Clone, Copy)]
 pub(crate) enum GroupFieldKind {
     /// An enum stored as u8: the keyword's code through the converter. A keyword it rejects stays
     /// at the payload default for the Rust group builder to complete.
     EnumKeyword(fn(u16) -> Option<u8>),
+    /// `ruby-position`, whose `alternate under` pair has no keyword of its own.
+    RubyPosition,
     /// A number stored as f64.
     F64,
     /// A nonnegative pixel length stored without fixed-point rounding.
@@ -2845,7 +2850,7 @@ pub(crate) fn group_field_descriptors(group: usize) -> &'static [GroupFieldDescr
             LIST_STYLE_IMAGE => RequireKeyword(k::NONE),
             QUOTES => RequireKeyword(k::AUTO),
             RUBY_ALIGN @ ruby_align => EnumKeyword(enums::keyword_to_ruby_align),
-            RUBY_POSITION @ ruby_position => EnumKeyword(enums::keyword_to_ruby_position),
+            RUBY_POSITION @ ruby_position => RubyPosition,
             BORDER_SPACING => RequireInitialValue,
         },
         group_index::CONTENT => fields! { ContentValues:
@@ -5532,6 +5537,28 @@ fn decode_group_field_pokes<'a>(
                     },
                     _ if enforce_constraints => return None,
                     _ => {}
+                }
+            }
+            Kind::RubyPosition => {
+                let code = match data {
+                    StyleValueData::Keyword { keyword } => crate::css::css_enums::keyword_to_ruby_position(*keyword),
+                    StyleValueData::ValueList { values, .. } => {
+                        match values.as_slice().last().map(|value| value.data()) {
+                            Some(StyleValueData::Keyword {
+                                keyword: crate::css::css_enums::keyword::UNDER,
+                            }) => Some(RUBY_POSITION_ALTERNATE_UNDER),
+                            Some(StyleValueData::Keyword {
+                                keyword: crate::css::css_enums::keyword::OVER,
+                            }) => Some(crate::css::css_enums::ruby_position::ALTERNATE),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                match code {
+                    Some(code) => pokes.push(Poke::U8(offset, code)),
+                    None if enforce_constraints => return None,
+                    None => {}
                 }
             }
             Kind::F64 => {

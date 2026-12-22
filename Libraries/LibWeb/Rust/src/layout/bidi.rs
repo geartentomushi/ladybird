@@ -302,7 +302,7 @@ impl InlineContent {
                 builder.text.push(0x200b); // ZERO WIDTH SPACE
             } else if facts.is_fragmented_inline() {
                 let style = StyleValues::for_node(pass, node);
-                builder.enter(node, Controls::for_style(style.unicode_bidi(), style.direction()));
+                builder.enter(node, Controls::for_style(ruby_unicode_bidi(style), style.direction()));
             } else if facts.is_box()
                 && (!facts.is_list_item_marker_box()
                     || facts.list_marker_is_inside()
@@ -363,6 +363,22 @@ pub(super) fn first_inline_child(pass: &LayoutPass<'_>, node: Node) -> Node {
         child
     } else {
         NodeSlotId::INVALID
+    }
+}
+
+// https://drafts.csswg.org/css-ruby-1/#bidi
+// "Bidi isolation is forced on all internal ruby boxes and the ruby container: the normal and embed values of
+//  unicode-bidi compute to isolate, and bidi-override computes to isolate-override."
+fn ruby_unicode_bidi(style: StyleValues) -> u8 {
+    let display = style.display();
+    let bidi = style.unicode_bidi();
+    if !display.is_internal_ruby() && !display.is_ruby_inside() {
+        return bidi;
+    }
+    match bidi {
+        unicode_bidi::NORMAL | unicode_bidi::EMBED => unicode_bidi::ISOLATE,
+        unicode_bidi::BIDI_OVERRIDE => unicode_bidi::ISOLATE_OVERRIDE,
+        _ => bidi,
     }
 }
 
