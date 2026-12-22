@@ -34,11 +34,11 @@ Status tags:
 
 ---
 
-### Fork sync follow-up — Restore navigation on sites that crash in LibJS *(Active)*
+### Fork sync follow-up — Restore navigation on sites that crash in LibJS *(Fixed upstream)*
 - **Issue**: CapCut, Chaturbate and Telekom could crash the renderer while running JavaScript after the upstream sync.
 - **Fix**: temporary revert of upstream [`5669e9c4c98`](https://github.com/LadybirdBrowser/ladybird/commit/5669e9c4c98e1303f97302e0843eb5c6bbc78789) until upstream fixes it.
 - **Verification**: CapCut loaded 8/8 times on the parent commit and crashed 8/8 times on the reverted commit. All three sites loaded 8/8 times on the sync branch with the revert applied.
-- **Still needed**: Upstream has not changed or reverted the shared register code generation through [`b602bf0970`](https://github.com/LadybirdBrowser/ladybird/commit/b602bf0970e1a245a82ab153089bf2cf2644fe65). Its later codegen changes, such as recording binary operator destinations and emitting array literals in one place, were kept on top of the revert.
+- **Upstream**: Upstream's later code generation changes up to [`f6960e9147`](https://github.com/LadybirdBrowser/ladybird/commit/f6960e9147e8854754c45e30dfd8567e8ee21cc0) no longer crash on these sites: with upstream's code generation, CapCut, Chaturbate and Telekom each loaded 8/8 times. The revert was dropped in the step 3 sync.
 
 ### Fork sync follow-up — Move relatively positioned inline boxes the right way in `vertical-lr` *(Active)*
 - **Issue**: In `vertical-lr` text, `getBoundingClientRect()` reported a relatively positioned inline box (and ruby bases inside one) shifted the opposite way from where it was painted.
