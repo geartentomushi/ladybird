@@ -151,7 +151,8 @@ struct RareFlowMemo {
     /// What the contents left in their margin state, where the compact form does not hold it.
     contents_margins: Option<block_formatting_context::BlockMarginState>,
     margins_before_box: block_formatting_context::CollapsedMargins,
-    floats_in_reach: smallvec::SmallVec<[block_formatting_context::FloatInReach; 2]>,
+    // NB: Boxed since extended baselines make this memo common, and it should stay small then.
+    floats_in_reach: Box<[block_formatting_context::FloatInReach]>,
     /// The floats the child's contents placed, relative to the child's content box.
     floats_placed: Vec<block_formatting_context::FloatingBox>,
     /// The mirror shifts of the first and last baselines, where the lines that give them are mirrored.
@@ -180,7 +181,7 @@ impl crate::heap_size::HeapSize for RareFlowMemo {
                 .iter()
                 .map(|float| float.shape_heap_size(sizer))
                 .sum::<usize>()
-            + crate::heap_size::small_vec_bytes(&self.floats_in_reach)
+            + size_of_val(&*self.floats_in_reach)
             + self
                 .floats_in_reach
                 .iter()
@@ -335,7 +336,7 @@ impl FlowMemo {
             } else {
                 Default::default()
             },
-            floats_in_reach,
+            floats_in_reach: floats_in_reach.into_vec().into_boxed_slice(),
             floats_placed: floats_placed_by_contents,
             baseline_mirror_shifts: (baselines.first_mirror_shift != CssPixels::default()
                 || baselines.last_mirror_shift != CssPixels::default())
@@ -475,7 +476,7 @@ impl FlowMemo {
     }
 
     pub(super) fn floats_in_reach(&self) -> &[block_formatting_context::FloatInReach] {
-        self.rare.as_ref().map_or(&[], |rare| &rare.floats_in_reach)
+        self.rare.as_ref().map_or(&[], |rare| &*rare.floats_in_reach)
     }
 
     /// The floats the child's contents placed, relative to the child's content box.
