@@ -188,6 +188,26 @@ WPT_KNOWN_SUBTEST_FAILURES = {
             "after mouseover, mouse boundary events should not be fired",
         ]
     ),
+    # Upstream 64abc20e98 extends a selection left or right in the paragraph's direction, not the text run's.
+    # Chrome gives the same offsets and also extends a selection outside the focused editing host.
+    *(
+        json.dumps(["", "/selection/bidi/modify-extend-by-character.html", f"{text}: extend {side} 2 chars"])
+        for text in ("RTL text in LTR paragraph", "LTR text in RTL paragraph")
+        for side in ("left", "right")
+    ),
+    json.dumps(
+        [
+            "",
+            "/selection/contenteditable/selection-outside-focused-editing-host.tentative.html",
+            "Modifying selection should do nothing",
+        ]
+    ),
+    # Upstream c8d21c4c95 drops the native select padding once author styles devolve the widget; Chrome has no
+    # padding there either. The ref's inline select then sits 1px lower in its line than the flex item.
+    json.dumps(["", "/css/css-flexbox/select-element-zero-height-002.html"]),
+    # Upstream 1ccd70f810 gives emoji their emoji presentation by default. Outside forced colors the test's
+    # emoji no longer match the ref's text-style ones; Chrome with an emoji font fails the same way.
+    json.dumps(["", "/forced-colors-mode/forced-colors-mode-57.html"]),
 }
 WptRerun = Callable[[str, str, float], dict[str, str]]
 SITE_BASELINE_STATUSES = {
