@@ -49,6 +49,15 @@ struct ExtensionInstallPrompt {
     bool replaces_folder_copy { false };
 };
 
+// What the user is asked before an extension gets optional permissions that one of its pages requested, all of it in
+// words that the UI lays out as plain text.
+struct ExtensionPermissionPrompt {
+    u64 request_id { 0 };
+    String title;
+    String intro;
+    Vector<ExtensionPermissionGroup> groups;
+};
+
 // Why an extension could not be installed, or an installed one could not load: what the user is told, one short sentence
 // for a dialog, and the details, for the terminal.
 struct ExtensionError {
@@ -105,6 +114,9 @@ public:
     // in the user's locale, such as "en-US", as far as they have it.
     ExtensionRegistry(Optional<ByteString> uuids_path, StringView ui_locale);
     ~ExtensionRegistry();
+    // Stops each extension as the browser exits, while the registry can still be reached: the requests that wait for
+    // their listeners go on, and may reach the next listeners.
+    void unload_all_for_exit();
 
     // Forgets the UUID of the extension with the ID and the directory that the ID is bound to, as the user asked with
     // --forget-extension.
@@ -159,6 +171,13 @@ public:
     };
     ErrorOr<InstallAnswer, ExtensionError> answer_install(u64 request_id, bool accepted);
     Vector<InstalledExtension> installed() const;
+    // What the user is asked before the extension gets the permissions, as JSON that permissions.request() made, or
+    // nothing if it gets them without asking. Returns false if the JSON is not that. See permissions.rs.
+    bool permission_prompt(Extension const&, StringView permissions_json, Optional<ExtensionPermissionPrompt>&) const;
+    // Grants the extension the permissions, as JSON that permissions.request() made, or takes away those that
+    // permissions.remove() made, and keeps that for the extension. Returns what changed, as the same JSON, or an empty
+    // string if nothing did. Fails if the JSON is not that, or if the change could not be kept, which changes nothing.
+    ErrorOr<String> change_granted_permissions(Extension&, StringView permissions_json, bool is_grant);
     // What the installed extension with the ID may do, in plain words, as its package tells.
     ErrorOr<Vector<ExtensionPermissionGroup>, String> installed_permissions(StringView id) const;
     ErrorOr<InstalledExtensionChange, String> set_installed_enabled(StringView id, bool enabled);

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::marker::{MarkerVertex, SegmentDirection, line_direction, orient_subpath};
+use super::marker::{MarkerVertex, SegmentDirection, bisecting_direction, line_direction, orient_subpath};
 use super::parser::Input;
 use super::path_data::{self, PathInstruction};
 use crate::css::css_tokenizer::TokenizerInput;
@@ -332,7 +332,7 @@ impl ParsedPath {
         path
     }
 
-    /// The endpoints of the original SVG commands. An arc can become several curves in the graphics path.
+    /// The endpoints of the original SVG commands.
     pub(crate) fn vertices(&self) -> Vec<MarkerVertex> {
         // https://svgwg.org/svg2-draft/paths.html#ArcOutOfRangeParameters
         // If the endpoint (x, y) of the segment is identical to the current point (e.g., the endpoint of the
@@ -341,6 +341,7 @@ impl ParsedPath {
             |&(command, start, end): &_| !matches!(command, PathInstruction::EllipticalArc { .. }) || start != end;
         let mut vertices = Vec::with_capacity(self.instructions.len());
         let mut segments = Vec::new();
+        let mut previous_closepath_direction = None;
         let mut commands = self.expanded_instructions().filter(has_vertex).peekable();
         while commands.peek().is_some() {
             let move_to = commands.next_if(|(command, ..)| matches!(command, PathInstruction::MoveTo { .. }));
@@ -348,8 +349,6 @@ impl ParsedPath {
                 vertices.push(MarkerVertex::unoriented(float_point(end)));
             }
             let first = vertices.len() - 1;
-            // An implicit subpath after closepath shares the preceding subpath's closing vertex and its direction.
-            let shared_vertex_direction = move_to.is_none().then(|| vertices[first].direction);
             let closed = loop {
                 let Some((command, start, end)) =
                     commands.next_if(|(command, ..)| !matches!(command, PathInstruction::MoveTo { .. }))
@@ -363,10 +362,19 @@ impl ParsedPath {
                     break true;
                 }
             };
-            orient_subpath(&mut vertices[first..], &segments, closed);
-            if let Some(direction) = shared_vertex_direction {
-                vertices[first].direction = direction;
+            let directions = orient_subpath(&mut vertices[first..], &segments, closed);
+            // https://www.w3.org/TR/SVG11/painting.html#OrientAttribute
+            // When a 'closepath' command is followed by a command other than a 'moveto' command, then the orientation
+            // of the marker corresponding to the 'closepath' command is calculated assuming that:
+            // * the path segment going into the vertex is the path segment corresponding to the closepath
+            // * the path segment coming out of the vertex is the first path segment of the subsequent subpath
+            if let Some(incoming) = previous_closepath_direction
+                && move_to.is_none()
+            {
+                let outgoing = directions.start;
+                vertices[first].direction = bisecting_direction(incoming, outgoing);
             }
+            previous_closepath_direction = closed.then_some(directions.end);
             segments.clear();
         }
         vertices
@@ -1017,9 +1025,15 @@ pub(super) fn svg_input(view: FfiUtf16View<'_>) -> Option<Input<'_>> {
 /// The path that the path data describes, as SVG parses it, with its error recovery: what parsing a string of path
 /// data gives Path2D's constructor, which is an empty path where the data describes none.
 pub fn gfx_path_from_path_data(input: ak::Utf16StringUnits<'_>) -> Path {
-    parse_svg_path_data(input).map_or_else(Path::new, |path| path.to_gfx_path())
+    let input = match input {
+        ak::Utf16StringUnits::Ascii(units) | ak::Utf16StringUnits::Latin1(units) => Input::Latin1(units),
+        ak::Utf16StringUnits::Utf16(units) => Input::Utf16(units),
+    };
+    let instructions = parse_instructions(input, true).unwrap_or_default();
+    ParsedPath { instructions }.to_gfx_path()
 }
 
+/// The path data `input` describes, as SVG parses it, with its error recovery.
 pub(crate) fn parse_svg_path_data(input: ak::Utf16StringUnits<'_>) -> Option<ParsedPath> {
     let input = match input {
         ak::Utf16StringUnits::Ascii(units) | ak::Utf16StringUnits::Latin1(units) => Input::Latin1(units),

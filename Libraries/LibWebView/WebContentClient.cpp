@@ -39,6 +39,7 @@
 #include <LibWebView/ExtensionActions.h>
 #include <LibWebView/ExtensionBackgroundPage.h>
 #include <LibWebView/ExtensionMenus.h>
+#include <LibWebView/ExtensionPlaces.h>
 #include <LibWebView/ExtensionPopup.h>
 #include <LibWebView/ExtensionRegistry.h>
 #include <LibWebView/ExtensionTabs.h>
@@ -1104,6 +1105,10 @@ void WebContentClient::did_request_extension_change_for_testing(Web::PageId page
             ExtensionTabs::play_ui_for_testing(*view, action, argument, move(answer));
             return;
         }
+        if (action.is_one_of("history-visit"sv, "history-remove"sv, "bookmarks-set"sv, "sessions-close"sv)) {
+            answer(ExtensionPlaces::play_ui_for_testing(action, argument));
+            return;
+        }
         if (action == "restart-at-start"sv) {
             auto result = Application::the().restart_extension_as_at_browser_start_for_testing(argument);
             answer(result.is_error() ? result.release_error() : String {});
@@ -1141,6 +1146,11 @@ void WebContentClient::did_request_extension_change_for_testing(Web::PageId page
             background_page->when_loaded_for_testing([answer = move(answer)](Optional<String> error) {
                 answer(error.has_value() ? error.release_value() : String {});
             });
+            return;
+        }
+        if (action.is_one_of("permission-allow"sv, "permission-deny"sv, "permission-hold"sv)) {
+            Application::the().answer_next_extension_permission_prompt_for_testing(argument, action.bytes_as_string_view().substring_view("permission-"sv.length()));
+            answer(String {});
             return;
         }
         if (action == "uninstall-url"sv) {
@@ -1388,6 +1398,11 @@ void WebContentClient::storage_area_write_refused(Web::StorageAPI::StorageAreaId
     Vector<Utf16String> values;
     split_items(items, keys, values);
     async_storage_area_write_refused(area_id, move(keys), move(values));
+}
+
+void WebContentClient::storage_area_write_failed(Web::StorageAPI::StorageAreaId area_id)
+{
+    async_storage_area_write_failed(area_id);
 }
 
 void WebContentClient::storage_area_reset(Web::StorageAPI::StorageAreaId area_id, Vector<StorageItem> items)

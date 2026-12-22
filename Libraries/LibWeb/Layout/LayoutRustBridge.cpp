@@ -243,10 +243,10 @@ static bool svg_style_references_differ(DOM::Element const& element, CSS::Instal
 // What an <svg>'s natural size is negotiated from: its width and height where they are a <length>, which layout
 // resolves against the box's style, and the aspect ratio its active SVG view or viewBox gives it. Everything else an SVG
 // element's attributes parse to, rust_svg_publish_attribute_facts() writes.
-static RustFFI::FfiSvgAttributeFacts build_svg_attribute_facts(DOM::Element& element)
+static RustFFI::FfiSvgViewportFacts build_svg_viewport_facts(DOM::Element& dom_node)
 {
-    RustFFI::FfiSvgAttributeFacts facts {};
-    auto const* svg_element = as_if<SVG::SVGSVGElement>(element);
+    RustFFI::FfiSvgViewportFacts facts {};
+    auto const* svg_element = as_if<SVG::SVGSVGElement>(dom_node);
     if (!svg_element)
         return facts;
     auto to_ffi_length = [](Optional<CSS::Length> const& length) -> RustFFI::FfiSvgLengthValue {
@@ -273,32 +273,9 @@ static RustFFI::FfiSvgAttributeFacts build_svg_attribute_facts(DOM::Element& ele
 void publish_svg_attribute_facts(DOM::Element& element)
 {
     VERIFY(element.style_node_id() != 0);
-    auto facts = build_svg_attribute_facts(element);
-    facts.style_references = svg_style_reference_atoms(element);
-    RustFFI::FfiSvgMarkerAttributes marker {};
-    if (element.is_svg_marker_element()) {
-        auto marker_length = [&](Utf16FlyString const& name, float initial) {
-            auto value = element.get_attribute_value(name);
-            return RustFFI::rust_svg_marker_length(value.raw_identity(), initial);
-        };
-        marker.width = marker_length(SVG::AttributeNames::markerWidth, 3);
-        marker.height = marker_length(SVG::AttributeNames::markerHeight, 3);
-        marker.ref_x = marker_length(SVG::AttributeNames::refX, 0);
-        marker.ref_y = marker_length(SVG::AttributeNames::refY, 0);
-        marker.units = element.get_attribute_value(SVG::AttributeNames::markerUnits) == "userSpaceOnUse"sv
-            ? RustFFI::FfiSvgMarkerUnits::UserSpaceOnUse
-            : RustFFI::FfiSvgMarkerUnits::StrokeWidth;
-        auto orient = element.get_attribute_value(SVG::AttributeNames::orient);
-        if (orient == "auto"sv)
-            marker.orientation.tag = RustFFI::FfiSvgMarkerOrientation::Tag::Auto;
-        else if (orient == "auto-start-reverse"sv)
-            marker.orientation.tag = RustFFI::FfiSvgMarkerOrientation::Tag::AutoStartReverse;
-        else
-            marker.orientation.angle.radians = RustFFI::rust_svg_marker_angle_radians(orient.raw_identity());
-    }
-
-    facts.marker = marker;
-    RustFFI::rust_svg_publish_attribute_facts(element.document().layout_node_arena().host(), &element, &facts);
+    auto facts = build_svg_viewport_facts(element);
+    auto references = svg_style_reference_atoms(element);
+    RustFFI::rust_svg_publish_attribute_facts(element.document().layout_node_arena().host(), &element, &facts, &references);
 }
 
 bool publish_svg_style_references(DOM::Element& element, CSS::InstalledStyle const& old_style)

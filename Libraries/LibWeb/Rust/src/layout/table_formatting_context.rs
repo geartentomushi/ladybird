@@ -705,6 +705,8 @@ pub(crate) struct Row {
     pub(crate) final_block_size: CssPixels,
     /// The baseline established by the row's baseline-aligned cells, if it has any (see row_baseline).
     pub(crate) baseline: Option<CssPixels>,
+    /// The mirror shift of that baseline, from the cell that gives it (see formatting_context::DerivedBaselines).
+    pub(crate) baseline_mirror_shift: CssPixels,
     /// How far below their baseline the row's single-row baseline-aligned cells reach at most, which is negative when
     /// every such cell ends above its baseline (see grow_rows_to_aligned_cells).
     pub(crate) max_cell_descent: Option<CssPixels>,
@@ -726,6 +728,7 @@ impl Row {
             reference_block_size: CssPixels::default(),
             final_block_size: CssPixels::default(),
             baseline: None,
+            baseline_mirror_shift: CssPixels::default(),
             max_cell_descent: None,
             smallest_cell_block_end_offset: None,
             min_size: CssPixels::default(),
@@ -3169,8 +3172,18 @@ impl<'pass> TableFormattingContext<'pass> {
         let collapsed = cell_box.uses_collapsing_borders_model();
         let block_end_offset = cell_box.border_box_bottom(collapsed);
         let block_size = cell_box.border_box_block_size(collapsed);
+        // NB: The mirror shift of the first baseline that cell_baseline takes as it is, where the cell has one.
+        let content_baselines = self.cell_layouts[cell_index].content_baselines;
+        let cell_mirror_shift = if content_baselines.first.is_some() {
+            content_baselines.first_mirror_shift
+        } else {
+            CssPixels::default()
+        };
         let row = &mut self.rows[cell.row_index];
         if box_alignment::cell_alignment(*style) == box_alignment::CellAlignment::Baseline {
+            if row.baseline.is_none_or(|baseline| cell.baseline > baseline) {
+                row.baseline_mirror_shift = cell_mirror_shift;
+            }
             row.baseline = Some(
                 row.baseline
                     .map_or(cell.baseline, |baseline| baseline.max(cell.baseline)),
@@ -3971,6 +3984,7 @@ impl<'pass> TableFormattingContext<'pass> {
         if relaid_out_any_cell {
             for row in &mut self.rows {
                 row.baseline = None;
+                row.baseline_mirror_shift = CssPixels::default();
                 row.max_cell_descent = None;
                 row.smallest_cell_block_end_offset = None;
             }
@@ -4262,15 +4276,25 @@ impl<'pass> TableFormattingContext<'pass> {
             .filter(|&row_index| !self.rows[row_index].is_collapsed)
             .collect::<Vec<_>>();
         let content_block_offset = self.table_box_content_block_offset_in_wrapper;
-        self.derived_baselines_of_root_box.set(DerivedBaselines::new(
-            visible_rows
-                .first()
-                .map(|&row_index| baseline_in_wrapper(row_index) - content_block_offset),
-            visible_rows
-                .last()
-                .map(|&row_index| baseline_in_wrapper(row_index) - content_block_offset),
-            None,
-        ));
+        self.derived_baselines_of_root_box.set(
+            DerivedBaselines::new(
+                visible_rows
+                    .first()
+                    .map(|&row_index| baseline_in_wrapper(row_index) - content_block_offset),
+                visible_rows
+                    .last()
+                    .map(|&row_index| baseline_in_wrapper(row_index) - content_block_offset),
+                None,
+            )
+            .with_mirror_shifts(
+                visible_rows.first().map_or_else(CssPixels::default, |&row_index| {
+                    self.rows[row_index].baseline_mirror_shift
+                }),
+                visible_rows.last().map_or_else(CssPixels::default, |&row_index| {
+                    self.rows[row_index].baseline_mirror_shift
+                }),
+            ),
+        );
     }
 
     fn run(&mut self, run: &FormattingContextRun<'pass>, input: LayoutInput, inline_layout: Option<TableInlineLayout>) {

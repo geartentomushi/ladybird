@@ -20,8 +20,8 @@ use crate::dom::strings::units_equal_ascii;
 use crate::html::microsyntaxes::code_units;
 use crate::html::presentational_hints::{attribute_in_no_namespace, in_quirks_mode};
 use crate::layout::svg_formatting_context::{
-    FfiSvgAttributeFacts, FfiSvgLengthValue, FfiSvgTextPosition, SVG_LENGTH_KIND_LENGTH, SVG_LENGTH_KIND_NUMBER,
-    SVG_LENGTH_KIND_PERCENTAGE,
+    FfiSvgLengthValue, FfiSvgTextPosition, SVG_LENGTH_KIND_LENGTH, SVG_LENGTH_KIND_NUMBER, SVG_LENGTH_KIND_PERCENTAGE,
+    SvgAttributeFacts,
 };
 use crate::render_state::DocumentHost;
 use crate::stage::MainThread;
@@ -126,31 +126,6 @@ pub fn parse_svg_angle(input: ak::Utf16StringUnits<'_>) -> Option<(f32, Option<u
     }
 }
 
-/// # Safety
-///
-/// `input` is the identity of a live AK::Utf16String.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_svg_marker_length(input: usize, initial: f64) -> FfiSvgLengthValue {
-    let input = unsafe { ak::Utf16String::from_raw_borrowed(input) };
-    parse_length(&code_units(input.as_units())).unwrap_or(FfiSvgLengthValue {
-        value: initial,
-        kind: SVG_LENGTH_KIND_NUMBER,
-        unit: 0,
-    })
-}
-
-/// # Safety
-///
-/// `input` is the identity of a live AK::Utf16String.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_svg_marker_angle_radians(input: usize) -> f32 {
-    let input = unsafe { ak::Utf16String::from_raw_borrowed(input) };
-    parse_svg_angle(input.as_units()).map_or(0., |(value, unit)| match unit {
-        Some(unit) => crate::css::table_group_builder::angle_value_to_radians(f64::from(value), unit) as f32,
-        None => value.to_radians(),
-    })
-}
-
 fn length_list_attribute(element: Element<'_>, name: &str) -> Vec<FfiSvgLengthValue> {
     attribute_in_no_namespace(element, name)
         .map_or_else(Vec::new, |value| parse_length_list(&code_units(value.units())))
@@ -180,7 +155,7 @@ pub(crate) fn text_positions(element: Element<'_>) -> Box<[FfiSvgTextPosition]> 
         .collect()
 }
 
-/// The ‘textLength’ of a text positioning element `element`, where it gives a valid one.
+/// The ‘textLength’ of a text content element `element`, where it gives a valid one.
 /// https://svgwg.org/svg2-draft/text.html#TextElementTextLengthAttribute
 fn text_length(element: Element<'_>) -> Option<FfiSvgLengthValue> {
     let value = code_units(attribute_in_no_namespace(element, "textLength")?.units());
@@ -215,7 +190,7 @@ pub(crate) fn write_text_facts(
     main_thread: &mut MainThread<'_>,
     host: &DocumentHost,
     element: NodeRef,
-    facts: &mut FfiSvgAttributeFacts,
+    facts: &mut SvgAttributeFacts,
 ) {
     let class_id = element.class_id();
     if class_id == NodeClassId::SVGTextPathElement || class_id == NodeClassId::SVGPatternElement {
@@ -224,7 +199,7 @@ pub(crate) fn write_text_facts(
     let Some(view) = element.read(main_thread).as_element() else {
         return;
     };
-    if is_text_positioning_element(class_id) {
+    if is_text_positioning_element(class_id) || class_id == NodeClassId::SVGTextPathElement {
         facts.text_length = text_length(view).unwrap_or_default();
         // https://svgwg.org/svg2-draft/text.html#TextElementLengthAdjustAttribute
         // lengthAdjust = "spacing | spacingAndGlyphs"

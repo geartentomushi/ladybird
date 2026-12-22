@@ -32,9 +32,14 @@ ExtensionRegistry::ExtensionRegistry(Optional<ByteString> uuids_path, StringView
 
 ExtensionRegistry::~ExtensionRegistry()
 {
-    for (auto& extension : m_extensions)
-        extension->did_unload({});
+    unload_all_for_exit();
     FFI::web_extensions_registry_destroy(m_registry);
+}
+
+void ExtensionRegistry::unload_all_for_exit()
+{
+    for (auto& extension : exchange(m_extensions, {}))
+        extension->did_unload({});
 }
 
 ErrorOr<void, String> ExtensionRegistry::forget(StringView id)
@@ -210,6 +215,38 @@ ErrorOr<ExtensionInstallPrompt, ExtensionError> ExtensionRegistry::begin_install
     prompt.notice = object.get_string("notice"sv).value_or({});
     prompt.replaces_folder_copy = object.get_bool("replacesFolderCopy"sv).value_or(false);
     return prompt;
+}
+
+bool ExtensionRegistry::permission_prompt(Extension const& extension, StringView permissions_json, Optional<ExtensionPermissionPrompt>& prompt) const
+{
+    Optional<String> prompt_json;
+    auto is_valid = FFI::web_extensions_registry_permission_prompt(m_registry, extension.ffi_extension({}), bytes_of(permissions_json), &prompt_json, [](void* context, FFI::FfiBytes json) {
+        String text;
+        set_error(&text, json);
+        *static_cast<Optional<String>*>(context) = move(text);
+    });
+    if (!is_valid || !prompt_json.has_value())
+        return is_valid;
+    // NB: The crate made the JSON, so it has every key.
+    auto json = MUST(JsonValue::from_string(*prompt_json));
+    auto const& object = json.as_object();
+    prompt = ExtensionPermissionPrompt {
+        .title = object.get_string("title"sv).value_or({}),
+        .intro = object.get_string("intro"sv).value_or({}),
+        .groups = permission_groups_of(object, "groups"sv),
+    };
+    return true;
+}
+
+ErrorOr<String> ExtensionRegistry::change_granted_permissions(Extension& extension, StringView permissions_json, bool is_grant)
+{
+    if (!extension.is_loaded())
+        return Error::from_string_literal("The extension is not loaded");
+    String changed;
+    if (!FFI::web_extensions_registry_change_granted_permissions(m_registry, extension.ffi_extension({}), bytes_of(permissions_json), is_grant, &changed, set_error))
+        return Error::from_string_literal("The permissions could not be changed");
+    extension.permissions_did_change({});
+    return changed;
 }
 
 ErrorOr<Vector<ExtensionPermissionGroup>, String> ExtensionRegistry::installed_permissions(StringView id) const

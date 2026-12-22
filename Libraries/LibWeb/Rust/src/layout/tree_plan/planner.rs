@@ -20,7 +20,6 @@ use super::{
 };
 use crate::css::style::RetainedState;
 use crate::css::style::bridge::{ElementBoxKind, element_adjustment_fact, element_construction_fact};
-use crate::css::style::fast_hash::FastSet as HashSet;
 use crate::css::style::tree::StyleNodeID;
 use crate::layout::ComputedValuesView;
 use crate::layout::FfiDisplay;
@@ -2413,7 +2412,7 @@ impl<'a> Planner<'a> {
             return self.plan_display_contents(element);
         }
         match layout_kind {
-            // Only directly referenced masks, clip paths and markers inherit this construction mode.
+            // Only direct mask, clip-path and marker uses inherit this construction mode.
             ElementLayoutKind::SvgMask | ElementLayoutKind::SvgClipPath | ElementLayoutKind::SvgMarker => {
                 self.layout_svg_resource_with_forced_root = false;
             }
@@ -2470,7 +2469,14 @@ impl<'a> Planner<'a> {
 
         let parent = self.current_parent();
         let is_inline_outside = box_facts & box_fact::INLINE_OUTSIDE != 0;
-        if node_facts::kind_is_svg_resource_box(kind) {
+        if node_facts::kind_is_svg_resource_box(kind)
+            || self.engine.element_adjustment_facts(element)
+                & (element_adjustment_fact::IS_SVG_MASK_ELEMENT
+                    | element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT
+                    | element_adjustment_fact::IS_SVG_PATTERN_ELEMENT)
+                != 0
+            || construction_facts & element_construction_fact::IS_SVG_MARKER_ELEMENT != 0
+        {
             self.latest_resource_boxes.insert(element, node);
         }
         // A backdrop is a sibling of its originating top-layer element, placed before it.
@@ -2773,13 +2779,13 @@ impl<'a> Planner<'a> {
         if plans_svg_resources && svg_attributes.is_graphics_element {
             // NB: The box of an SVG resource a graphics element references is built again with the element's list.
             let in_unit_list = std::mem::take(&mut self.in_unit_list);
-            self.plan_svg_resources(element, node, svg_attributes.style_references);
+            self.plan_svg_resources(element, node, *svg_attributes);
             self.in_unit_list = in_unit_list;
         } else if plans_svg_resources
             && self.engine.element_adjustment_facts(element) & element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT != 0
             && let Some(clip_path) = self
                 .arena
-                .element_by_svg_reference(element, svg_attributes.style_references.clip_path)
+                .element_by_svg_reference(element, svg_attributes.clip_path_reference_atom)
                 .filter(|&resolved| {
                     self.engine.element_adjustment_facts(resolved) & element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT
                         != 0
@@ -2849,8 +2855,7 @@ impl<'a> Planner<'a> {
             let atom = self
                 .arena
                 .style_node_svg_attribute_facts(element)
-                .style_references
-                .clip_path;
+                .clip_path_reference_atom;
             self.plan_css_box_clip_path(element, node, atom);
         }
         if has_style_containment {
@@ -3031,7 +3036,7 @@ impl<'a> Planner<'a> {
         &mut self,
         referrer: StyleNodeID,
         node: NodeSlotId,
-        references: crate::layout::svg_formatting_context::FfiSvgStyleReferences,
+        svg_attributes: crate::layout::svg_formatting_context::SvgAttributeFacts,
     ) {
         let reference = |atom, required_fact: u32| {
             self.arena
@@ -3040,30 +3045,48 @@ impl<'a> Planner<'a> {
         };
         let mask_and_clip = [
             if self.arena.local_mask_layers(referrer).is_empty() {
-                reference(references.mask, element_adjustment_fact::IS_SVG_MASK_ELEMENT)
+                reference(
+                    svg_attributes.mask_reference_atom,
+                    element_adjustment_fact::IS_SVG_MASK_ELEMENT,
+                )
             } else {
                 self.plan_local_mask_layers(referrer, node);
                 None
             },
-            reference(references.clip_path, element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT),
+            reference(
+                svg_attributes.clip_path_reference_atom,
+                element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT,
+            ),
         ];
         let patterns = [
-            reference(references.fill, element_adjustment_fact::IS_SVG_PATTERN_ELEMENT),
-            reference(references.stroke, element_adjustment_fact::IS_SVG_PATTERN_ELEMENT),
+            reference(
+                svg_attributes.fill_reference_atom,
+                element_adjustment_fact::IS_SVG_PATTERN_ELEMENT,
+            ),
+            reference(
+                svg_attributes.stroke_reference_atom,
+                element_adjustment_fact::IS_SVG_PATTERN_ELEMENT,
+            ),
         ];
-
-        let mut markers = HashSet::default();
-        for marker_reference in [references.marker_start, references.marker_mid, references.marker_end] {
-            if let Some(marker) = self.arena.element_by_svg_reference(referrer, marker_reference)
+        for resource in mask_and_clip.into_iter().flatten() {
+            self.plan_svg_resource_with_forced_root(referrer, node, resource);
+        }
+        let marker_fragments = [
+            svg_attributes.marker_start_reference_atom,
+            svg_attributes.marker_mid_reference_atom,
+            svg_attributes.marker_end_reference_atom,
+        ];
+        for (index, &fragment) in marker_fragments.iter().enumerate() {
+            // NB: Marker positions that reference the same fragment share one resource box.
+            if fragment == 0 || marker_fragments[..index].contains(&fragment) {
+                continue;
+            }
+            if let Some(marker) = self.arena.element_by_svg_reference(referrer, fragment)
                 && self.engine.element_construction_facts(marker) & element_construction_fact::IS_SVG_MARKER_ELEMENT
                     != 0
             {
-                markers.insert(marker);
+                self.plan_svg_resource_with_forced_root(referrer, node, marker);
             }
-        }
-
-        for resource in mask_and_clip.into_iter().flatten().chain(markers) {
-            self.plan_svg_resource_with_forced_root(referrer, node, resource);
         }
         let mut seen_content_elements: smallvec::SmallVec<[StyleNodeID; 2]> = smallvec::SmallVec::new();
         for pattern in patterns.into_iter().flatten() {
@@ -3447,7 +3470,7 @@ impl<'a> Planner<'a> {
     ) -> Option<u32> {
         use crate::layout::generated_content::{
             AccessibleText, ContentItem, ContentRecord, MarkerContent, content_is_normal, marker_content,
-            marker_counter_styles_in_use, resolve_content,
+            resolve_content,
         };
         let engine = self.engine;
         let arena = self.arena;
@@ -3463,11 +3486,11 @@ impl<'a> Planner<'a> {
         if shape.is_list_item_marker && content_is_normal(view.content_value()) {
             let list_item_style = list_item_style.expect("a list marker belongs to a list item box with a style");
             let content = marker_content(arena, tree_scope, view, list_item_style);
-            let counter_styles = marker_counter_styles_in_use(&content);
+            let shows_counter_value = content.shows_counter_value();
             self.content.records.push((
                 owner,
                 ContentRecord {
-                    counter_styles,
+                    shows_counter_value,
                     accessible_text: AccessibleText::Unchanged,
                 },
             ));
@@ -3492,11 +3515,7 @@ impl<'a> Planner<'a> {
                     None
                 }
                 MarkerContent::CounterStyle(counter_style) => {
-                    if !counter_style
-                        .as_deref()
-                        .unwrap_or(crate::css::counter_representation::decimal())
-                        .representation_is_constant()
-                    {
+                    if shows_counter_value {
                         self.report_list_item_counter_rendering(element);
                     }
                     let row = self.push_generated_text_row(element, generated_for);
@@ -3569,7 +3588,7 @@ impl<'a> Planner<'a> {
             self.content.records.push((
                 owner,
                 ContentRecord {
-                    counter_styles: resolved.counter_styles,
+                    shows_counter_value: resolved.shows_counter_value,
                     accessible_text: resolved.accessible_text,
                 },
             ));
@@ -3962,7 +3981,7 @@ impl<'a> Planner<'a> {
             .text_parent(text)
             .filter(|parent| parent.element_index().is_some())
             && !engine.publishes_no_pseudo_element_records(parent)
-            && self.holds_highlight_style(parent)
+            && self.engine.publishes_highlight_style(parent)
         {
             text_facts |= box_fact::PARENT_HOLDS_HIGHLIGHT_STYLE;
         }
@@ -4106,11 +4125,6 @@ impl<'a> Planner<'a> {
             return !kind_can_have_children(principal_box.kind, principal_box.flags) || style.display.is_table_column();
         }
         false
-    }
-
-    /// Whether the element published a record for a highlight pseudo-element.
-    fn holds_highlight_style(&self, element: StyleNodeID) -> bool {
-        element_holds_highlight_style(self.engine, element)
     }
 
     /// A text's contribution to what comes before later white space texts among its layout parent's boxes.
@@ -4264,17 +4278,6 @@ struct PseudoElementBoxShape {
     is_list_item_marker: bool,
     marker_position_is_inside: bool,
     decision: PseudoElementDecision,
-}
-
-pub(crate) fn element_holds_highlight_style(engine: &RetainedState, element: StyleNodeID) -> bool {
-    crate::painting::selection::HighlightPseudoElement::ALL
-        .iter()
-        .any(|highlight| {
-            engine
-                .pseudo_published_style_record(element, highlight.pseudo_kind())
-                .is_some()
-        })
-        || !engine.pseudo_published_custom_highlight_records(element).is_empty()
 }
 
 /// What the walk reads of an element to plan its box, before it places anything: what the style mirror published for
@@ -4446,7 +4449,7 @@ fn prepare_element(
         };
     };
     let publishes_no_pseudo_element_records = engine.publishes_no_pseudo_element_records(element);
-    let holds_highlight_style = !publishes_no_pseudo_element_records && element_holds_highlight_style(engine, element);
+    let holds_highlight_style = !publishes_no_pseudo_element_records && engine.publishes_highlight_style(element);
     let groups = published.payloads;
     let mut flags = node_facts::construction_flags(kind, false, construction_facts);
     // A media element renders the children of its shadow root, such as its controls.

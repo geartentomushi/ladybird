@@ -229,7 +229,7 @@ fn list_may_change_in_part(host: &TreeBuilderHost<'_>, root: LayoutNode, element
             && engine.element_adjustment_facts(element)
                 & (element_adjustment_fact::IS_SVG_ELEMENT | element_adjustment_fact::IS_SVG_SWITCH_ELEMENT)
                 == 0
-            && arena.style_node_svg_attribute_facts(element).style_references.clip_path == 0
+            && arena.style_node_svg_attribute_facts(element).clip_path_reference_atom == 0
             && engine
                 .element_published_box_facts(element)
                 .is_some_and(|facts| facts.content_visibility == content_visibility::VISIBLE)
@@ -735,6 +735,9 @@ fn last_kept_entry_showing_counter_value(
 ) -> Option<u32> {
     use crate::layout::counters::CounterOwner;
     let generated_content = arena.generated_content();
+    if !generated_content.any_content_shows_counter_value() {
+        return None;
+    }
     if generated_content.shows_counter_value(CounterOwner {
         element,
         generated_for: crate::layout::node_data::GENERATED_FOR_AFTER,

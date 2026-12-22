@@ -1880,7 +1880,9 @@ static void process_http_network_or_cache_response(Infrastructure::FetchParams c
         }
 
         // 3. If request’s use-URL-credentials flag is unset or isAuthenticationFetch is true, then:
-        if (!request->use_url_credentials() || is_authentication_fetch == IsAuthenticationFetch::Yes) {
+        // INTEROP: A current URL without credentials makes the fetch of step 4 an exact copy of this one, which other
+        //          browsers do not send. So such a request goes on as if the flag were unset.
+        if (!request->use_url_credentials() || !request->current_url().includes_credentials() || is_authentication_fetch == IsAuthenticationFetch::Yes) {
             // 1. If fetchParams is canceled, then return the appropriate network error for fetchParams.
             if (fetch_params.is_canceled()) {
                 fetch_params.discard_response_body(*response);
@@ -2524,7 +2526,26 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
     load_request.set_method(request->method());
     load_request.set_cache_mode(request->cache_mode());
     load_request.set_include_credentials(include_credentials);
-    load_request.set_same_site_context(request->same_site_context());
+    // https://fetch.spec.whatwg.org/#http-network-or-cache-fetch
+    // 15. If response’s status is 401, httpRequest’s response tainting is not "cors", includeCredentials is true,
+    //     and request’s traversable for user prompts is a traversable navigable:
+    // INTEROP: A cross-origin "no-cors" request, whose response tainting is "opaque", is not answered either, as other
+    //          browsers refuse to prompt for at least cross-origin images. So only navigations and same-origin
+    //          requests, whose response tainting is "basic", may be answered.
+    // NB: The value only narrows what RequestServer does, so it is fine that it comes from this process.
+    load_request.set_allows_http_authentication(request->response_tainting() == Infrastructure::Request::ResponseTainting::Basic
+        && include_credentials == HTTP::Cookie::IncludeCredentials::Yes
+        && request->traversable_for_user_prompts().has<HTML::CrossProcessId>());
+    auto same_site_context = request->same_site_context();
+    // AD-HOC: A request of script (no destination) to a URL that the embedder treats as same-origin for request's
+    //         origin is same-site. main_fetch() keeps its response tainting "basic" only while every URL of its redirect
+    //         chain is such a URL. The embedder checks this claim again.
+    if (!request->destination().has_value() && request->mode() == Infrastructure::Request::Mode::CORS
+        && request->response_tainting() == Infrastructure::Request::ResponseTainting::Basic
+        && request->origin().has<URL::Origin>()
+        && origin_may_read_url(request->origin().get<URL::Origin>(), request->current_url()))
+        same_site_context.status = HTTP::Cookie::SameSiteStatus::SameSite;
+    load_request.set_same_site_context(same_site_context);
     load_request.set_initiator_type(request->initiator_type());
     load_request.set_destination(request->destination());
     load_request.set_request_mode(request->mode());

@@ -358,7 +358,12 @@ public:
             record_rendering_invalidation();
     }
     bool needs_to_record_display_list() const { return m_needs_to_record_display_list; }
-    void set_needs_to_record_display_list() { m_needs_to_record_display_list = true; }
+    void set_needs_to_record_display_list()
+    {
+        m_needs_to_record_display_list = true;
+        invalidate_cached_background_darkness();
+    }
+    void invalidate_cached_background_darkness() { m_cached_document_is_already_dark = {}; }
     void repaint_after_compositor_process_reconnect();
 
     [[nodiscard]] bool has_inclusive_ancestor_with_visibility_hidden() const;
@@ -386,7 +391,6 @@ public:
     void set_force_dark_enabled(bool);
     void set_force_dark_thresholds(i32 foreground, i32 background);
     bool active_document_opts_out_of_force_dark() const;
-    bool active_document_is_already_dark() const;
     bool force_dark_applies_to_active_document() const;
     bool force_dark_enabled() const { return m_force_dark_enabled; }
     PaintConfig stamp_paint_config(PaintConfig) const;
@@ -484,7 +488,7 @@ private:
     Compositor::SealedPresentation seal_presentation(Layout::BegunRead const&, DOM::Document&, PaintConfig const&, bool records_display_list);
     void finish_recording_in_flight(RecordingInFlight&, Layout::RustFFI::FfiRecordingLanding, bool presented_other_scroll_offsets);
 
-    Optional<CSSPixelPoint> to_local_root_viewport_position(CSSPixelPoint);
+    Optional<CSSPixelRect> to_local_root_viewport_rect(CSSPixelRect);
 
     // A navigation the UI process is to continue: it checks unloading, then creates the navigation params.
     struct NavigationParkedForPopulation {
@@ -687,6 +691,7 @@ private:
 
     bool m_should_show_line_box_borders { false };
     bool m_force_dark_enabled { false };
+    mutable Optional<bool> m_cached_document_is_already_dark;
     bool m_force_dark_default { false };
     HashMap<String, bool> m_force_dark_per_host;
     i32 m_force_dark_foreground_threshold { default_force_dark_foreground_threshold };

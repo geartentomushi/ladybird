@@ -34,11 +34,11 @@ Status tags:
 
 ---
 
-### Fork sync follow-up — Restore navigation on sites that crash in LibJS *(Active)*
+### Fork sync follow-up — Restore navigation on sites that crash in LibJS *(Fixed upstream)*
 - **Issue**: CapCut, Chaturbate and Telekom could crash the renderer while running JavaScript after the upstream sync.
 - **Fix**: temporary revert of upstream [`5669e9c4c98`](https://github.com/LadybirdBrowser/ladybird/commit/5669e9c4c98e1303f97302e0843eb5c6bbc78789) until upstream fixes it.
 - **Verification**: CapCut loaded 8/8 times on the parent commit and crashed 8/8 times on the reverted commit. All three sites loaded 8/8 times on the sync branch with the revert applied.
-- **Still needed**: Upstream has not changed or reverted the shared register code generation through [`b602bf0970`](https://github.com/LadybirdBrowser/ladybird/commit/b602bf0970e1a245a82ab153089bf2cf2644fe65). Its later codegen changes, such as recording binary operator destinations and emitting array literals in one place, were kept on top of the revert.
+- **Upstream**: Upstream's later code generation changes up to [`f6960e9147`](https://github.com/LadybirdBrowser/ladybird/commit/f6960e9147e8854754c45e30dfd8567e8ee21cc0) no longer crash on these sites: with upstream's code generation, CapCut, Chaturbate and Telekom each loaded 8/8 times. The revert was dropped in the step 3 sync.
 
 ### Fork sync follow-up — Move relatively positioned inline boxes the right way in `vertical-lr` *(Active)*
 - **Issue**: In `vertical-lr` text, `getBoundingClientRect()` reported a relatively positioned inline box (and ruby bases inside one) shifted the opposite way from where it was painted.
@@ -402,6 +402,7 @@ Status tags:
 - **Issue**: Drop-down selects with `appearance: menulist-button` could still show a rounded native frame, unlike drop-down selects styled with an author background or border.
 - **Why it existed**: Painting treated `menulist-button` like `auto` even though HTML defines it to use the drop-down's non-native appearance.
 - **Fix**: Paint these drop-downs with their CSS borders and backgrounds, preserving their chevrons and leaving list boxes and other controls unchanged.
+- **Upstream**: Upstream now also skips the native style layer for `menulist-button` selects, but for list boxes too. The fork limits that to drop-down selects, since CSS UI says `menulist-button` acts like `auto` on anything else.
 
 ### [PR #271](https://github.com/geartentomushi/ladybird/pull/271) — Size and fragment descendant column spanners *(Active)*
 - **Issue**: A spanner inside a block in a nested multicol was only one column wide, and the following positioned content could land in the wrong outer column.
@@ -453,10 +454,12 @@ Status tags:
 - **Why it existed**: The default stylesheet used physical `padding: 1px 3px`, which left 3px of padding on the left and right edges (the block axis) in vertical writing modes instead of 1px.
 - **Fix**: Switched the default text-input rule to logical `padding-block: 1px; padding-inline: 3px;` so block-axis padding stays 1px in every writing mode.
 
-### [PR #237](https://github.com/geartentomushi/ladybird/pull/237) — Place and paint SVG path markers *(Active)*
+### [PR #237](https://github.com/geartentomushi/ladybird/pull/237) — Place and paint SVG path markers *(Partially superseded)*
 - **Issue**: `<marker>` elements referenced by `marker-start`, `marker-mid` and `marker-end` on paths, lines, polylines and polygons were never drawn, so arrowheads and dots on charts and diagrams were missing.
 - **Why it existed**: The marker properties reached computed style ([PR #230](https://github.com/geartentomushi/ladybird/pull/230)), but layout built no boxes for referenced markers and painting never placed them at the shape's vertices.
 - **Fix**: Cherry-picked the placement and painting commits of upstream's unmerged [LadybirdBrowser/ladybird#16396](https://github.com/LadybirdBrowser/ladybird/pull/16396) (and the upstream fix it relies on for resource-content percentages), keeping their authorship: markers are laid out as SVG resources, sized from `markerWidth`/`markerHeight`/`markerUnits`, fitted with `viewBox`, positioned by `refX`/`refY`, rotated by `orient` (angles, `auto`, `auto-start-reverse` along lines, Béziers and arcs), clipped to their viewport and repainted when the marker or its target changes. Adapted to the fork's local mask layers and recorder.
+- **Upstream**: The marker PR landed upstream, including [`61af3529f8`](https://github.com/LadybirdBrowser/ladybird/commit/61af3529f8) (marker boxes), [`7fc5aaee89`](https://github.com/LadybirdBrowser/ladybird/commit/7fc5aaee89) (painting at path endpoints) and [`c80f4393ed`](https://github.com/LadybirdBrowser/ladybird/commit/c80f4393ed) (viewport clipping). The fork now uses upstream's placement, sizing, orientation and viewport clipping.
+- **Retained fix**: The fork keeps markers working with its local mask layers and caps how many times markers nested inside marker content are built and painted.
 
 ### [PR #274](https://github.com/geartentomushi/ladybird/pull/274) — Keep SVG markers visible with classic scrollbars *(Active)*
 - **Issue**: SVG markers with `overflow="scroll"` could nearly disappear when classic scrollbars were enabled, as in WPT `marker-005`.
@@ -1312,10 +1315,11 @@ Status tags:
 - **Why it existed**: The browser lost track of the stylesheet when it computed the custom property's value.
 - **Fix**: Resolve registered URLs using the stylesheet that declared them before substituting them into other properties. Unregistered values still use the base of the declaration that consumes them.
 
-### [PR #230](https://github.com/geartentomushi/ladybird/pull/230) — Parse the SVG `marker` properties *(Active)*
+### [PR #230](https://github.com/geartentomushi/ladybird/pull/230) — Parse the SVG `marker` properties *(Fixed upstream)*
 - **Issue**: `marker`, `marker-start`, `marker-mid` and `marker-end` were unknown, so style declarations, SVG `marker-*` attributes and `getComputedStyle()` ignored them (computed `marker: none` failed).
 - **Why it existed**: The properties were never added to the CSS property list; upstream has them only in its unmerged SVG marker painting PR ([LadybirdBrowser/ladybird#16396](https://github.com/LadybirdBrowser/ladybird/pull/16396)).
 - **Fix**: Cherry-picked that PR's cascade commits: the three inherited `none | <url>` longhands, the `marker` shorthand that sets all three, and the SVG presentation attributes. Markers are still not placed or painted.
+- **Upstream**: [`276f04d3bd`](https://github.com/LadybirdBrowser/ladybird/commit/276f04d3bd), [`f1f088ba1c`](https://github.com/LadybirdBrowser/ladybird/commit/f1f088ba1c) and [`79ad5935b6`](https://github.com/LadybirdBrowser/ladybird/commit/79ad5935b6) landed the same longhands, shorthand and presentation attributes. The fork now uses upstream's code.
 
 ### Interpolate registered transform custom properties *(Active; PR pending)*
 - **Issue**: Registered transform custom properties jumped to the end value instead of animating smoothly.

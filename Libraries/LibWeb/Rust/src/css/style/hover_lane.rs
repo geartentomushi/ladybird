@@ -746,7 +746,7 @@ impl StyleEngine {
             return Some("images the host loads");
         }
         if self.is_in_svg_resource(node, super::bridge::element_construction_fact::IS_SVG_MARKER_ELEMENT) {
-            return Some("a marker whose instances the host rebuilds");
+            return Some("marker content the host restyles under every reference");
         }
         if self.hover_row_moves_svg_references(row) {
             return Some("SVG references the host publishes");
@@ -754,7 +754,8 @@ impl StyleEngine {
         None
     }
 
-    /// Whether `row` may move a mask, clip path, paint server or marker reference that the host publishes.
+    /// Whether `row` may move what the host publishes of the SVG resources its element's style names: its mask, clip
+    /// path, fill, stroke and markers.
     fn hover_row_moves_svg_references(&self, row: &FfiStyleDelta) -> bool {
         use crate::css::computed_value_types::SVG_PAINT_URL;
         use crate::css::computed_value_views::ComputedValuesView;

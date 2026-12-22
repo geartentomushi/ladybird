@@ -123,7 +123,7 @@ pub struct Val {
     pub is_global: bool,
     pub is_const: bool,
     /// A binding that is known to be initialized, like a `var`.
-    pub is_var: bool,
+    pub known_initialized: bool,
     /// The binding of a declaration, which this write gives its first value. An assignment to a binding doesn't.
     pub initializes: bool,
 }
@@ -159,6 +159,7 @@ struct Comparison {
     arith_feedback: u16,
     lhs: Operand,
     rhs: Operand,
+    source_offset: SourceOffset,
 }
 
 /// A comparison that was just emitted, in case it turns out to feed a conditional jump.
@@ -1385,8 +1386,25 @@ impl Generator<'_> {
             cache: u32::MAX,
             is_global: false,
             is_const: false,
-            is_var: false,
+            known_initialized: false,
             initializes: false,
+        });
+    }
+
+    /// Releases the operands' temporaries and uses the first available register for the result.
+    #[inline(always)]
+    fn push_result(&mut self, first_temporary: u32, emit: impl FnOnce(&mut Self, Operand)) {
+        self.release_temporaries_from(first_temporary);
+        let dst = self.temporary();
+        emit(self, dst);
+        self.push_value(dst, first_temporary);
+    }
+
+    /// Like `push_result()`, but allows a subsequent move to redirect the instruction's destination.
+    #[inline(always)]
+    fn push_result_of<I: TypedInstruction>(&mut self, first_temporary: u32, instruction: impl FnOnce(Operand) -> I) {
+        self.push_result(first_temporary, |generator, dst| {
+            generator.put_with_destination(instruction(dst), dst);
         });
     }
 
@@ -1427,8 +1445,6 @@ impl Generator<'_> {
         self.put(op::CreateArguments {
             dst: Some(dst),
             kind: kind as u8,
-            is_immutable: false,
-            creates_parameter_bindings: false,
         });
         dst
     }
@@ -1682,6 +1698,7 @@ impl Generator<'_> {
             arith_feedback,
             lhs,
             rhs,
+            source_offset: self.current_source_offset,
         };
         self.put_fused_jump(comparison, true_target, false_target);
     }
@@ -1693,7 +1710,10 @@ impl Generator<'_> {
             arith_feedback,
             lhs,
             rhs,
+            source_offset,
         } = comparison;
+        // NB: An exception from the comparison points at its operator, not at the statement that branches on it.
+        let position = core::mem::replace(&mut self.current_source_offset, source_offset);
         macro_rules! fused {
             ($($operator:ident => $jump:ident, $jump_loop:ident;)*) => {
                 match operator {
@@ -1718,6 +1738,7 @@ impl Generator<'_> {
             StrictlyEquals => JumpStrictlyEquals, JumpStrictlyEqualsLoop;
             StrictlyInequals => JumpStrictlyInequals, JumpStrictlyInequalsLoop;
         );
+        self.current_source_offset = position;
     }
 
     // --- Leaves ---
@@ -1752,7 +1773,7 @@ impl Generator<'_> {
     }
 
     #[inline(always)]
-    fn check_local_is_initialized(&mut self, local: Operand) {
+    fn check_local_is_initialized(&mut self, local: Operand, initialized: bool) {
         if local.is_argument() {
             if self
                 .context
@@ -1764,7 +1785,7 @@ impl Generator<'_> {
                 self.emit_mov(local, empty);
                 self.put(op::ThrowIfTDZ { src: local });
             }
-        } else if self.local_has_temporal_dead_zone(local.index()) && !self.is_local_initialized(local.index()) {
+        } else if !initialized && self.context.scope.is_local_lexical(local.index()) {
             // NB: The initializer of a local sees it in its dead zone, whatever the iteration before left in there.
             let is_being_initialized = self
                 .context
@@ -1786,7 +1807,7 @@ impl Generator<'_> {
         let first_temporary = self.next_temporary();
         if ident.is_local() {
             let local = self.local_operand(&ident);
-            self.check_local_is_initialized(local);
+            self.check_local_is_initialized(local, ident.initialized);
             self.push_value(local, first_temporary);
             return;
         }
@@ -1815,46 +1836,43 @@ impl Generator<'_> {
                 }
             }
         }
-        let dst = self.temporary();
         let identifier = self.intern_identifier(ident.name);
         if ident.is_global {
             let cache = self.next_global_variable_cache();
             let value_feedback = self.next_value_feedback();
-            self.put_with_destination(
-                op::GetGlobal {
-                    value_feedback,
-                    dst,
-                    identifier,
-                    cache,
-                },
+            self.push_result_of(first_temporary, |dst| op::GetGlobal {
+                value_feedback,
                 dst,
-            );
+                identifier,
+                cache,
+            });
         } else {
-            emit_get_binding(self, dst, identifier, ident.is_known_initialized());
+            self.push_result(first_temporary, |generator, dst| {
+                emit_get_binding(generator, dst, identifier, ident.is_known_initialized());
+            });
         }
-        self.push_value(dst, first_temporary);
     }
 
     /// What `typeof ident` gives, which unlike a reference does not throw for a name that nothing binds.
     /// The keyword is at `position`.
     pub(super) fn value_of_typeof_identifier(&mut self, ident: Identifier, position: SourceOffset) {
         let first_temporary = self.next_temporary();
-        let dst = self.temporary();
         if ident.is_local() {
-            let local = self.local_operand(&ident);
-            self.check_local_is_initialized(local);
-            self.put_with_destination(op::Typeof { dst, src: local }, dst);
-        } else {
-            self.current_source_offset = position;
-            let identifier = self.intern_identifier(ident.name);
-            if ident.is_global {
-                let cache = self.next_global_variable_cache();
-                self.put_with_destination(op::TypeofGlobal { dst, identifier, cache }, dst);
-            } else {
-                emit_typeof_binding(self, dst, identifier, ident.is_known_initialized());
-            }
+            let src = self.local_operand(&ident);
+            self.check_local_is_initialized(src, ident.initialized);
+            self.push_result_of(first_temporary, |dst| op::Typeof { dst, src });
+            return;
         }
-        self.push_value(dst, first_temporary);
+        self.current_source_offset = position;
+        let identifier = self.intern_identifier(ident.name);
+        if ident.is_global {
+            let cache = self.next_global_variable_cache();
+            self.push_result_of(first_temporary, |dst| op::TypeofGlobal { dst, identifier, cache });
+        } else {
+            self.push_result(first_temporary, |generator, dst| {
+                emit_typeof_binding(generator, dst, identifier, ident.is_known_initialized());
+            });
+        }
     }
 
     // --- Member access ---
@@ -1866,18 +1884,14 @@ impl Generator<'_> {
             let key = self.intern_property_key(name);
             if self.context.names.is_length_property_key(key) {
                 let first_temporary = self.pop_value().first_temporary;
-                self.release_temporaries_from(first_temporary);
-                let dst = self.temporary();
-                self.put_with_destination(op::GetArgumentCount { dst }, dst);
-                self.push_value(dst, first_temporary);
+                self.push_result_of(first_temporary, |dst| op::GetArgumentCount { dst });
                 return;
             }
         }
         let (base, first_temporary) = self.pop_operand();
-        self.release_temporaries_from(first_temporary);
-        let dst = self.temporary();
-        self.put_get_by_id(dst, base, name);
-        self.push_value(dst, first_temporary);
+        self.push_result(first_temporary, |generator, dst| {
+            generator.put_get_by_id(dst, base, name);
+        });
     }
 
     #[inline(always)]
@@ -1919,25 +1933,18 @@ impl Generator<'_> {
         if values.len() >= 2 && values[values.len() - 2].kind == ValKind::FrameArguments {
             let (key, _) = self.pop_operand();
             let base = self.pop_value();
-            self.release_temporaries_from(base.first_temporary);
-            let dst = self.temporary();
-            self.put_with_destination(
-                op::GetArgument {
-                    dst,
-                    index: key,
-                    kind: base.name as u8,
-                },
+            self.push_result_of(base.first_temporary, |dst| op::GetArgument {
                 dst,
-            );
-            self.push_value(dst, base.first_temporary);
+                index: key,
+                kind: base.name as u8,
+            });
             return;
         }
         let (key, _) = self.pop_operand();
         let (base, first_temporary) = self.pop_operand();
-        self.release_temporaries_from(first_temporary);
-        let dst = self.temporary();
-        self.put_get_by_value(dst, base, key);
-        self.push_value(dst, first_temporary);
+        self.push_result(first_temporary, |generator, dst| {
+            generator.put_get_by_value(dst, base, key);
+        });
     }
 
     pub(super) fn put_get_by_value(&mut self, dst: Operand, base: Operand, key: Operand) {
@@ -2019,36 +2026,27 @@ impl Generator<'_> {
             cache: u32::MAX,
             is_global: false,
             is_const: false,
-            is_var: false,
+            known_initialized: false,
             initializes: false,
         });
     }
 
     /// `super` as what gets called, whose constructor comes before the arguments.
     pub(super) fn value_of_super_constructor(&mut self) {
-        let first_temporary = self.next_temporary();
-        let dst = self.temporary();
-        self.put(op::GetSuperConstructor { dst });
-        self.push_value(dst, first_temporary);
+        self.push_result_of(self.next_temporary(), |dst| op::GetSuperConstructor { dst });
     }
 
     /// `super(...)`, with the array of arguments on top of the stack.
     pub(super) fn super_call(&mut self) {
         let (arguments, _) = self.pop_operand();
         let (super_constructor, first_temporary) = self.pop_operand();
-        self.release_temporaries_from(first_temporary);
-        let dst = self.temporary();
         let call_feedback = self.next_call_feedback();
-        self.put_with_destination(
-            op::SuperCallWithArgumentArray {
-                call_feedback,
-                dst,
-                super_constructor,
-                arguments,
-            },
+        self.push_result_of(first_temporary, |dst| op::SuperCallWithArgumentArray {
+            call_feedback,
             dst,
-        );
-        self.push_value(dst, first_temporary);
+            super_constructor,
+            arguments,
+        });
     }
 
     /// `super(...)` without spread arguments, whose arguments are on top of the stack above the super constructor.
@@ -2058,54 +2056,41 @@ impl Generator<'_> {
             self.super_call();
             return;
         }
-        let arguments = self.take_operands(argument_count);
-        let (super_constructor, first_temporary) = self.pop_operand();
-        self.release_temporaries_from(first_temporary);
-        let dst = self.temporary();
-        let call_feedback = self.next_call_feedback();
-        self.put_with_destination(
-            op::SuperCall {
-                call_feedback,
-                dst,
-                super_constructor,
-                argument_count: operand_list_count(arguments.len()),
-                arguments: &arguments,
-            },
-            dst,
-        );
-        self.put(op::BindThisFromSuperCall { result: dst });
-        self.context.stream.operands = arguments;
-        self.push_value(dst, first_temporary);
+        self.with_operands(argument_count, |generator, arguments| {
+            let (super_constructor, first_temporary) = generator.pop_operand();
+            let call_feedback = generator.next_call_feedback();
+            generator.push_result(first_temporary, |generator, dst| {
+                generator.put(op::SuperCall {
+                    call_feedback,
+                    dst,
+                    super_constructor,
+                    argument_count: operand_list_count(arguments.len()),
+                    arguments,
+                });
+                generator.put(op::BindThisFromSuperCall { result: dst });
+            });
+        });
     }
 
     /// `#name in value`, for the value on top of the stack, which the name stands in for below it.
     pub(super) fn private_name_in(&mut self, name: Name) {
         let (base, _) = self.pop_operand();
         let (_, first_temporary) = self.pop_operand();
-        self.release_temporaries_from(first_temporary);
-        let dst = self.temporary();
         let property = intern_private_name(self, name);
-        self.put_with_destination(op::HasPrivateId { dst, base, property }, dst);
-        self.push_value(dst, first_temporary);
+        self.push_result_of(first_temporary, |dst| op::HasPrivateId { dst, base, property });
     }
 
     /// `value.#name`, for the value on top of the stack.
     pub(super) fn value_of_private_member(&mut self, name: Name) {
         let (base, first_temporary) = self.pop_operand();
-        self.release_temporaries_from(first_temporary);
-        let dst = self.temporary();
         let property = intern_private_name(self, name);
         let cache = self.next_property_lookup_cache();
-        self.put_with_destination(
-            op::GetPrivateById {
-                dst,
-                base,
-                property,
-                cache,
-            },
+        self.push_result_of(first_temporary, |dst| op::GetPrivateById {
             dst,
-        );
-        self.push_value(dst, first_temporary);
+            base,
+            property,
+            cache,
+        });
     }
 
     pub(super) fn callee_of_private_member(&mut self, name: Name) {
@@ -2129,10 +2114,7 @@ impl Generator<'_> {
     }
 
     pub(super) fn value_of_new_target(&mut self) {
-        let first_temporary = self.next_temporary();
-        let dst = self.temporary();
-        self.put_with_destination(op::GetNewTarget { dst }, dst);
-        self.push_value(dst, first_temporary);
+        self.push_result_of(self.next_temporary(), |dst| op::GetNewTarget { dst });
     }
 
     // --- Callees ---
@@ -2175,7 +2157,7 @@ impl Generator<'_> {
             cache: u32::MAX,
             is_global: false,
             is_const: false,
-            is_var: false,
+            known_initialized: false,
             initializes: false,
         });
     }
@@ -2190,7 +2172,7 @@ impl Generator<'_> {
             cache: u32::MAX,
             is_global: false,
             is_const: false,
-            is_var: false,
+            known_initialized: false,
             initializes: false,
         });
     }
@@ -2213,14 +2195,25 @@ impl Generator<'_> {
 
     // --- Calls ---
 
-    fn take_operands(&mut self, count: usize) -> Vec<Operand> {
-        let mut operands = std::mem::take(&mut self.context.stream.operands);
-        operands.clear();
+    /// Takes the `count` values on top of the stack off it for `use_operands`.
+    #[inline(always)]
+    fn with_operands(&mut self, count: usize, use_operands: impl FnOnce(&mut Self, &[Operand])) {
         let stream = &mut self.context.stream;
+        let mut operands = std::mem::take(&mut stream.operands);
         let start = stream.values.len() - count;
-        operands.extend(stream.values[start..].iter().map(|value| value.a));
-        stream.values.truncate(start);
-        operands
+        operands.extend(stream.values.drain(start..).map(|value| value.a));
+        use_operands(self, &operands);
+        operands.clear();
+        self.context.stream.operands = operands;
+    }
+
+    /// Where the registers of the `count` values on top of the stack start.
+    fn first_temporary_of_values(&self, count: usize) -> u32 {
+        let values = &self.context.stream.values;
+        match values.get(values.len() - count) {
+            Some(value) => value.first_temporary,
+            None => self.next_temporary(),
+        }
     }
 
     /// Puts an operand list that is too long for an instruction in a new array, which the list then holds in its place.
@@ -2257,62 +2250,55 @@ impl Generator<'_> {
 
     /// Replaces the `count` values on top of the stack with an array of them, for a list too long for an instruction.
     fn replace_operands_with_array(&mut self, count: usize) {
-        let values = &self.context.stream.values;
-        let first_temporary = values[values.len() - count].first_temporary;
-        let operands = self.take_operands(count);
-        let array = self.temporary();
-        self.put_new_array(array, &operands);
-        self.context.stream.operands = operands;
-        self.release_temporaries_from(first_temporary);
-        let dst = self.temporary();
-        self.emit_mov(dst, array);
-        self.push_value(dst, first_temporary);
+        let first_temporary = self.first_temporary_of_values(count);
+        self.with_operands(count, |generator, operands| {
+            let array = generator.temporary();
+            generator.put_new_array(array, operands);
+            generator.push_result(first_temporary, |generator, dst| generator.emit_mov(dst, array));
+        });
     }
 
-    fn callee_and_this_value(&mut self, callee: Val) -> (Operand, Operand) {
-        if callee.kind == ValKind::Callee {
-            return (callee.a, callee.b);
-        }
-        (callee.a, self.context.constants.add_undefined())
+    /// What to call on what for the callee on top of the stack, and where its registers start.
+    fn pop_callee(&mut self) -> (Operand, Operand, u32) {
+        let callee = self.pop_value();
+        let this_value = if callee.kind == ValKind::Callee {
+            callee.b
+        } else {
+            self.context.constants.add_undefined()
+        };
+        (callee.a, this_value, callee.first_temporary)
     }
 
     #[inline(always)]
     pub(super) fn call(&mut self, argument_count: usize) {
         let values = &self.context.stream.values;
-        if argument_count > MAX_OPERAND_LIST_LENGTH
-            && values[values.len() - argument_count - 1].kind != ValKind::BuiltinCallee
-        {
+        let callee = values[values.len() - argument_count - 1];
+        if callee.kind == ValKind::BuiltinCallee {
+            self.with_operands(argument_count, |generator, arguments| {
+                generator.pop_value();
+                generator.push_result(callee.first_temporary, |generator, dst| {
+                    generator.builtin_operation(Name(callee.name), arguments, dst);
+                });
+            });
+            return;
+        }
+        if argument_count > MAX_OPERAND_LIST_LENGTH {
             self.replace_operands_with_array(argument_count);
             self.call_with_array();
             return;
         }
-        let arguments = self.take_operands(argument_count);
-        let callee = self.pop_value();
-        if callee.kind == ValKind::BuiltinCallee {
-            self.release_temporaries_from(callee.first_temporary);
-            let dst = self.temporary();
-            self.builtin_operation(Name(callee.name), &arguments, dst);
-            self.context.stream.operands = arguments;
-            self.push_value(dst, callee.first_temporary);
-            return;
-        }
-        let (callee_operand, this_value) = self.callee_and_this_value(callee);
-        self.release_temporaries_from(callee.first_temporary);
-        let dst = self.temporary();
-        let call_feedback = self.next_call_feedback();
-        self.put_with_destination(
-            op::Call {
+        self.with_operands(argument_count, |generator, arguments| {
+            let (callee, this_value, first_temporary) = generator.pop_callee();
+            let call_feedback = generator.next_call_feedback();
+            generator.push_result_of(first_temporary, |dst| op::Call {
                 call_feedback,
                 dst,
-                callee: callee_operand,
+                callee,
                 this_value,
                 argument_count: operand_list_count(arguments.len()),
-                arguments: &arguments,
-            },
-            dst,
-        );
-        self.context.stream.operands = arguments;
-        self.push_value(dst, callee.first_temporary);
+                arguments,
+            });
+        });
     }
 
     pub(super) fn construct(&mut self, argument_count: usize) {
@@ -2321,23 +2307,17 @@ impl Generator<'_> {
             self.construct_with_array();
             return;
         }
-        let arguments = self.take_operands(argument_count);
-        let (callee, first_temporary) = self.pop_operand();
-        self.release_temporaries_from(first_temporary);
-        let dst = self.temporary();
-        let call_feedback = self.next_call_feedback();
-        self.put_with_destination(
-            op::CallConstruct {
+        self.with_operands(argument_count, |generator, arguments| {
+            let (callee, first_temporary) = generator.pop_operand();
+            let call_feedback = generator.next_call_feedback();
+            generator.push_result_of(first_temporary, |dst| op::CallConstruct {
                 call_feedback,
                 dst,
                 callee,
                 argument_count: operand_list_count(arguments.len()),
-                arguments: &arguments,
-            },
-            dst,
-        );
-        self.context.stream.operands = arguments;
-        self.push_value(dst, first_temporary);
+                arguments,
+            });
+        });
     }
 
     /// A call of the name `eval`, which is a direct eval if that is what the name means by then.
@@ -2347,125 +2327,84 @@ impl Generator<'_> {
             self.direct_eval_with_array();
             return;
         }
-        let arguments = self.take_operands(argument_count);
-        let callee = self.pop_value();
-        let (callee_operand, this_value) = self.callee_and_this_value(callee);
-        self.release_temporaries_from(callee.first_temporary);
-        let dst = self.temporary();
-        let call_feedback = self.next_call_feedback();
-        self.put_with_destination(
-            op::CallDirectEval {
+        self.with_operands(argument_count, |generator, arguments| {
+            let (callee, this_value, first_temporary) = generator.pop_callee();
+            let call_feedback = generator.next_call_feedback();
+            generator.push_result_of(first_temporary, |dst| op::CallDirectEval {
                 call_feedback,
                 dst,
-                callee: callee_operand,
+                callee,
                 this_value,
                 argument_count: operand_list_count(arguments.len()),
-                arguments: &arguments,
-            },
-            dst,
-        );
-        self.context.stream.operands = arguments;
-        self.push_value(dst, callee.first_temporary);
+                arguments,
+            });
+        });
     }
 
     pub(super) fn direct_eval_with_array(&mut self) {
         let (arguments, _) = self.pop_operand();
-        let callee = self.pop_value();
-        let (callee_operand, this_value) = self.callee_and_this_value(callee);
-        self.release_temporaries_from(callee.first_temporary);
-        let dst = self.temporary();
+        let (callee, this_value, first_temporary) = self.pop_callee();
         let call_feedback = self.next_call_feedback();
-        self.put_with_destination(
-            op::CallDirectEvalWithArgumentArray {
-                call_feedback,
-                dst,
-                callee: callee_operand,
-                this_value,
-                arguments,
-            },
+        self.push_result_of(first_temporary, |dst| op::CallDirectEvalWithArgumentArray {
+            call_feedback,
             dst,
-        );
-        self.push_value(dst, callee.first_temporary);
+            callee,
+            this_value,
+            arguments,
+        });
     }
 
     /// A call of what is below the array of arguments on top of the stack.
     pub(super) fn call_with_array(&mut self) {
         let (arguments, _) = self.pop_operand();
-        let callee = self.pop_value();
-        let (callee_operand, this_value) = self.callee_and_this_value(callee);
-        self.release_temporaries_from(callee.first_temporary);
-        let dst = self.temporary();
+        let (callee, this_value, first_temporary) = self.pop_callee();
         let call_feedback = self.next_call_feedback();
-        self.put_with_destination(
-            op::CallWithArgumentArray {
-                call_feedback,
-                dst,
-                callee: callee_operand,
-                this_value,
-                arguments,
-            },
+        self.push_result_of(first_temporary, |dst| op::CallWithArgumentArray {
+            call_feedback,
             dst,
-        );
-        self.push_value(dst, callee.first_temporary);
+            callee,
+            this_value,
+            arguments,
+        });
     }
 
     /// A call of what is on top of the stack with what the rest parameter `rest`, the argument `rest_index`, iterates
     /// over: `f(...rest)`.
     pub(super) fn call_with_rest_arguments(&mut self, rest: Operand, rest_index: u32) {
-        let callee = self.pop_value();
-        let (callee_operand, this_value) = self.callee_and_this_value(callee);
-        self.release_temporaries_from(callee.first_temporary);
-        let dst = self.temporary();
+        let (callee, this_value, first_temporary) = self.pop_callee();
         let call_feedback = self.next_call_feedback();
         // NB: Only a call that is emitted counts, as only its operands count as uses of the rest parameter.
         if !self.is_stream_dead() {
             self.context.stream.calls_with_rest_arguments += 1;
         }
-        self.put_with_destination(
-            op::CallWithRestArguments {
-                call_feedback,
-                dst,
-                callee: callee_operand,
-                this_value,
-                rest,
-                rest_index,
-            },
+        self.push_result_of(first_temporary, |dst| op::CallWithRestArguments {
+            call_feedback,
             dst,
-        );
-        self.push_value(dst, callee.first_temporary);
+            callee,
+            this_value,
+            rest,
+            rest_index,
+        });
     }
 
     pub(super) fn construct_with_array(&mut self) {
         let (arguments, _) = self.pop_operand();
         let (callee, first_temporary) = self.pop_operand();
-        self.release_temporaries_from(first_temporary);
-        let dst = self.temporary();
         let call_feedback = self.next_call_feedback();
-        self.put_with_destination(
-            op::CallConstructWithArgumentArray {
-                call_feedback,
-                dst,
-                callee,
-                arguments,
-            },
+        self.push_result_of(first_temporary, |dst| op::CallConstructWithArgumentArray {
+            call_feedback,
             dst,
-        );
-        self.push_value(dst, first_temporary);
+            callee,
+            arguments,
+        });
     }
 
     /// A list starts to be built as an array, so that the `count` elements before this go into an array, and the ones
     /// after it get appended to that as they come.
     pub(super) fn array_begin(&mut self, count: usize) {
-        let first_temporary = if count == 0 {
-            self.next_temporary()
-        } else {
-            let values = &self.context.stream.values;
-            values[values.len() - count].first_temporary
-        };
-        let elements = self.take_operands(count);
+        let first_temporary = self.first_temporary_of_values(count);
         let dst = self.temporary();
-        self.put_new_array(dst, &elements);
-        self.context.stream.operands = elements;
+        self.with_operands(count, |generator, elements| generator.put_new_array(dst, elements));
         self.release_temporaries_from(dst.index() + 1);
         self.push_value(dst, first_temporary);
         let position = self.current_source_offset.0;
@@ -2630,6 +2569,7 @@ impl Generator<'_> {
                     arith_feedback: u16::try_from(arith_feedback_before).unwrap_or(u16::MAX),
                     lhs,
                     rhs,
+                    source_offset: self.current_source_offset,
                 },
             });
         }
@@ -2658,61 +2598,46 @@ impl Generator<'_> {
     }
 
     pub(super) fn unary(&mut self, operator: UnaryOp) {
-        let (value, first_temporary) = self.pop_operand();
-        if value.is_constant()
-            && let Some(folded) = try_constant_fold_unary(&mut self.context.constants, operator, value)
-        {
+        let (src, first_temporary) = self.pop_operand();
+        let constant = match operator {
+            UnaryOp::Void => Some(self.context.constants.add_undefined()),
+            _ if src.is_constant() => try_constant_fold_unary(&mut self.context.constants, operator, src),
+            _ => None,
+        };
+        if let Some(constant) = constant {
             self.release_temporaries_from(first_temporary);
-            self.push_value(folded, first_temporary);
+            self.push_value(constant, first_temporary);
             return;
         }
-        if operator == UnaryOp::Void {
-            self.release_temporaries_from(first_temporary);
-            let undefined = self.context.constants.add_undefined();
-            self.push_value(undefined, first_temporary);
-            return;
-        }
-        self.release_temporaries_from(first_temporary);
-        let dst = self.temporary();
         match operator {
-            UnaryOp::Not => self.put_with_destination(op::Not { dst, src: value }, dst),
-            UnaryOp::Typeof => self.put_with_destination(op::Typeof { dst, src: value }, dst),
+            UnaryOp::Not => self.push_result_of(first_temporary, |dst| op::Not { dst, src }),
+            UnaryOp::Typeof => self.push_result_of(first_temporary, |dst| op::Typeof { dst, src }),
             UnaryOp::BitwiseNot => {
                 let arith_feedback = self.next_arith_feedback();
-                self.put_with_destination(
-                    op::BitwiseNot {
-                        arith_feedback,
-                        dst,
-                        src: value,
-                    },
+                self.push_result_of(first_temporary, |dst| op::BitwiseNot {
+                    arith_feedback,
                     dst,
-                );
+                    src,
+                });
             }
             UnaryOp::Plus => {
                 let arith_feedback = self.next_arith_feedback();
-                self.put_with_destination(
-                    op::UnaryPlus {
-                        arith_feedback,
-                        dst,
-                        src: value,
-                    },
+                self.push_result_of(first_temporary, |dst| op::UnaryPlus {
+                    arith_feedback,
                     dst,
-                );
+                    src,
+                });
             }
             UnaryOp::Minus => {
                 let arith_feedback = self.next_arith_feedback();
-                self.put_with_destination(
-                    op::UnaryMinus {
-                        arith_feedback,
-                        dst,
-                        src: value,
-                    },
+                self.push_result_of(first_temporary, |dst| op::UnaryMinus {
+                    arith_feedback,
                     dst,
-                );
+                    src,
+                });
             }
             UnaryOp::Void | UnaryOp::Delete => unreachable!("these get handled elsewhere"),
         }
-        self.push_value(dst, first_temporary);
     }
 
     /// `delete ident`.
@@ -2723,10 +2648,8 @@ impl Generator<'_> {
             self.push_value(no, first_temporary);
             return;
         }
-        let dst = self.temporary();
         let identifier = self.intern_identifier(ident.name);
-        self.put(op::DeleteVariable { dst, identifier });
-        self.push_value(dst, first_temporary);
+        self.push_result_of(first_temporary, |dst| op::DeleteVariable { dst, identifier });
     }
 
     /// `delete` of the value on top of the stack, which is no reference.
@@ -2743,10 +2666,7 @@ impl Generator<'_> {
     }
 
     pub(super) fn value_of_import_meta(&mut self) {
-        let first_temporary = self.next_temporary();
-        let dst = self.temporary();
-        self.put(op::GetImportMeta { dst });
-        self.push_value(dst, first_temporary);
+        self.push_result_of(self.next_temporary(), |dst| op::GetImportMeta { dst });
     }
 
     /// `import(specifier, options)`, for the two on top of the stack.
@@ -2757,51 +2677,36 @@ impl Generator<'_> {
             self.context.constants.add_undefined()
         };
         let (specifier, first_temporary) = self.pop_operand();
-        self.release_temporaries_from(first_temporary);
-        let dst = self.temporary();
-        self.put(op::ImportCall {
+        self.push_result_of(first_temporary, |dst| op::ImportCall {
             dst,
             specifier,
             options,
         });
-        self.push_value(dst, first_temporary);
     }
 
     /// `delete` of the target on top of the stack.
     pub(super) fn delete_target(&mut self) {
         let target = self.pop_value();
-        self.release_temporaries_from(target.first_temporary);
-        let dst = self.temporary();
+        let base = target.a;
         match target.kind {
             ValKind::MemberTarget => {
                 let property = self.intern_property_key(Name(target.name));
-                self.put_with_destination(
-                    op::DeleteById {
-                        dst,
-                        base: target.a,
-                        property,
-                    },
-                    dst,
-                );
+                self.push_result_of(target.first_temporary, |dst| op::DeleteById { dst, base, property });
             }
-            ValKind::IndexTarget => {
-                self.put_with_destination(
-                    op::DeleteByValue {
-                        dst,
-                        base: target.a,
-                        property: target.b,
-                    },
-                    dst,
-                );
-            }
+            ValKind::IndexTarget => self.push_result_of(target.first_temporary, |dst| op::DeleteByValue {
+                dst,
+                base,
+                property: target.b,
+            }),
             ValKind::SuperTarget => {
                 let error_string = self.intern_string_text(utf16!("Can't delete a property on 'super'").into());
-                self.put(op::NewReferenceError { dst, error_string });
-                self.put(op::Throw { src: dst });
+                self.push_result(target.first_temporary, |generator, dst| {
+                    generator.put(op::NewReferenceError { dst, error_string });
+                    generator.put(op::Throw { src: dst });
+                });
             }
             _ => unreachable!("only a reference to a property gets here"),
         }
-        self.push_value(dst, target.first_temporary);
     }
 
     /// The value on top of the stack is what code tries to write to, which takes an exception once it got evaluated.
@@ -2821,7 +2726,7 @@ impl Generator<'_> {
             cache: u32::MAX,
             is_global: false,
             is_const: false,
-            is_var: false,
+            known_initialized: false,
             initializes: false,
         });
     }
@@ -2860,10 +2765,7 @@ impl Generator<'_> {
     /// Makes `result` the value of an expression whose code took the registers since `held`.
     fn take_result_of_held_registers(&mut self, result: Operand, held: HeldRegisters, first_temporary: u32) {
         self.release_held_registers(held);
-        self.release_temporaries_from(first_temporary);
-        let dst = self.temporary();
-        self.emit_mov(dst, result);
-        self.push_value(dst, first_temporary);
+        self.push_result(first_temporary, |generator, dst| generator.emit_mov(dst, result));
     }
 
     // --- Branches inside expressions ---
@@ -3018,7 +2920,7 @@ impl Generator<'_> {
                 cache: u32::MAX,
                 is_global: false,
                 is_const,
-                is_var: false,
+                known_initialized: ident.initialized,
                 initializes: false,
             });
             return;
@@ -3059,7 +2961,7 @@ impl Generator<'_> {
             cache,
             is_global: ident.is_global,
             is_const,
-            is_var: ident.is_known_initialized(),
+            known_initialized: ident.is_known_initialized(),
             initializes: false,
         });
     }
@@ -3080,9 +2982,9 @@ impl Generator<'_> {
     }
 
     /// Stores `value` to `target`.
-    pub(super) fn store_to_target(&mut self, target: Val, value: Operand, initializes: bool) {
+    pub(super) fn store_to_target(&mut self, target: Val, value: Operand) {
         match target.kind {
-            ValKind::LocalTarget => self.store_to_local(target.a, value, target.is_const && !initializes),
+            ValKind::LocalTarget => self.store_to_local(target.a, value, target.is_const),
             ValKind::NameTarget => {
                 let identifier = self.intern_identifier(Name(target.name));
                 if target.a != Operand::invalid() {
@@ -3102,10 +3004,10 @@ impl Generator<'_> {
                         src: value,
                         cache,
                     });
-                } else if initializes {
+                } else if target.initializes {
                     emit_initialize_lexical_binding(self, identifier, value);
                 } else {
-                    emit_set_lexical_binding(self, identifier, value);
+                    emit_set_lexical_binding(self, identifier, value, target.known_initialized);
                 }
             }
             ValKind::MemberTarget => {
@@ -3145,6 +3047,10 @@ impl Generator<'_> {
                 unreachable!("this is no target")
             }
         }
+        if target.initializes {
+            debug_assert!(matches!(target.kind, ValKind::LocalTarget | ValKind::NameTarget));
+            self.context.scope.mark_initialized(Name(target.name));
+        }
     }
 
     #[inline(always)]
@@ -3159,18 +3065,15 @@ impl Generator<'_> {
 
     pub(super) fn check_target_is_initialized(&mut self, target: Val) {
         if target.kind == ValKind::LocalTarget {
-            self.check_local_is_initialized(target.a);
+            self.check_local_is_initialized(target.a, target.known_initialized);
         }
     }
 
     /// A binding that a declaration declared gets `value`, in a way that depends on the `kind` of declaration.
     pub(super) fn store_declared(&mut self, ident: Identifier, value: Operand, kind: DeclarationKind) {
-        self.target_of_declaration(ident);
+        self.target_of_declaration(ident, kind);
         let target = self.pop_value();
-        self.store_to_target(target, value, kind != DeclarationKind::Var);
-        if ident.local_type == Some(LocalType::Variable) {
-            self.mark_local_initialized(ident.local_index);
-        }
+        self.store_to_target(target, value);
     }
 
     /// `target = value`, for the two on top of the stack.
@@ -3178,7 +3081,7 @@ impl Generator<'_> {
         let (value, _) = self.pop_operand();
         let target = self.pop_value();
         self.check_target_is_initialized(target);
-        self.store_to_target(target, value, false);
+        self.store_to_target(target, value);
         let result = if target.kind == ValKind::LocalTarget && !target.is_const {
             target.a
         } else {
@@ -3199,45 +3102,50 @@ impl Generator<'_> {
         let first_temporary = self.next_temporary();
         match target.kind {
             ValKind::LocalTarget => {
-                self.check_local_is_initialized(target.a);
+                self.check_local_is_initialized(target.a, target.known_initialized);
                 // NB: Whatever the right side does to the local, the old value is what counts.
                 self.push_value(target.a, first_temporary);
             }
-            ValKind::NameTarget => {
-                let dst = self.temporary();
-                let identifier = self.intern_identifier(Name(target.name));
-                if target.a != Operand::invalid() && !target.is_global {
-                    self.put(op::GetResolvedBinding {
-                        dst,
-                        environment: target.a,
-                        identifier,
-                    });
-                } else if target.is_global {
-                    let cache = self.next_global_variable_cache();
-                    let value_feedback = self.next_value_feedback();
-                    self.put(op::GetGlobal {
+            ValKind::NameTarget => self.push_result(first_temporary, |generator, dst| {
+                let identifier = generator.intern_identifier(Name(target.name));
+                if target.is_global {
+                    let cache = generator.next_global_variable_cache();
+                    let value_feedback = generator.next_value_feedback();
+                    generator.put(op::GetGlobal {
                         value_feedback,
                         dst,
                         identifier,
                         cache,
                     });
+                } else if target.a != Operand::invalid() {
+                    generator.put(op::GetResolvedBinding {
+                        dst,
+                        environment: target.a,
+                        identifier,
+                    });
                 } else {
-                    emit_get_binding(self, dst, identifier, target.is_var);
+                    emit_get_binding(generator, dst, identifier, target.known_initialized);
+                    // A successful read proves the binding is initialized for the following write.
+                    let target = generator
+                        .context
+                        .stream
+                        .values
+                        .last_mut()
+                        .expect("a target was evaluated");
+                    target.known_initialized = true;
                 }
-                self.push_value(dst, first_temporary);
-            }
-            ValKind::MemberTarget => {
-                let dst = self.temporary();
-                self.put_get_by_id(dst, target.a, Name(target.name));
-                self.context.stream.last_destination = None;
-                self.push_value(dst, first_temporary);
-            }
+            }),
+            ValKind::MemberTarget => self.push_result(first_temporary, |generator, dst| {
+                generator.put_get_by_id(dst, target.a, Name(target.name));
+                generator.context.stream.last_destination = None;
+            }),
             ValKind::IndexTarget => {
                 let key = self.read_modify_write_key(target.a, target.b);
                 self.context.stream.values.last_mut().expect("a target was evaluated").b = key;
-                let dst = self.temporary();
-                self.put_get_by_value(dst, target.a, key);
-                self.push_value(dst, first_temporary);
+                let first_temporary = self.next_temporary();
+                self.push_result(first_temporary, |generator, dst| {
+                    generator.put_get_by_value(dst, target.a, key);
+                });
             }
             ValKind::SuperTarget => {
                 let dst = self.temporary();
@@ -3252,18 +3160,16 @@ impl Generator<'_> {
                 }
                 self.push_value(dst, first_temporary);
             }
-            ValKind::PrivateTarget => {
-                let dst = self.temporary();
-                let property = intern_private_name(self, Name(target.name));
-                let cache = self.next_property_lookup_cache();
-                self.put(op::GetPrivateById {
+            ValKind::PrivateTarget => self.push_result(first_temporary, |generator, dst| {
+                let property = intern_private_name(generator, Name(target.name));
+                let cache = generator.next_property_lookup_cache();
+                generator.put(op::GetPrivateById {
                     dst,
                     base: target.a,
                     property,
                     cache,
                 });
-                self.push_value(dst, first_temporary);
-            }
+            }),
             ValKind::InvalidTarget
             | ValKind::Value
             | ValKind::Callee
@@ -3310,7 +3216,7 @@ impl Generator<'_> {
         let (value, _) = self.pop_operand();
         self.move_value_to(dst, value);
         let target = self.pop_value();
-        self.store_to_target(target, dst, false);
+        self.store_to_target(target, dst);
         self.bind_label(end_label);
         self.release_temporaries_from(dst.index() + 1);
         self.push_value(dst, target.first_temporary);
@@ -3331,7 +3237,7 @@ impl Generator<'_> {
         emit_binary_op(self, operator, dst, lhs, rhs);
         let target = self.pop_value();
         if target.kind != ValKind::LocalTarget || target.is_const {
-            self.store_to_target(target, dst, false);
+            self.store_to_target(target, dst);
         }
         if dst.is_register() {
             self.release_temporaries_from(dst.index() + 1);
@@ -3364,10 +3270,9 @@ impl Generator<'_> {
                 self.push_value(local, target.first_temporary);
                 return;
             }
-            self.release_temporaries_from(target.first_temporary);
-            let dst = self.temporary();
-            self.put_postfix_update(operator, dst, local);
-            self.push_value(dst, target.first_temporary);
+            self.push_result(target.first_temporary, |generator, dst| {
+                generator.put_postfix_update(operator, dst, local);
+            });
             return;
         }
         // NB: The old value is in a temporary of its own by now.
@@ -3380,7 +3285,7 @@ impl Generator<'_> {
             self.put_postfix_update(operator, dst, value);
             dst
         };
-        self.store_to_target(target, value, false);
+        self.store_to_target(target, value);
         self.release_temporaries_from(result.index() + 1);
         self.push_value(result, target.first_temporary);
     }
@@ -3413,23 +3318,14 @@ impl Generator<'_> {
 
     /// An array of the `count` values on top of the stack.
     pub(super) fn array(&mut self, count: usize) {
-        let first_temporary = if count == 0 {
-            self.next_temporary()
-        } else {
-            let values = &self.context.stream.values;
-            values[values.len() - count].first_temporary
-        };
-        let elements = self.take_operands(count);
+        let first_temporary = self.first_temporary_of_values(count);
         // NB: The array exists before the elements go in, so that the temporaries of the elements stay as they are.
         let dst = self.temporary();
-        if !elements.is_empty() && self.put_primitive_array(dst, &elements) {
-            self.context.stream.operands = elements;
-            self.release_temporaries_from(dst.index() + 1);
-            self.push_value(dst, first_temporary);
-            return;
-        }
-        self.put_new_array(dst, &elements);
-        self.context.stream.operands = elements;
+        self.with_operands(count, |generator, elements| {
+            if elements.is_empty() || !generator.put_primitive_array(dst, elements) {
+                generator.put_new_array(dst, elements);
+            }
+        });
         self.release_temporaries_from(dst.index() + 1);
         self.push_value(dst, first_temporary);
     }
@@ -3589,23 +3485,27 @@ impl Generator<'_> {
         source_index: StringTableIndex,
         flags_index: StringTableIndex,
     ) {
-        let first_temporary = self.next_temporary();
-        let dst = self.temporary();
-        self.put_with_destination(
-            op::NewRegExp {
-                dst,
-                source_index,
-                flags_index,
-            },
+        self.push_result_of(self.next_temporary(), |dst| op::NewRegExp {
             dst,
-        );
-        self.push_value(dst, first_temporary);
+            source_index,
+            flags_index,
+        });
     }
 
     /// A function object for the function at index `shared_function_data_index`.
     pub(super) fn value_of_function(&mut self, shared_function_data_index: u32, home_object: Option<Operand>) {
-        let first_temporary = self.next_temporary();
-        let dst = self.temporary();
+        self.push_result(self.next_temporary(), |generator, dst| {
+            generator.put_new_function(dst, shared_function_data_index, home_object);
+        });
+    }
+
+    /// A function object for the function at index `shared_function_data_index`, in `dst`.
+    pub(super) fn put_new_function(
+        &mut self,
+        dst: Operand,
+        shared_function_data_index: u32,
+        home_object: Option<Operand>,
+    ) {
         if let Ok(index) = u16::try_from(shared_function_data_index) {
             self.put_with_destination(
                 op::NewFunction {
@@ -3624,24 +3524,6 @@ impl Generator<'_> {
                 },
                 dst,
             );
-        }
-        self.push_value(dst, first_temporary);
-    }
-
-    /// A function object for the function at index `shared_function_data_index`, in `dst`.
-    pub(super) fn put_new_function(&mut self, dst: Operand, shared_function_data_index: u32) {
-        if let Ok(index) = u16::try_from(shared_function_data_index) {
-            self.put(op::NewFunction {
-                dst,
-                shared_function_data_index: index,
-                home_object: None,
-            });
-        } else {
-            self.put(op::NewFunctionWide {
-                dst,
-                shared_function_data_index,
-                home_object: None,
-            });
         }
     }
 
@@ -3702,7 +3584,6 @@ impl Generator<'_> {
 
     pub(super) fn declare(
         &mut self,
-        target_ident: Identifier,
         has_initializer: bool,
         kind: DeclarationKind,
         resource: Option<DisposableResourceKind>,
@@ -3713,14 +3594,11 @@ impl Generator<'_> {
                 self.add_disposable_resource(value, hint);
             }
             let target = self.pop_value();
-            self.store_to_target(target, value, kind != DeclarationKind::Var);
+            self.store_to_target(target, value);
         } else if kind != DeclarationKind::Var {
             let target = self.pop_value();
             let undefined = self.context.constants.add_undefined();
-            self.store_to_target(target, undefined, true);
-        }
-        if target_ident.local_type == Some(LocalType::Variable) {
-            self.mark_local_initialized(target_ident.local_index);
+            self.store_to_target(target, undefined);
         }
         self.end_of_statement();
     }
@@ -3926,38 +3804,23 @@ impl Generator<'_> {
         values.len() >= 2 && values[values.len() - 2].kind == ValKind::InvalidTarget
     }
 
-    /// The target of a declaration, which nothing can get in the way of.
-    pub(super) fn target_of_declaration(&mut self, ident: Identifier) {
-        // NB: The object of a `with` can have a property of the name of a `var`, which is what gets written then.
-        if self.context.scope.is_in_with() && ident.declaration_kind == Some(DeclarationKind::Var) {
-            self.target_of_identifier(
-                Identifier {
-                    is_global: false,
-                    ..ident
-                },
-                TargetBinding::Declared,
-            );
-            return;
-        }
-        // NB: What a `var` of a program is, is as open as for any other reference.
-        if self.context.scope.is_program() && ident.declaration_kind == Some(DeclarationKind::Var) && !ident.is_local()
+    pub(super) fn target_of_declaration(&mut self, ident: Identifier, kind: DeclarationKind) {
+        // NB: The initializer of such a `var` can change what its name means, so this resolves it first.
+        if kind == DeclarationKind::Var
+            && !ident.is_local()
+            && (self.context.scope.is_in_with() || self.context.scope.is_program())
         {
             self.target_of_identifier(ident, TargetBinding::Declared);
             return;
         }
         let first_temporary = self.next_temporary();
-        let kind = if ident.is_local() {
-            ValKind::LocalTarget
+        let (target_kind, local) = if ident.is_local() {
+            (ValKind::LocalTarget, self.local_operand(&ident))
         } else {
-            ValKind::NameTarget
-        };
-        let local = if ident.is_local() {
-            self.local_operand(&ident)
-        } else {
-            Operand::invalid()
+            (ValKind::NameTarget, Operand::invalid())
         };
         self.context.stream.values.push(Val {
-            kind,
+            kind: target_kind,
             first_temporary,
             a: local,
             b: Operand::invalid(),
@@ -3965,8 +3828,8 @@ impl Generator<'_> {
             cache: u32::MAX,
             is_global: ident.is_global,
             is_const: false,
-            is_var: false,
-            initializes: true,
+            known_initialized: ident.is_known_initialized(),
+            initializes: kind != DeclarationKind::Var,
         });
     }
 

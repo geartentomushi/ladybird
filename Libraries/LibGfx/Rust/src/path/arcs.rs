@@ -76,13 +76,11 @@ pub(super) fn append_elliptical_arc(
         geometry.contour_line_to(end);
         return;
     };
-    append_arc_as_conics(geometry, end, arc);
+    append_conics(geometry, &arc.ellipse, arc.start_on_circle, arc.sweep_angle, end);
 }
 
 struct ResolvedArc {
-    center: (f64, f64),
-    radii: (f64, f64),
-    sin_cos_rotation: (f64, f64),
+    ellipse: Ellipse,
     start_on_circle: (f64, f64),
     end_on_circle: (f64, f64),
     sweep_angle: f64,
@@ -165,26 +163,6 @@ fn resolve_elliptical_arc(
         return None;
     }
 
-    Some(ResolvedArc {
-        center: (center_x, center_y),
-        radii: (radius_x, radius_y),
-        sin_cos_rotation: (sin_rotation, cos_rotation),
-        start_on_circle,
-        end_on_circle,
-        sweep_angle,
-    })
-}
-
-fn append_arc_as_conics(geometry: &mut PathGeometry, end: FloatPoint, arc: ResolvedArc) {
-    let ResolvedArc {
-        center: (center_x, center_y),
-        radii: (radius_x, radius_y),
-        sin_cos_rotation: (sin_rotation, cos_rotation),
-        start_on_circle,
-        sweep_angle,
-        ..
-    } = arc;
-
     let ellipse = Ellipse {
         center_x,
         center_y,
@@ -193,7 +171,12 @@ fn append_arc_as_conics(geometry: &mut PathGeometry, end: FloatPoint, arc: Resol
         sin_rotation,
         cos_rotation,
     };
-    append_conics(geometry, &ellipse, start_on_circle, sweep_angle, end);
+    Some(ResolvedArc {
+        ellipse,
+        start_on_circle,
+        end_on_circle,
+        sweep_angle,
+    })
 }
 
 /// An arc of the ellipse with the given center, radii and rotation, from the last point of the path, which is on the
@@ -322,8 +305,13 @@ pub fn elliptical_arc_tangent_angles(
         return Some([chord_angle; 2]);
     };
 
-    let (sin_rotation, cos_rotation) = arc.sin_cos_rotation;
-    let (radius_x, radius_y) = arc.radii;
+    let Ellipse {
+        sin_rotation,
+        cos_rotation,
+        radius_x,
+        radius_y,
+        ..
+    } = arc.ellipse;
     let sweep_sign = if sweep { 1.0 } else { -1.0 };
     Some([arc.start_on_circle, arc.end_on_circle].map(|(unit_x, unit_y)| {
         // Map the unit circle's tangent through the ellipse's scale and rotation.
