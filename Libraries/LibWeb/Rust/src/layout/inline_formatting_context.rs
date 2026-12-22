@@ -2433,7 +2433,13 @@ fn text_box_trim_reaches_lines_of(
                 inline_flow_sibling_holds_line(pass, sibling, memo.as_deref_mut())
             } else {
                 let facts = NodeFacts::new(pass, sibling);
-                !facts.is_text_node() && !facts.is_list_item_marker_box() && facts.is_in_flow()
+                // A line with just static position markers is still the first line.
+                (!facts.is_text_node() && !facts.is_list_item_marker_box() && facts.is_in_flow())
+                    || (at_start
+                        && node_facts::node_is_leading_static_position_marker(
+                            pass.node_data(parent),
+                            pass.computed_values_view_if_styled(sibling),
+                        ))
             };
             if blocks_trim {
                 break 'ancestors false;
@@ -5407,7 +5413,12 @@ impl<'context> InlineFormattingContext<'context> {
                     }
                     // The last word leaves the same state as this one, including the opportunity
                     // for a break after overflow-breakable text.
-                    if can_append_fitting_words && wrapping_word && iterator.items().len() >= 2 {
+                    // NB: With line-break: anywhere, a preserved space can wrap away from the word before it.
+                    if can_append_fitting_words
+                        && wrapping_word
+                        && iterator.items().len() >= 2
+                        && style.line_break() != line_break::ANYWHERE
+                    {
                         self.append_fitting_words(iterator, line_builder, item.node, style, item_index);
                     }
                 }

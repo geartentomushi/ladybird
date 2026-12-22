@@ -1693,7 +1693,7 @@ impl<'text> TextChunker<'text> {
                     .is_some_and(|(_, covered)| covered & (1 << b' ') != 0)
             {
                 chunks.push(
-                    self.try_commit_chunk_at_cursor(&pending, false)
+                    self.try_commit_chunk_at_cursor(&pending, self.can_break_before_preserved_space())
                         .expect("the word is not empty"),
                 );
 
