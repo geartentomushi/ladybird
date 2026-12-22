@@ -81,7 +81,7 @@ Status tags:
 ### Fork sync follow-up — Blockify legend display before transitions *(Superseded upstream)*
 - **Issue**: A standalone legend started a transition from inline to block display when first rendered.
 - **Fix**: Blockify the legend's starting and normal display through the same style adjustment, keeping starting-style transitions for other elements.
-- **Upstream**: Upstream [`e212002ffb`](https://github.com/LadybirdBrowser/ladybird/commit/e212002ffb) lays out a legend outside a fieldset according to its own display, as the HTML rendering rules and the new `legend-sans-fieldset-display` WPT test expect. Blockifying every legend fails that test, so the fork fix was dropped in the step 4 sync. `css-transitions/starting-style-adjustment.html` fails again, as it does on upstream; Chrome blockifies standalone legends and passes it.
+- **Upstream**: Upstream [`e212002ffb`](https://github.com/LadybirdBrowser/ladybird/commit/e212002ffb) lays out a legend outside a fieldset according to its own display, as the HTML rendering rules and the new `legend-sans-fieldset-display` WPT test expect. Blockifying every legend fails that test, so the fork fix was dropped in the step 4 sync. `css-transitions/starting-style-adjustment.html` fails again, as it does on upstream; Chrome blockifies standalone legends and passes it. On wpt.fyi, Firefox passes the new `legend-sans-fieldset-display-ruby` test and Chrome and Safari fail it, so upstream's behavior is kept.
 
 ### Fork sync follow-up — Select capture devices by group ID *(Active)*
 - **Issue**: Audio and video capture ignored exact and ideal group IDs exposed by device enumeration.
