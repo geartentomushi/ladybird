@@ -661,6 +661,8 @@ pub struct FragmentRecord {
     pub is_text_overflow_ellipsis: bool,
     pub is_atomic_inline: bool,
     pub(crate) text_emphasis_auto_under: bool,
+    /// Whether the fragment is ruby annotation text, which runs in its own inline flow above or below its base.
+    pub(crate) is_ruby_annotation: bool,
     pub white_space_collapse: u8,
     pub(super) alignment_data: FragmentAlignmentData,
     pub line_index: u32,
@@ -842,10 +844,13 @@ impl InlineContent {
                     hanging_space_overflow.pieces.push((piece_index as u32, trim));
                 }
             }
-            piece.border_box_rect.x += piece.relpos_delta.x;
-            piece.border_box_rect.y += piece.relpos_delta.y;
             piece.baseline += piece.relpos_delta.y;
-            piece.relpos_delta = used_values::FfiCssPixelPoint::default();
+            // NB: Vertical content keeps the offset apart, since mirroring a line must not mirror the offset with it.
+            if writing_mode == crate::css::css_enums::writing_mode::HORIZONTAL_TB {
+                piece.border_box_rect.x += piece.relpos_delta.x;
+                piece.border_box_rect.y += piece.relpos_delta.y;
+                piece.relpos_delta = used_values::FfiCssPixelPoint::default();
+            }
         }
         let mut content = Self {
             lines,
@@ -1250,7 +1255,10 @@ impl InlineContent {
             let mut rect = piece.border_box_rect;
             rect.y = mirror_in_line(piece.line_index, rect.y, rect.height);
             piece.border_box_rect = to_physical(rect);
-            piece.relpos_delta = delta_to_physical(piece.relpos_delta);
+            let delta = delta_to_physical(piece.relpos_delta);
+            piece.border_box_rect.x += delta.x;
+            piece.border_box_rect.y += delta.y;
+            piece.relpos_delta = used_values::FfiCssPixelPoint::default();
             // https://drafts.csswg.org/css-break-3/#break-decoration
             // NB: Painting reads physical edge bits, just as it reads the physical piece rectangle.
             piece.present_edges = [Side::Top, Side::Right, Side::Bottom, Side::Left]

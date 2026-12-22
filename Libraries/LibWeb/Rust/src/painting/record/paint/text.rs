@@ -563,7 +563,12 @@ pub(super) fn glyph_run_origin(
     // must preserve its fractional advance.
     let exact = |value: CssPixels| (value.to_float() as f64 * scale) as f32;
     let (exact_x, exact_y) = (exact(fragment_absolute_rect.x), exact(fragment_absolute_rect.y));
-    let inline_origin = exact(fragment_absolute_rect.y - text_fragment::rect_in_containing_block(fragment).y);
+    // NB: Ruby annotation text runs in its own inline flow, which starts at the annotation.
+    let inline_origin = if fragment.is_ruby_annotation {
+        exact(fragment_absolute_rect.y)
+    } else {
+        exact(fragment_absolute_rect.y - text_fragment::rect_in_containing_block(fragment).y)
+    };
     let snap_delta = inline_origin.round() - inline_origin;
     let (exact_width, exact_height) = (
         exact(fragment_absolute_rect.width),

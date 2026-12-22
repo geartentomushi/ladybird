@@ -27,13 +27,13 @@ use libcompositing_rust::display_list::replay::{ReplayFrame, ReplayPainter, Repl
 use libcompositing_rust::ipc_types::compositor_control_server::messages::{
     AwaitSynchronizedResizeFrame, BeginSynchronizedResize, BindPresentation, BindPresentationResponse,
     CommitSynchronizedResize, CreateRemoteLayer, CreateRemoteLayerResponse, DestroyRemoteLayer,
-    SetContextPresentsFromCpuMemory, SetContextScalesFramesToFit, SetDisplayMetadata, SetRemoteLayerFit, SetUiOverlays,
-    SetWindowServerMayShowHighDynamicRange, ShowContextInRemoteLayer,
+    SetContextPresentsFromCpuMemory, SetContextScalesFramesToFit, SetDisplayMetadata, SetRemoteLayerFit,
+    SetRemoteLayerOfContext, SetUiOverlays, SetWindowServerMayShowHighDynamicRange, ShowContextInRemoteLayer,
 };
 use libcompositing_rust::ipc_types::compositor_presentation_client::messages::DidNotDispatchInputEvent;
 use libcompositing_rust::ipc_types::compositor_presentation_server::messages::{
     HandleAndDispatchKeyEvent, HandleAndDispatchMouseEvent, HandleAndDispatchPinchEvent, PresentedBitmapReadyToPaint,
-    SetClientGpuPresentationCapability, SetReducesMotion, SetScrollbarTrackPressJumps, SetScrollbarsAlwaysShown,
+    SetReducesMotion, SetScrollbarTrackPressJumps, SetScrollbarsAlwaysShown,
 };
 use libcompositing_rust::ipc_types::compositor_web_content_server::messages::{
     ApplyScrollRequests, BeginInputTraceForTesting, BeginInputTraceForTestingResponse,
@@ -1114,19 +1114,6 @@ impl compositor_presentation_server::Stub for MessagesFromPresentation<'_> {
         Ok(())
     }
 
-    fn set_client_gpu_presentation_capability(
-        &mut self,
-        message: SetClientGpuPresentationCapability,
-    ) -> Result<(), Misbehavior> {
-        self.core.set_presentation_gpu_capability(
-            self.presentation_id,
-            message.supported,
-            message.adapter_luid,
-            self.now,
-        );
-        Ok(())
-    }
-
     fn set_scrollbar_track_press_jumps(&mut self, message: SetScrollbarTrackPressJumps) -> Result<(), Misbehavior> {
         self.core
             .set_scrollbar_track_press_jumps(self.presentation_id, message.jumps, self.now);
@@ -1176,9 +1163,19 @@ impl compositor_control_server::Stub for MessagesFromControl<'_> {
         Ok(())
     }
 
-    fn show_context_in_remote_layer(&mut self, message: ShowContextInRemoteLayer) -> Result<(), Misbehavior> {
+    fn set_remote_layer_of_context(&mut self, message: SetRemoteLayerOfContext) -> Result<(), Misbehavior> {
         self.core
-            .show_context_in_remote_layer(message.remote_layer_id, message.context_id, self.now);
+            .set_remote_layer_of_context(message.context_id, message.remote_layer_id, self.now);
+        Ok(())
+    }
+
+    fn show_context_in_remote_layer(&mut self, message: ShowContextInRemoteLayer) -> Result<(), Misbehavior> {
+        self.core.show_context_in_remote_layer(
+            message.remote_layer_id,
+            message.context_id,
+            message.wait_for_frame,
+            self.now,
+        );
         Ok(())
     }
 

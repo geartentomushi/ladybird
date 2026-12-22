@@ -795,6 +795,7 @@ void WebContentPage::close()
     ExtensionPorts::page_did_close(*this);
     ExtensionContentScripts::page_did_close(*this);
     ExtensionWebRequests::page_did_close(*this);
+    ExtensionWebNavigation::page_did_close(*this);
     // NB: What the user is being asked for a request of this page goes away with the page.
     // NB: A prompt that goes away can end its request, which takes the request out of the map.
     Vector<NonnullRefPtr<AuthenticatorManager::CeremonyCancellation>> cancellations;
@@ -2079,6 +2080,15 @@ void WebContentPage::did_send_extension_api_request(Web::HTML::CrossProcessId do
         return;
     }
 
+    if (namespace_name == "management"sv) {
+        auto answer = Application::extension_registry().management_request(*extension, function_name, arguments_json);
+        if (answer.error.has_value())
+            async_deliver_extension_api_response(document_id, {}, request_id, answer.error.release_value(), {});
+        else
+            async_deliver_extension_api_response(document_id, {}, request_id, {}, move(answer.result_json));
+        return;
+    }
+
     if (namespace_name == "runtime"sv && function_name == "openOptionsPage"sv) {
         auto opener = sender->navigable.top_level_traversable().view();
         auto result = ExtensionTabs::open_options_page(*extension, opener, [page = NonnullRefPtr { *this }, document_id, request_id] {
@@ -2496,6 +2506,8 @@ void WebContentPage::did_check_responsiveness(u64 token)
 void WebContentPage::did_reply_to_extension_event(Web::HTML::CrossProcessId document_id, Optional<String> content_script_extension_uuid, u64 token, bool has_listeners, bool has_response, Optional<String> response_json, Optional<String> error)
 {
     if (!content_script_extension_uuid.has_value() && ExtensionWebRequests::did_reply_to_event(*this, document_id, token, has_response, response_json))
+        return;
+    if (!content_script_extension_uuid.has_value() && ExtensionWebNavigation::did_reply_to_commit(*this, document_id, token))
         return;
     if (ExtensionPorts::did_reply_to_connect(*this, document_id, content_script_extension_uuid, token, has_listeners))
         return;
@@ -3425,7 +3437,7 @@ void WebContentPage::relay_finished_input_event(WebContentPage const& reporting_
     }
 }
 
-void WebContentPage::did_update_input_method_state(Optional<Web::DevicePixelRect> caret_rect, bool is_enabled, bool is_sensitive, i32 cursor_position, i32 anchor_position, Utf16String text_before_cursor, Utf16String text_after_cursor)
+void WebContentPage::did_update_input_method_state(Optional<Web::DevicePixelRect> caret_rect, bool is_enabled, bool is_sensitive, i32 cursor_position, i32 anchor_position, Utf16String text_before_cursor, Utf16String text_after_cursor, Web::HTML::InputMode input_mode)
 {
 
     // The page hosting the tab's focused navigable describes its text input, in the viewport of its local root.
@@ -3435,7 +3447,7 @@ void WebContentPage::did_update_input_method_state(Optional<Web::DevicePixelRect
         return;
     if (caret_rect.has_value())
         caret_rect->translate_by(traversable.focused_navigable_host_offset());
-    view().set_input_method_state({}, { is_enabled, is_sensitive, cursor_position, anchor_position, move(text_before_cursor), move(text_after_cursor), caret_rect });
+    view().set_input_method_state({}, { is_enabled, is_sensitive, cursor_position, anchor_position, move(text_before_cursor), move(text_after_cursor), caret_rect, input_mode });
 }
 
 void WebContentPage::did_change_theme_color(Gfx::Color color)
@@ -4560,6 +4572,14 @@ void WebContentPage::did_update_child_frame_viewport(Web::HTML::CrossProcessId f
     child_frame->set_viewport(viewport_rect, viewport_intersection, device_pixel_ratio);
 }
 
+void WebContentPage::did_forward_hover_to_child_frame(Web::HTML::CrossProcessId frame_id, Optional<Web::CSSPixelPoint> position, Web::CSSPixelPoint screen_position, u32 buttons, u32 modifiers)
+{
+    auto child_frame = traversable().find(frame_id);
+    if (!child_frame.has_value() || !holds_container_of(*child_frame, "did_forward_hover_to_child_frame"sv) || !child_frame->has_remote_host())
+        return;
+    child_frame->remote_host().async_update_hover_in_hosted_root(frame_id, position, screen_position, buttons, modifiers);
+}
+
 // The page found the pointer over a child frame another process hosts, and hands the event down to that process. The
 // view displaying the tab waits for the event until the process it went to finishes it.
 void WebContentPage::did_forward_mouse_event_to_child_frame(Web::HTML::CrossProcessId frame_id, Web::MouseEvent event)
@@ -5250,6 +5270,7 @@ Messages::WebContentClient::DidRequestNewWebViewResponse WebContentPage::did_req
         return { {}, {}, {}, {}, {}, {}, {}, Web::HTML::VisibilityState::Hidden, move(window_handle) };
     }
     traversable.represent_group_everywhere();
+    ExtensionTabs::view_did_open_from(view(), *traversable.view());
     if (auto source = hosted_navigable(current_navigable_id); source.has_value() && !picture_in_picture_navigable.has_value())
         ExtensionWebNavigation::navigation_target_did_open(*source, traversable);
 

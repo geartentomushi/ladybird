@@ -64,7 +64,6 @@ set(SOURCES
     CSS/FontResolution.cpp
     CSS/FontFaceSet.cpp
     CSS/HighlightRegistry.cpp
-    CSS/Invalidation/AdoptedStyleSheetInvalidator.cpp
     CSS/Invalidation/AttributeInvalidator.cpp
     CSS/Invalidation/EmbeddedContentInvalidator.cpp
     CSS/Invalidation/ElementStateInvalidator.cpp
@@ -84,7 +83,6 @@ set(SOURCES
     CSS/Parser/SelectorParsing.cpp
     CSS/Resolution.cpp
     CSS/Screen.cpp
-    CSS/ScrollStateContainerQuery.cpp
     CSS/Selector.cpp
     CSS/Serialize.cpp
     CSS/Sizing.cpp
@@ -99,7 +97,6 @@ set(SOURCES
     CSS/StyleScope.cpp
     CSS/StyleSheetIdentifier.cpp
     CSS/StyleSheetImport.cpp
-    CSS/StyleSheetInvalidation.cpp
     CSS/StyleSheetState.cpp
     CSS/StyleValues/CalculatedStyleValue.cpp
     CSS/StyleValues/ColorStyleValue.cpp
@@ -139,7 +136,6 @@ set(SOURCES
     DOM/DOMEventListener.cpp
     DOM/DOMImplementation.cpp
     DOM/DOMTokenList.cpp
-    DOM/EditingHostManager.cpp
     DOM/Element.cpp
     DOM/ElementBindingsExports.cpp
     DOM/ElementFactory.cpp
@@ -179,7 +175,6 @@ set(SOURCES
     DOM/XMLDocument.cpp
     DOMURL/DOMURL.cpp
     Dump.cpp
-    Editing/ClipboardSanitizer.cpp
     Editing/EditingHistory.cpp
     Editing/LegacyFontStyle.cpp
     Editing/Internal/Algorithms.cpp
@@ -384,7 +379,6 @@ set(SOURCES
     IndexedDB/IndexedDBClient.cpp
     IndexedDB/Inspection.cpp
     IndexedDB/RustIntegration.cpp
-    Infra/ByteSequences.cpp
     Infra/JSON.cpp
     Internals/InternalGamepad.cpp
     Internals/Internals.cpp

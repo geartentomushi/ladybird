@@ -719,6 +719,7 @@ pub(super) fn serialize(
                 "unset",
                 "revert",
                 "revert-layer",
+                "revert-rule",
             ]
             .iter()
             .any(|name| sink_is_ascii_str(&variant, name))

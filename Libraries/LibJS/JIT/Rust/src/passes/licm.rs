@@ -158,7 +158,7 @@ fn find_loops<'w>(graph: &Graph, dominators: &Dominators, work: &'w Zone) -> Zon
     loops
 }
 
-pub fn run(graph: &mut Graph, work: &Zone) {
+pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     // NB: Loops have a back edge from a later block or the block itself.
     let has_loops = graph.blocks.iter().enumerate().any(|(index, block)| {
         block
@@ -169,15 +169,14 @@ pub fn run(graph: &mut Graph, work: &Zone) {
     if !has_loops {
         return;
     }
-    let mut dominators = Dominators::of(graph, work);
-    if add_preheaders(graph, &dominators, work) {
+    dominators.ensure_numbered(graph);
+    if add_preheaders(graph, dominators, work) {
         // NB: The phis of headers that merged their entries in a preheader
         //     only take the value the preheader brings where the loop leaves
         //     it as it is, which is then invariant in the loop.
         edit::remove_trivial_phis(graph, work);
         dominators.compute(graph);
     }
-    let dominators = &dominators;
     let loops = find_loops(graph, dominators, work);
     if loops.is_empty() {
         return;
@@ -197,14 +196,14 @@ pub fn run(graph: &mut Graph, work: &Zone) {
         // NB: Code that runs may write anything. Calls of runtime helpers
         //     that run no code write what they say they do.
         let mut writes = Locations::NONE;
-        for block in loop_.blocks.iter() {
+        'blocks: for block in loop_.blocks.iter() {
             for node in graph.block_nodes(BlockId::from_index(block)) {
                 let properties = graph.node(node).op.properties();
-                writes |= if properties.runs_code {
-                    Locations::ALL
-                } else {
-                    properties.writes
-                };
+                writes |= properties.writes;
+                if properties.runs_code || writes == Locations::ALL {
+                    writes = Locations::ALL;
+                    break 'blocks;
+                }
             }
         }
         let header_state = graph.block(loop_.header).start_frame_state;

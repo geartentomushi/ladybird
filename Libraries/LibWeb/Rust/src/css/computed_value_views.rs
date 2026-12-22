@@ -876,10 +876,6 @@ impl<'a> ComputedValuesView<'a> {
         self.inherited_list().quotes.data()
     }
 
-    pub(crate) fn ruby_position(self) -> Option<&'a StyleValueData> {
-        self.inherited_text().ruby_position.data()
-    }
-
     pub(crate) fn text_emphasis_value(self, property: u16) -> Option<&'a StyleValueData> {
         self.0.0.value(property).optional_data()
     }
@@ -1032,7 +1028,7 @@ impl<'a> ComputedValuesView<'a> {
     }
 
     #[inline]
-    fn inherited_table(self) -> &'a InheritedListTableValues {
+    fn inherited_list_table(self) -> &'a InheritedListTableValues {
         self.native_group(group_index::INHERITED_LIST_TABLE)
     }
 
@@ -1516,6 +1512,14 @@ impl<'a> ComputedValuesView<'a> {
         self.inherited_text().overflow_wrap
     }
 
+    pub(crate) fn ruby_align(self) -> u8 {
+        self.inherited_list_table().ruby_align
+    }
+
+    pub(crate) fn ruby_position(self) -> u8 {
+        self.inherited_list_table().ruby_position
+    }
+
     pub(crate) fn text_wrap_style(self) -> u8 {
         self.inherited_text().text_wrap_style
     }
@@ -1605,11 +1609,11 @@ impl<'a> ComputedValuesView<'a> {
     }
 
     pub(crate) fn border_spacing_horizontal(self) -> CssPixels {
-        CssPixels::from_raw(self.inherited_table().border_spacing_horizontal)
+        CssPixels::from_raw(self.inherited_list_table().border_spacing_horizontal)
     }
 
     pub(crate) fn border_spacing_vertical(self) -> CssPixels {
-        CssPixels::from_raw(self.inherited_table().border_spacing_vertical)
+        CssPixels::from_raw(self.inherited_list_table().border_spacing_vertical)
     }
 
     pub(crate) fn flex_basis(self) -> &'a ComputedSize {

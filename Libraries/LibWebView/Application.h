@@ -381,7 +381,10 @@ public:
     // None where the Compositor offers no remote layers, or is gone.
     Optional<RemoteLayer> create_remote_layer();
     void destroy_remote_layer(u64 remote_layer_id);
-    void show_context_in_remote_layer(u64 remote_layer_id, Optional<Web::CompositorContextId>);
+    // A remote layer shows one of the contexts that belong to it, and keeps the frame it shows until that context
+    // presents one.
+    void set_remote_layer_of_context(Web::CompositorContextId, Optional<u64> remote_layer_id);
+    void show_context_in_remote_layer(u64 remote_layer_id, Optional<Web::CompositorContextId>, Compositing::RemoteLayerWaitForFrame);
     void set_remote_layer_fit(u64 remote_layer_id, Optional<Gfx::IntSize> fit_within);
     void begin_synchronized_resize(u64 remote_layer_id, u64 token);
     void await_synchronized_resize_frame(u64 remote_layer_id, u64 token, Gfx::IntSize);
@@ -455,7 +458,6 @@ public:
     virtual void read_clipboard_text(ClipboardType, Function<void(Utf16String)>) const;
     virtual void read_clipboard_item(Function<void(Web::Clipboard::SystemClipboardItem)>) const;
     virtual void insert_clipboard_item(Web::Clipboard::SystemClipboardItem item) { m_clipboard = move(item); }
-    void insert_clipboard_entry(Web::Clipboard::SystemClipboardRepresentation);
 
     struct BrowsingDataSizes {
         u64 cache_size_since_requested_time { 0 };
@@ -507,11 +509,6 @@ public:
     void refresh_tab_list();
 
     Optional<Core::TimeZoneWatcher&> time_zone_watcher();
-
-    // Called by the UI when it turns out it cannot present GPU textures shared by the Compositor
-    // (e.g. importing a shared Direct3D texture failed), so the Compositor falls back to
-    // CPU-shared backing stores.
-    void notify_compositor_gpu_presentation_unavailable();
 
     // The GPU that hardware decoders must output to for the Compositor to display their frames, if there is one.
     struct CompositorGpuDevice {
@@ -574,6 +571,7 @@ protected:
     Main::Arguments& arguments() { return m_arguments; }
 
     bool has_spare_web_content_process() const { return m_spare_web_content_process; }
+    bool keeps_spare_web_content_process() const;
 
 private:
     ErrorOr<void> create_profile(Optional<StringView> profile_name, Optional<StringView> profile_path, bool temporary_profile);
@@ -776,6 +774,8 @@ private:
     bool m_content_blocker_list_update_had_success { false };
 
     OwnPtr<ExtensionRegistry> m_extension_registry;
+    // Uninstall URLs of extensions that stopped for a removal that is not done yet, by extension ID.
+    HashMap<String, String> m_uninstall_urls_of_removed_extensions;
     // Whether the extensions that load now do so as the browser starts.
     bool m_loads_extensions_at_start { false };
     bool m_network_prediction_enabled { true };
@@ -823,7 +823,6 @@ private:
     u64 m_compositor_presentation_id { 0 };
     // IDs are never reused, so one from before a Compositor restart names no layer of the new process.
     u64 m_next_remote_layer_id { 1 };
-    bool m_reported_compositor_gpu_presentation_unavailable { false };
     // The last GPU a Compositor reported, which outlives that Compositor until its replacement reports.
     Optional<CompositorGpuDevice> m_compositor_gpu_device;
     Vector<CompositorGpuDeviceCallback> m_callbacks_awaiting_compositor_gpu_device;

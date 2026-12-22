@@ -717,14 +717,6 @@ Vector<ComputedFontFamily> computed_font_families_from_style_value(StyleValue co
     return font_families;
 }
 
-NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_for_style_values(FontComputer const& font_computer, ComputedFontCacheKey key)
-{
-    if (!key.feature_values[to_underlying(FontResolutionFeatureInput::FontVariantAlternates)]
-        && !key.feature_values[to_underlying(FontResolutionFeatureInput::FontPalette)])
-        key.font_feature_values_scope = {};
-    return font_computer.font_cascade_memo().resolve(font_computer.font_face_snapshot(), key, font_computer.font_feature_values_provider(key.font_feature_values_scope));
-}
-
 static bool has_palette_mix(ComputedFontCacheKey const& key)
 {
     auto const& palette = key.feature_values[to_underlying(FontResolutionFeatureInput::FontPalette)];

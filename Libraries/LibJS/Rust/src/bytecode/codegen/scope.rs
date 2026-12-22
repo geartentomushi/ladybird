@@ -1749,21 +1749,14 @@ impl Generator<'_> {
         let block = scope.current_block;
         let binding = match existing.filter(|&binding| scope.binding(binding).block == block) {
             Some(binding) => binding,
-            None => {
-                let index = scope.add_local(name, BindingKind::Plain);
-                scope.add_binding(Binding {
+            None => scope.add_scope_binding(
+                ScopeBinding {
                     name,
-                    location: Location::Local(index),
-                    kind: Some(DeclarationKind::Let),
-                    is_global: false,
-                    block,
-                    shadowed: existing,
-                    is_catch_parameter: false,
-                    in_parameters: false,
-                    is_parameter: false,
-                    has_value_from_start: false,
-                })
-            }
+                    kind: BindingKind::Plain,
+                    is_captured: false,
+                },
+                existing,
+            ),
         };
         let ident = self.identifier_of_binding(binding);
         let index = self.register_nested_function(row, None);
@@ -2020,6 +2013,7 @@ impl Generator<'_> {
             self.cache_counts,
             identifier_table,
             string_table,
+            assembled.binding_names,
             variable_names,
             local_variable_metadata,
             property_key_table,

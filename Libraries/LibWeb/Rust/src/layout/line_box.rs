@@ -123,6 +123,8 @@ pub(crate) struct LineBoxData {
     pub(super) hanging_space_inline_size: CssPixels,
     pub(super) hanging_space_fragments: Vec<usize>,
     pub(super) bidi_reordered: bool,
+    /// The inline extents that justification widened ruby containers to, past the content they hold.
+    pub(super) ruby_extents: Vec<(Node, CssPixels, CssPixels)>,
     pub(crate) record: inline_content::LineRecord,
 }
 
@@ -188,6 +190,7 @@ impl LineBoxData {
             hanging_space_inline_size: CssPixels::default(),
             hanging_space_fragments: Vec::new(),
             bidi_reordered: false,
+            ruby_extents: Vec::new(),
             record: inline_content::LineRecord {
                 direction,
                 writing_mode,
@@ -224,7 +227,7 @@ impl LineBoxData {
         leading_margin: CssPixels,
         trailing_margin: CssPixels,
         content_inline_size: CssPixels,
-        content_block_size: CssPixels,
+        content_block_size: impl FnOnce() -> CssPixels,
         border_box_block_start: CssPixels,
         border_box_block_end: CssPixels,
         glyphs: Option<line_box_fragment::ItemGlyphRun<'_>>,
@@ -264,6 +267,7 @@ impl LineBoxData {
         });
         if can_merge {
             let last = self.fragments.last_mut().unwrap();
+            let content_block_size = content_block_size();
             last.length_in_code_units += length;
             last.block_length = last.block_length.max(content_block_size);
             last.append_glyph_run(&glyphs.unwrap(), content_inline_size, start - last.start);
@@ -283,6 +287,12 @@ impl LineBoxData {
                 last.trailing_whitespace = trailing_whitespace;
             }
         } else {
+            // Merging more text from the same node in the same font doesn't
+            // change the fragment's height. Only measure it when we start one.
+            let content_block_size = content_block_size();
+            self.block_length = self
+                .block_length
+                .max(content_block_size + border_box_block_start + border_box_block_end);
             let inline_offset = leading_margin + leading_size + self.record.inline_length;
             let mut fragment = line_box_fragment::LineBoxFragmentData::new(
                 layout_node,
@@ -312,9 +322,6 @@ impl LineBoxData {
             trailing_size,
             trailing_margin,
         );
-        self.block_length = self
-            .block_length
-            .max(content_block_size + border_box_block_start + border_box_block_end);
     }
 
     pub(super) fn reorder_bidi_fragments(&mut self, context: &inline_formatting_context::InlineFormattingContext<'_>) {
@@ -440,16 +447,28 @@ impl LineBoxData {
                 marker.inline_offset - previous.inline_offset
             });
         }
+        let takes_line_room = self.place_ruby_columns_for_bidi(&mut order);
         let mut offset = self.indent;
         if self.direction == direction::RTL {
             // Edges of collapsed whitespace can advance the line without emitting a fragment.
             offset += (self.inline_length - logical_end).max(CssPixels::default());
         }
+        let mut annotation_offset = None;
         for (visual_index, placement) in order.into_iter().enumerate() {
-            self.fragments[placement.index].inline_offset = offset + placement.left;
+            let at = if takes_line_room[visual_index] {
+                annotation_offset = None;
+                offset
+            } else {
+                *annotation_offset.get_or_insert(offset)
+            };
+            self.fragments[placement.index].inline_offset = at + placement.left;
             self.fragments[placement.index].bidi_visual_index =
                 u32::try_from(visual_index).expect("fragment indices fit in 32 bits");
-            offset += placement.advance;
+            if takes_line_room[visual_index] {
+                offset += placement.advance;
+            } else {
+                annotation_offset = Some(at + placement.advance);
+            }
         }
         for (empty_index, target_index, is_left) in relocated_edges.unwrap_or_default() {
             let target = &self.fragments[target_index];
@@ -463,6 +482,42 @@ impl LineBoxData {
             self.fragments[empty_index].bidi_visual_index = visual_index;
         }
         self.bidi_reordered = true;
+    }
+
+    /// Lets the bases of each ruby column carry the column's room in the line, and returns which placements take room.
+    /// NB: Ruby layout puts annotations over or under their bases, but bidi reordering can split a column's bases from
+    ///     its annotations, so annotations keep only their places next to each other. A column whose annotations are
+    ///     wider than its bases widens the line after its visually last base instead.
+    fn place_ruby_columns_for_bidi(&self, order: &mut [BidiFragmentPlacement]) -> Vec<bool> {
+        let mut takes_line_room = vec![true; order.len()];
+        // NB: Line fitting pulls the advance after a column's logically last fragment back by the column's overlap.
+        for placement in order.iter_mut() {
+            for &(overlap, _) in &self.fragments[placement.index].ruby_overlap {
+                placement.advance += overlap;
+            }
+        }
+        for last_index in 0..self.fragments.len() {
+            for &(overlap, first) in &self.fragments[last_index].ruby_overlap {
+                let columns = first..=last_index;
+                let is_annotation =
+                    |placement: &BidiFragmentPlacement| self.fragments[placement.index].is_ruby_annotation;
+                let Some(last_base) = order
+                    .iter()
+                    .rposition(|placement| columns.contains(&placement.index) && !is_annotation(placement))
+                else {
+                    continue;
+                };
+                let mut annotations = CssPixels::default();
+                for (position, placement) in order.iter().enumerate() {
+                    if columns.contains(&placement.index) && is_annotation(placement) {
+                        annotations += placement.advance;
+                        takes_line_room[position] = false;
+                    }
+                }
+                order[last_base].advance += (annotations - overlap).max(CssPixels::default());
+            }
+        }
+        takes_line_room
     }
 
     fn place_bidi_inline_box_edges(

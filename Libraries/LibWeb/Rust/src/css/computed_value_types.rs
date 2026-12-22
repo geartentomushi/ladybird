@@ -444,6 +444,8 @@ pub struct InheritedListTableValues {
     pub quotes: ComputedStyleValueHandle,
     pub border_spacing_horizontal: i32,
     pub border_spacing_vertical: i32,
+    pub ruby_align: u8,
+    pub ruby_position: u8,
 }
 
 /// One physical overflow-clip-margin side.
@@ -639,7 +641,6 @@ pub struct InheritedTextValues {
     pub text_box_edge: ComputedTextBoxEdge,
     pub text_underline_offset: ComputedTextUnderlineOffset,
     pub block_ellipsis: ComputedStyleValueHandle,
-    pub ruby_position: ComputedStyleValueHandle,
     pub word_spacing_style_value: ComputedStyleValueHandle,
     pub letter_spacing_style_value: ComputedStyleValueHandle,
     pub orphans: u64,

@@ -13,7 +13,6 @@
 use super::planned_build::{UnitCommit, commit_plan, run_post_commit_events};
 use super::*;
 use crate::layout::layout_node_arena::PlannedLinks;
-use crate::layout::ruby_formatting_context;
 use crate::layout::tree_plan::box_fact;
 use crate::layout::tree_plan::planner::{ListWindow, PlanContext, Planner, SubtreePlan, UnitPlanning};
 
@@ -57,15 +56,11 @@ pub(super) fn update_child_list(
             .install_published_style_in_kept_box(host_calls, element, root);
     }
     let reasons = host.arena().layout_tree_update_reuse_reasons(element);
-    let rebuild_ruby_columns = host
-        .arena()
-        .style_view(root)
-        .is_some_and(ruby_formatting_context::lays_out_ruby_columns);
     let mut unit = UnitPlanning {
         keeps_pseudo_element_boxes: reasons
             & (layout_tree_update_reuse_reason::PSEUDO_ELEMENT_CHANGE | layout_tree_update_reuse_reason::RESTYLE)
             == 0,
-        fresh_from_entry: if rebuild_ruby_columns { 0 } else { u32::MAX },
+        fresh_from_entry: u32::MAX,
         verifies_kept_boxes: cfg!(debug_assertions) || kept_box_verification_is_enabled(),
         window: bounded_window(host, root, element, reasons, &place.marked_children),
     };
@@ -225,12 +220,6 @@ fn list_may_change_in_part(host: &TreeBuilderHost<'_>, root: LayoutNode, element
     ) || (root_data.kind.get() == NodeKind::InlineNode && !children_are_inline)
         || node_facts::has_flag(root_data, NodeFlag::UsesButtonLayout)
         || is_tabular_container(host, root)
-        || node_facts::node_style_view(root_data).is_some_and(|style| {
-            let display = style.display();
-            display.is_ruby_inside()
-                || display.is_internal_ruby()
-                    && display.internal == crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER
-        })
     {
         return false;
     }
@@ -987,12 +976,6 @@ fn reconcile(
     // like it.
     let mut taken_over: HashMap<NodeSlotId, NodeSlotId> = HashMap::default();
     let mut taken: HashSet<NodeSlotId> = HashSet::default();
-    let ruby_list = node_facts::node_style_view(host.data(root)).is_some_and(|style| {
-        let display = style.display();
-        display.is_ruby_inside()
-            || display.is_internal_ruby()
-                && display.internal == crate::css::css_enums::display_internal::RUBY_TEXT_CONTAINER
-    });
     {
         let arena = host.arena();
         let old_wrappers: HashSet<NodeSlotId> = old_rows
@@ -1004,10 +987,6 @@ fn reconcile(
         let mut next_old_wrapper: HashMap<NodeSlotId, usize> = HashMap::default();
         for (index, wrapper) in planned.iter().enumerate() {
             if wrapper.role != PlannedRole::Wrapper {
-                continue;
-            }
-            // Ruby columns and their nested wrappers are rebuilt together.
-            if ruby_list {
                 continue;
             }
             let parent = taken_over.get(&wrapper.parent).copied().unwrap_or(wrapper.parent);

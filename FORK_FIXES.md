@@ -38,7 +38,22 @@ Status tags:
 - **Issue**: CapCut, Chaturbate and Telekom could crash the renderer while running JavaScript after the upstream sync.
 - **Fix**: temporary revert of upstream [`5669e9c4c98`](https://github.com/LadybirdBrowser/ladybird/commit/5669e9c4c98e1303f97302e0843eb5c6bbc78789) until upstream fixes it.
 - **Verification**: CapCut loaded 8/8 times on the parent commit and crashed 8/8 times on the reverted commit. All three sites loaded 8/8 times on the sync branch with the revert applied.
-- **Still needed**: Upstream has not changed the reverted code generation through [`423286102ae`](https://github.com/LadybirdBrowser/ladybird/commit/423286102ae18ceac4ea7ae27e2779f146bb4699).
+- **Still needed**: Upstream has not changed or reverted the shared register code generation through [`b602bf0970`](https://github.com/LadybirdBrowser/ladybird/commit/b602bf0970e1a245a82ab153089bf2cf2644fe65). Its later codegen changes, such as recording binary operator destinations and emitting array literals in one place, were kept on top of the revert.
+
+### Fork sync follow-up — Move relatively positioned inline boxes the right way in `vertical-lr` *(Active)*
+- **Issue**: In `vertical-lr` text, `getBoundingClientRect()` reported a relatively positioned inline box (and ruby bases inside one) shifted the opposite way from where it was painted.
+- **Why it existed**: The inline box rectangles had the offset added before each line was mirrored into place, so the mirroring flipped the offset too.
+- **Fix**: Keep the offset apart for vertical text and add it once the rectangle is physical, as text fragments already do. Matches Chrome.
+
+### Fork sync follow-up — Fix ruby regressions from upstream's ruby layout *(Active)*
+- **Issue**: After upstream's new ruby layout ([`55ff522b43`](https://github.com/LadybirdBrowser/ladybird/commit/55ff522b43)), 47 WPT tests that passed on the fork failed: text emphasis references drawn with ruby, right-to-left ruby, `ruby-position: alternate under`, line breaking between bases, ruby in multicol and `line-clamp`, and `rt` line spacing.
+- **Why it existed**: Upstream's layout misses cases the fork's old ruby code handled: annotations took room in bidi-reordered lines, `rt` kept an inherited `line-height`, the UA sheet gave ruby `unicode-bidi: isolate` (Chrome computes `normal`), soft wraps looked at annotation text, emphasis marks painted from the wrong origin inside annotations, `vertical-align: top`/`bottom` inside ruby aligned to the whole line, a clamped last line borrowed leading from the hidden line after it, annotations overlapped atomic bases by their font's ink inset, and annotations sat on a `line-height: normal` base's glyphs instead of above its line gap.
+- **Fix**: Keep annotations out of bidi line room and lay out each column from its bases, add `rtc, rt { line-height: normal }` to the UA sheet and force isolation in layout instead, parse `alternate under`, check soft wraps on base text only, paint annotation emphasis from the annotation's own origin, align `top`/`bottom` atomics to their ruby row, stop a clamped line from sharing leading with hidden lines, keep annotation insets toward text bases only, and keep the line-box leading of a `line-height: normal` base (including fallback fonts' line gaps) between it and its annotations.
+
+### Fork sync follow-up — Keep the baselines of size-contained flex items *(Active)*
+- **Issue**: A size-contained multicol flex item no longer took part in baseline alignment, failing `contain-size-multicol-003.html`.
+- **Why it existed**: Upstream's flex line sizing ([`748b0f0e59`](https://github.com/LadybirdBrowser/ladybird/commit/748b0f0e59)) skips measuring baselines for any item with a natural block size, and size containment gives one.
+- **Fix**: Still measure content baselines for size-contained items, which size as if empty but keep their contents' baselines.
 
 ### [PR #300](https://github.com/geartentomushi/ladybird/pull/300) — Give form submissions priority over javascript: URL results *(Active)*
 - **Issue**: When a `javascript:` URL submitted a form and returned HTML, the frame could load that HTML before the form response.
@@ -347,10 +362,12 @@ Status tags:
 - **Why it existed**: Layout used the negative space to size the box and resolve margins, and aligned the box against edges that had crossed.
 - **Fix**: Use zero space before resolving sizes and margins, and move the weaker edge to the stronger edge for placement. The stronger edge follows the containing block's writing mode and direction.
 
-### [PR #317](https://github.com/geartentomushi/ladybird/pull/317) — Align item baselines within reverse-wrapped flex rows *(Active)*
+### [PR #317](https://github.com/geartentomushi/ladybird/pull/317) — Align item baselines within reverse-wrapped flex rows *(Partially superseded)*
 - **Issue**: In flex rows with `flex-wrap: wrap-reverse`, items using `align-self: baseline` could line up against the wrong side of their flex line.
 - **Why it existed**: Line placement and `flex-start` already honored the reversed cross axis, but first-baseline alignment still used the line's usual edge.
 - **Fix**: Align each first-baseline group from the line's actual cross-start edge, including in vertical writing modes.
+- **Upstream**: [`748b0f0e59`](https://github.com/LadybirdBrowser/ladybird/commit/748b0f0e59) sizes flex lines to their baseline-aligned items and aligns first baselines at the bottom of horizontal wrap-reverse lines.
+- **Retained fix**: Upstream still aligns them on the wrong side in `vertical-rl` and `vertical-lr`, so the fork keeps its alignment for vertical writing modes.
 
 ### [PR #319](https://github.com/geartentomushi/ladybird/pull/319) — Report SVG geometry sizes in ResizeObserver *(Active)*
 - **Issue**: ResizeObserver could report a stroked SVG shape or group as larger than its geometry, and CSS zoom could distort its reported size.
@@ -1351,22 +1368,27 @@ Status tags:
 - **Issue**: Ruby bases lost their text emphasis marks.
 - **Why it existed**: Layout and painting ignored marks inside ruby instead of accounting for its readings.
 - **Fix**: Place emphasis marks beyond the readings on the same side of each ruby base and include them in the ruby column's layout and paint bounds.
+- **Sync follow-up (re-ported)**: Upstream's ruby layout ([`55ff522b43`](https://github.com/LadybirdBrowser/ladybird/commit/55ff522b43)) has no ruby emphasis, so the mark placement was moved onto upstream's ruby columns.
 
 ### [PR #279](https://github.com/geartentomushi/ladybird/pull/279) — Stack nested ruby readings *(Active)*
 - **Issue**: Inner and outer ruby readings on the same side could overlap.
 - **Why it existed**: Outer ruby columns only considered their own annotation levels when placing a reading.
 - **Fix**: Carry the inner readings' block-axis bounds through the ruby base and place each outer reading beyond the ones on its side, in horizontal and vertical text.
+- **Sync follow-up (re-ported)**: Upstream's multiple annotation levels ([`138e3f1f9f`](https://github.com/LadybirdBrowser/ladybird/commit/138e3f1f9f)) stack the levels of one ruby but not the readings of nested ruby, so the stacking was moved onto upstream's ruby columns.
 
 ### [PR #239](https://github.com/geartentomushi/ladybird/pull/239) — Lay out ruby annotations in vertical text *(Active)*
 - **Issue**: Ruby annotations appeared inline after their bases in vertical text.
 - **Why it existed**: Only horizontal ruby used paired base and annotation columns.
 - **Fix**: Use the same pairing and layout in vertical-rl and vertical-lr, with `ruby-position: over` on the right and `under` on the left.
+- **Sync follow-up (re-ported)**: Upstream's ruby layout is horizontal only, so vertical placement was moved onto upstream's ruby columns.
 
-### Basic horizontal ruby annotation layout *(Active; [PR #198](https://github.com/geartentomushi/ladybird/pull/198))*
+### Basic horizontal ruby annotation layout *(Partially superseded; [PR #198](https://github.com/geartentomushi/ladybird/pull/198))*
 - **Issue**: Ruby annotations appeared beside the base text rather than above or below it.
 - **Why it existed**: The inline layout treated the bases and annotations as one sequence.
 - **Fix**: Pair horizontal ruby bases and readings in document order, including individual readings within an explicit annotation container, without counting intervening whitespace. Place annotations on the side selected by `ruby-position`. Share a wide spanning annotation’s excess width among its base columns and add justification opportunities at base boundaries so the bases align with their unannotated counterparts on a justified line.
 - **Sync follow-up (trimmed)**: Upstream now inlinifies the descendants of ruby boxes itself, so the fork's own inlinification was dropped for upstream's. The fork only keeps it off in sideways writing modes, which its ruby layout does not support.
+- **Upstream**: [`55ff522b43`](https://github.com/LadybirdBrowser/ladybird/commit/55ff522b43), [`8a966c739d`](https://github.com/LadybirdBrowser/ladybird/commit/8a966c739d) and [`138e3f1f9f`](https://github.com/LadybirdBrowser/ladybird/commit/138e3f1f9f) pair bases with readings, place them with `ruby-align` and `ruby-position: over`/`under`, and stack annotation levels. The fork's own ruby formatting context was dropped for them.
+- **Retained fix**: On top of upstream's layout, the fork still gives each reading of an annotation container its own client rect, widens paired bases and readings (and a spanning annotation's bases) when a line is justified, lets annotations use the line's free leading on the other side, keeps the wrap opportunity of white space at the end of a base, and parses `ruby-position: inter-character`.
 
 ### [PR #283](https://github.com/geartentomushi/ladybird/pull/283) — Center text emphasis marks without letter spacing *(Active)*
 - **Issue**: Letter spacing shifted emphasis marks away from the centers of the characters they decorate.

@@ -259,7 +259,6 @@ impl_computed_payload_clone_and_eq!(InheritedTextValues {
     text_underline_offset,
     overflow_wrap,
     block_ellipsis,
-    ruby_position,
     word_spacing_style_value,
     letter_spacing_style_value,
     orphans,
@@ -2557,11 +2556,16 @@ pub(crate) struct GroupFieldDescriptor {
     pub(crate) kind: GroupFieldKind,
 }
 
+/// The `ruby-position` code for `alternate under`, past the codes of its keywords.
+pub(crate) const RUBY_POSITION_ALTERNATE_UNDER: u8 = 3;
+
 #[derive(Clone, Copy)]
 pub(crate) enum GroupFieldKind {
     /// An enum stored as u8: the keyword's code through the converter. A keyword it rejects stays
     /// at the payload default for the Rust group builder to complete.
     EnumKeyword(fn(u16) -> Option<u8>),
+    /// `ruby-position`, whose `alternate under` pair has no keyword of its own.
+    RubyPosition,
     /// A number stored as f64.
     F64,
     /// A nonnegative pixel length stored without fixed-point rounding.
@@ -2740,7 +2744,6 @@ pub(crate) fn group_field_descriptors(group: usize) -> &'static [GroupFieldDescr
             LINE_BREAK @ line_break => EnumKeyword(enums::keyword_to_line_break),
             OVERFLOW_WRAP @ overflow_wrap => EnumKeyword(enums::keyword_to_overflow_wrap),
             BLOCK_ELLIPSIS @ block_ellipsis => RetainedData,
-            RUBY_POSITION @ ruby_position => RetainedData,
             WORD_SPACING @ word_spacing => CssPixels,
             WORD_SPACING @ word_spacing_style_value => RetainedData,
             LETTER_SPACING @ letter_spacing => CssPixels,
@@ -2846,6 +2849,8 @@ pub(crate) fn group_field_descriptors(group: usize) -> &'static [GroupFieldDescr
             LIST_STYLE_TYPE => RequireInitialValue,
             LIST_STYLE_IMAGE => RequireKeyword(k::NONE),
             QUOTES => RequireKeyword(k::AUTO),
+            RUBY_ALIGN @ ruby_align => EnumKeyword(enums::keyword_to_ruby_align),
+            RUBY_POSITION @ ruby_position => RubyPosition,
             BORDER_SPACING => RequireInitialValue,
         },
         group_index::CONTENT => fields! { ContentValues:
@@ -3671,7 +3676,7 @@ const PAYLOAD_TYPED_LONGHANDS: [(u16, usize, usize, u8); 18] = {
 
 /// The longhands whose computed value a handle of their group's payload holds as it is, by the
 /// handle's offset: the group's values keep no second copy of them.
-const PAYLOAD_HANDLE_LONGHANDS: [(u16, usize, usize); 65] = {
+const PAYLOAD_HANDLE_LONGHANDS: [(u16, usize, usize); 64] = {
     use crate::css::computed_value_types::{BackgroundValues, EffectsValues, FontValues, MaskValues, SVGResetValues};
     use crate::css::property_metadata::property_id as p;
     use std::mem::offset_of;
@@ -3686,11 +3691,6 @@ const PAYLOAD_HANDLE_LONGHANDS: [(u16, usize, usize); 65] = {
             p::BLOCK_ELLIPSIS,
             group_index::INHERITED_TEXT,
             offset_of!(InheritedTextValues, block_ellipsis),
-        ),
-        (
-            p::RUBY_POSITION,
-            group_index::INHERITED_TEXT,
-            offset_of!(InheritedTextValues, ruby_position),
         ),
         (
             p::BACKGROUND_IMAGE,
@@ -5539,6 +5539,28 @@ fn decode_group_field_pokes<'a>(
                     _ => {}
                 }
             }
+            Kind::RubyPosition => {
+                let code = match data {
+                    StyleValueData::Keyword { keyword } => crate::css::css_enums::keyword_to_ruby_position(*keyword),
+                    StyleValueData::ValueList { values, .. } => {
+                        match values.as_slice().last().map(|value| value.data()) {
+                            Some(StyleValueData::Keyword {
+                                keyword: crate::css::css_enums::keyword::UNDER,
+                            }) => Some(RUBY_POSITION_ALTERNATE_UNDER),
+                            Some(StyleValueData::Keyword {
+                                keyword: crate::css::css_enums::keyword::OVER,
+                            }) => Some(crate::css::css_enums::ruby_position::ALTERNATE),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                match code {
+                    Some(code) => pokes.push(Poke::U8(offset, code)),
+                    None if enforce_constraints => return None,
+                    None => {}
+                }
+            }
             Kind::F64 => {
                 let StyleValueData::Number { value } = data else {
                     return None;
@@ -6419,7 +6441,6 @@ impl InheritedTextValues {
             },
             overflow_wrap: enum_value(css_enums::keyword_to_overflow_wrap(css_enums::keyword::NORMAL)),
             block_ellipsis: ComputedStyleValueHandle::keyword(css_enums::keyword::NO_ELLIPSIS),
-            ruby_position: ComputedStyleValueHandle::keyword(css_enums::keyword::ALTERNATE),
             word_spacing_style_value: ComputedStyleValueHandle::empty(),
             letter_spacing_style_value: ComputedStyleValueHandle::empty(),
             orphans: 2,
@@ -6638,6 +6659,8 @@ impl InheritedListTableValues {
             list_style_type: initial(property_id::LIST_STYLE_TYPE),
             list_style_image: initial(property_id::LIST_STYLE_IMAGE),
             quotes: initial(property_id::QUOTES),
+            ruby_align: crate::css::css_enums::ruby_align::SPACE_AROUND,
+            ruby_position: crate::css::css_enums::ruby_position::ALTERNATE,
             border_spacing_horizontal: 0,
             border_spacing_vertical: 0,
         }

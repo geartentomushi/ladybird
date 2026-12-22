@@ -79,7 +79,6 @@ use coalescing::Coalescing;
 use core::fmt;
 use liveness::ValueLiveness;
 use liveness::is_allocated_value;
-use liveness::state_predecessor;
 use loops::Loops;
 
 /// The number of the first floating point register in `Location`s and
@@ -182,10 +181,11 @@ impl RegisterSet {
         }
     }
 
-    /// Where an input of `constraint` must be on this target, if it is a constant (`is_constant`) or not.
-    pub fn resolve(&self, constraint: InputConstraint, is_constant: bool) -> InputConstraint {
+    /// Where an input of `constraint` must be on this target. Only a shift amount can need
+    /// a different register depending on whether the input is a constant.
+    pub fn resolve(&self, constraint: InputConstraint, is_constant: impl FnOnce() -> bool) -> InputConstraint {
         match constraint {
-            InputConstraint::ShiftAmount if is_constant || self.shift_amount_gpr.is_none() => {
+            InputConstraint::ShiftAmount if self.shift_amount_gpr.is_none() || is_constant() => {
                 InputConstraint::RegisterOrConstant
             }
             InputConstraint::ShiftAmount => InputConstraint::Fixed(FixedRegister::ShiftAmount),
@@ -586,7 +586,7 @@ impl<'w> Allocator<'_, 'w> {
         for (index, block) in self.graph.blocks.iter().enumerate() {
             // NB: The phis of merges with a state predecessor get their
             //     locations when it ends (see `place_merge_phis()`).
-            if block.phis.is_empty() || state_predecessor(self.graph, BlockId::from_index(index)).is_some() {
+            if block.phis.is_empty() || self.liveness.state_predecessors[index].is_some() {
                 continue;
             }
             let is_loop_header = block
@@ -608,12 +608,11 @@ impl<'w> Allocator<'_, 'w> {
         // Values live into blocks reached over back edges may be defined
         // after them in linear order; give them their slots up front too.
         for (index, block) in self.graph.blocks.iter().enumerate() {
-            let block_id = BlockId::from_index(index);
             if block
                 .predecessors
                 .iter()
                 .any(|predecessor| predecessor.index() >= index)
-                && state_predecessor(self.graph, block_id).is_none()
+                && self.liveness.state_predecessors[index].is_none()
             {
                 let liveness = self.liveness;
                 for value in liveness.live_in.get(index) {
@@ -725,7 +724,7 @@ impl<'w> Allocator<'_, 'w> {
                 }
             }
         } else {
-            if let Some(predecessor) = state_predecessor(self.graph, block) {
+            if let Some(predecessor) = self.liveness.state_predecessors[block.index()] {
                 for &(register, value) in self.end_contents[predecessor.index()] {
                     if self.inherits_at_merge(block, value) {
                         self.assign_register(register, value);
@@ -851,10 +850,9 @@ impl<'w> Allocator<'_, 'w> {
             .resize(inputs_start + node.inputs.len(), Location::Register(0));
         let constrained_inputs = node.inputs.len().min(constraints.inputs.len());
         let constraint_of = |allocator: &Self, index: usize| {
-            allocator.registers.resolve(
-                constraints.inputs.get(index),
-                allocator.graph.constant_value(node.inputs[index]).is_some(),
-            )
+            allocator.registers.resolve(constraints.inputs.get(index), || {
+                allocator.graph.constant_value(node.inputs[index]).is_some()
+            })
         };
         let mut blocked = RegisterMask::default();
 
@@ -896,11 +894,7 @@ impl<'w> Allocator<'_, 'w> {
                     Location::Constant(bits, constant_repr(self.graph, input));
                 continue;
             }
-            if constraint == InputConstraint::Anywhere {
-                self.allocation.locations[inputs_start + index] = self.current_location(input);
-                continue;
-            }
-            if matches!(constraint, InputConstraint::Fixed(_)) {
+            if matches!(constraint, InputConstraint::Anywhere | InputConstraint::Fixed(_)) {
                 continue;
             }
             let register = match self.value_registers[input.index()] {
@@ -930,10 +924,10 @@ impl<'w> Allocator<'_, 'w> {
             blocked = blocked.with(register);
             *temp = register;
         }
-        // NB: An input that is read wherever it is blocks no register, so a temp may have taken the register it was
-        //     in, which moved it to its stack slot: that is where it is now.
+        // NB: An Anywhere input leaves its register free for other inputs and temporaries.
+        //     Find its location only now, after they have taken their registers.
         for index in 0..constrained_inputs {
-            if constraint_of(self, index) == InputConstraint::Anywhere {
+            if constraints.inputs.get(index) == InputConstraint::Anywhere {
                 self.allocation.locations[inputs_start + index] = self.current_location(node.inputs[index]);
             }
         }
@@ -1101,7 +1095,7 @@ impl<'w> Allocator<'_, 'w> {
             return Run::default();
         };
         self.parallel_moves.clear();
-        match state_predecessor(self.graph, successor) {
+        match self.liveness.state_predecessors[successor.index()] {
             Some(predecessor) if predecessor != block => self.add_merge_moves(block, successor, predecessor),
             merge => {
                 if self.graph.block(successor).phis.is_empty() {

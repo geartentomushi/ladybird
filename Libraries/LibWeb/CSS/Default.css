@@ -514,16 +514,21 @@ rb {
     display: ruby-base;
 }
 
-rt {
-    display: ruby-text;
-}
-
 rtc {
     display: ruby-text-container;
 }
 
-rtc, :not(rtc) > rt {
+rt {
+    display: ruby-text;
+}
+
+rtc, rt {
     font-size: 50%;
+    text-indent: 0;
+}
+
+rtc > rt {
+    font-size: inherit;
 }
 
 rtc, rt {

@@ -44,6 +44,7 @@ pub use entry::generate_entry_trampoline;
 mod array_iterators;
 mod arrays;
 mod concatenation;
+mod direct_getter;
 mod elements;
 mod environments;
 mod float64;
@@ -810,6 +811,7 @@ fn fused_probe_branch(graph: &Graph, allocation: &Allocation, block: BlockId) ->
     let (failure, success) = match (&graph.node(probe).op, &graph.node(control).op) {
         (
             Op::ProbePropertyCache { .. }
+            | Op::ProbeDirectIndexedGetter
             | Op::ProbeKeyedCache { .. }
             | Op::ProbeGlobalCache { .. }
             | Op::ProbeHasProperty { .. },
@@ -1985,6 +1987,21 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                     exit,
                 );
             }
+            Op::CheckObjectOrNull => {
+                let exit = self.exit_site(node_id);
+                let scratch = self.pinned.scratch;
+                let object = self.masm.new_label();
+                self.branch_on_tag(
+                    Condition::Equal,
+                    self.input(node_id, 0),
+                    value::OBJECT_TAG,
+                    scratch,
+                    object,
+                );
+                self.masm
+                    .branch32_imm(Condition::NotEqual, scratch, i32::from(value::NULL_TAG), exit);
+                self.masm.bind(object);
+            }
             Op::CheckShape { shapes } => self.emit_check_shape(node_id, shapes),
             Op::CheckPrototypeChainValid { validity } => {
                 let exit = self.exit_site(node_id);
@@ -2030,6 +2047,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.emit_load_compressed_cell_or_branch(output, &field, exit);
                 self.box_object(output);
             }
+            Op::LoadDirectGetter { descriptor, .. } => self.emit_specialized_getter(node_id, descriptor),
             Op::CheckAccessorFunction { offset, part, function } => {
                 let exit = self.exit_site(node_id);
                 let accessor = self.temp(node_id, 0);
@@ -2075,10 +2093,12 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 executable,
                 cache,
                 property,
+                direct_getters,
             } => {
-                self.emit_probe_property_cache(node_id, *executable, *cache, *property)?;
+                self.emit_probe_property_cache(node_id, *executable, *cache, *property, direct_getters)?;
             }
             Op::ProbeKeyedCache { executable, cache } => self.emit_probe_keyed_cache(node_id, *executable, *cache)?,
+            Op::ProbeDirectIndexedGetter => self.emit_direct_indexed_getter(node_id),
             Op::ProbeKeyedStore { executable, cache } => self.emit_probe_keyed_store(node_id, *executable, *cache)?,
             Op::ProbeGlobalCache { cache } => self.emit_probe_global_cache(node_id, *cache)?,
             Op::ProbeHasProperty { own } => self.emit_probe_has_property(node_id, *own),

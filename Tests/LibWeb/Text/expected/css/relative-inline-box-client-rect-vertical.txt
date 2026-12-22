@@ -1,0 +1,3 @@
+horizontal-tb: dx=10 dy=20
+vertical-rl: dx=-20 dy=10
+vertical-lr: dx=20 dy=10
