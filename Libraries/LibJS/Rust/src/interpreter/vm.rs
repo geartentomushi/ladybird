@@ -88,7 +88,7 @@ use crate::runtime::object::NativeIntrinsicAccessor;
 use crate::runtime::primitive_string::PrimitiveString;
 use crate::runtime::promise::{Promise, PromiseState, RejectionOperation};
 use crate::runtime::property_key::PropertyKey;
-use crate::runtime::reference::{BaseType, Reference};
+use crate::runtime::reference::Reference;
 use crate::runtime::regexp_prototype::RegexCache;
 use crate::runtime::shape::{ConstructShapeCache, PrototypeTransitionCache};
 use crate::runtime::source_text_module::SourceTextModule;
@@ -731,9 +731,6 @@ pub struct Vm {
     /// properties: the writable own data properties they change and the properties they add, by shape and name (see
     /// put_by_value_with_keyed_store_cache()).
     keyed_property_store_cache: KeyedPropertyLookupCache,
-    /// An empty cache that PutByValue fills for one put at a time, to find out how to remember it in the keyed
-    /// property store cache.
-    keyed_property_store_scratch_cache: PropertyLookupCache,
     host_ensure_can_add_private_element: Cell<HostEnsureCanAddPrivateElement>,
     host_get_code_for_eval: Cell<HostGetCodeForEval>,
     host_ensure_can_compile_strings: Cell<HostEnsureCanCompileStrings>,
@@ -925,7 +922,6 @@ impl Vm {
             prototype_transition_cache: Box::new(PrototypeTransitionCache::new()),
             construct_shape_cache: Box::new(ConstructShapeCache::new()),
             keyed_property_store_cache: KeyedPropertyLookupCache::new(),
-            keyed_property_store_scratch_cache: PropertyLookupCache::new(),
             host_ensure_can_add_private_element: Cell::new(default_host_ensure_can_add_private_element),
             host_get_code_for_eval: Cell::new(default_host_get_code_for_eval),
             host_ensure_can_compile_strings: Cell::new(default_host_ensure_can_compile_strings),
@@ -2109,10 +2105,6 @@ impl Vm {
         &self.keyed_property_store_cache
     }
 
-    pub fn keyed_property_store_scratch_cache(&self) -> &PropertyLookupCache {
-        &self.keyed_property_store_scratch_cache
-    }
-
     /// Stores the value the running frame returns and clears its exception, for the slow paths that leave the
     /// interpreter on a suspension.
     pub fn do_return(&self, value: Value) {
@@ -2278,25 +2270,15 @@ impl Vm {
         {
             return;
         }
-        self.run_queued_promise_jobs_impl(|| false);
-    }
-
-    /// The native Await shim cannot suspend its Rust stack, so it must be able to drive an already-running queue
-    /// while waiting for its promise to settle. Leave later jobs queued once the await can resume.
-    pub(crate) fn run_queued_promise_jobs_for_await(&self, is_settled: impl Fn() -> bool) {
-        self.run_queued_promise_jobs_impl(is_settled);
-    }
-
-    fn run_queued_promise_jobs_impl(&self, should_stop: impl Fn() -> bool) {
-        let was_running_promise_jobs = self.running_promise_jobs.replace(true);
+        self.running_promise_jobs.set(true);
         let job_queues = self.job_queues();
-        while !should_stop() && !self.interrupt_requested() {
+        while !self.interrupt_requested() {
             let Some(job) = job_queues.promise_jobs.borrow_mut(self).pop_front() else {
                 break;
             };
             let _ = HeapFunction::call(job, self);
         }
-        self.running_promise_jobs.set(was_running_promise_jobs);
+        self.running_promise_jobs.set(false);
     }
 
     // 9.5.4 HostEnqueuePromiseJob ( job, realm ), https://tc39.es/ecma262/#sec-hostenqueuepromisejob
@@ -2635,19 +2617,6 @@ impl Vm {
         unsafe { &*vm }
     }
 
-    /// Calls `callback` with the VM whose heap is the default heap of this thread, if it has one. The VM is only
-    /// borrowed for the call, so that no reference to it outlives the VM.
-    #[cfg(feature = "jit")]
-    pub(crate) fn with_vm_of_this_thread_if_any(callback: impl FnOnce(&Vm)) {
-        let vm = VM_OF_THIS_THREAD.get();
-        if vm.is_null() {
-            return;
-        }
-        // SAFETY: The VM stays at this address until it is dropped, which clears the pointer, and it is not dropped
-        //         during the call, which runs on its thread.
-        callback(unsafe { &*vm });
-    }
-
     /// The VM whose heap `cell` lives in.
     pub(crate) fn of_cell<T: GcCell>(cell: &T) -> &Vm {
         assert!(
@@ -2740,11 +2709,7 @@ impl Vm {
             // 1. If envRecord is null, then
             let Some(current) = environment else {
                 // a. Return the Reference Record { [[Base]]: unresolvable, [[ReferencedName]]: name, [[Strict]]: strict, [[ThisValue]]: empty }.
-                return Ok(Reference::with_base_type(
-                    BaseType::Unresolvable,
-                    PropertyKey::from(name),
-                    strict,
-                ));
+                return Ok(Reference::new(None, name, strict, None));
             };
 
             // 2. Let exists be ? envRecord.HasBinding(name).
@@ -2760,12 +2725,7 @@ impl Vm {
                 });
 
                 // a. Return the Reference Record { [[Base]]: envRecord, [[ReferencedName]]: name, [[Strict]]: strict, [[ThisValue]]: empty }.
-                return Ok(Reference::with_base_environment(
-                    current,
-                    name,
-                    strict,
-                    environment_coordinate,
-                ));
+                return Ok(Reference::new(Some(current), name, strict, environment_coordinate));
             }
 
             // 4. Let outer be envRecord.[[OuterEnv]].

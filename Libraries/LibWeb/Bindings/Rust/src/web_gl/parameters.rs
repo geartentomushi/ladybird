@@ -70,6 +70,8 @@ use super::constants::{
     GL_VERTEX_ATTRIB_ARRAY_INTEGER, GL_VERTEX_ATTRIB_ARRAY_NORMALIZED, GL_VERTEX_ATTRIB_ARRAY_SIZE,
     GL_VERTEX_ATTRIB_ARRAY_STRIDE, GL_VERTEX_ATTRIB_ARRAY_TYPE, GL_VIEWPORT,
 };
+use super::constants::{GL_BACK, GL_COLOR_ATTACHMENT0, GL_DRAW_BUFFER0, GL_DRAW_BUFFER15};
+use super::constants::{GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE, GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE};
 use super::gl_string::utf16_string_from_gl_string;
 use super::state::{
     ContextState, RenderingContext, TextureTargets, Version, VertexArrayBinding, VertexAttribValueType, WebGL2,
@@ -408,12 +410,20 @@ fn parameter_of_either_version(context: &ContextState, cx: &BrandedCallContext<'
                 null_with_invalid_enum_error(context)
             }
         }
-        GL_MAX_DRAW_BUFFERS => {
-            // FIXME: Allow this code path for MAX_DRAW_BUFFERS_WEBGL
-            if context.is_webgl2() {
-                Value::from_i32(integer_parameter(context, pname))
+        GL_MAX_DRAW_BUFFERS if context.is_webgl2() || context.extension_enabled("WEBGL_draw_buffers") => {
+            number_value(context.max_draw_buffers())
+        }
+        GL_DRAW_BUFFER0..=GL_DRAW_BUFFER15
+            if context.is_webgl2() || context.extension_enabled("WEBGL_draw_buffers") =>
+        {
+            if pname - GL_DRAW_BUFFER0 >= context.max_draw_buffers() {
+                return Some(null_with_invalid_enum_error(context));
+            }
+            let buffer = integer_parameter(context, pname) as u32;
+            if context.draw_framebuffer_binding.get().is_none() && buffer == GL_COLOR_ATTACHMENT0 {
+                number_value(GL_BACK)
             } else {
-                null_with_invalid_enum_error(context)
+                number_value(buffer)
             }
         }
         GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT => {
@@ -629,6 +639,20 @@ impl<V: Version> RenderingContext<V> {
 
         if !is_valid_framebuffer_attachment(self.version(), self.extension_enabled("WEBGL_draw_buffers"), attachment) {
             return Ok(null_with_invalid_enum_error(self));
+        }
+
+        if self.is_webgl2()
+            && (GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE..=GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE).contains(&pname)
+        {
+            let mut size = [0];
+            let length = self
+                .proxy
+                .get_framebuffer_attachment_parameteriv_robust_angle(target, attachment, pname, 1, &mut size);
+            return Ok(if length == 1 {
+                Value::from_i32(size[0])
+            } else {
+                Value::NULL
+            });
         }
 
         let Some(framebuffer_attachment) = framebuffer.attachment(attachment) else {

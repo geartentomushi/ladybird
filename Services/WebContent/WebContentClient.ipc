@@ -134,6 +134,7 @@ endpoint WebContentClient routed by Web::PageId page_id
     did_request_cursor_change(Web::PageId page_id, Gfx::Cursor cursor) =|
     did_change_title(Web::PageId page_id, Utf16String title) =|
     did_change_preferred_size(Web::PageId page_id, Gfx::IntSize size) =|
+    did_first_paint(Web::PageId page_id, Web::HTML::CrossProcessId document_id, bool is_contentful) =|
     did_update_editing_history_state(Web::PageId page_id, bool can_undo, bool can_redo) =|
     did_set_text_fragment_indication_visibility(Web::PageId page_id, bool visible) =|
     did_enter_tooltip_area(Web::PageId page_id, ByteString title) =|
@@ -196,7 +197,7 @@ endpoint WebContentClient routed by Web::PageId page_id
     did_get_selected_text_for_lookup(Web::PageId page_id, u64 request_id, Optional<WebView::DictionaryLookup> lookup) =|
     did_select_word_for_dictionary_lookup(Web::PageId page_id, u64 request_id, bool selected) =|
 
-    did_change_favicon(Web::PageId page_id, Web::HTML::CrossProcessId document_id, Optional<URL::URL> icon_url, Gfx::ShareableBitmap favicon, Web::HTML::FaviconChangeCause cause) =|
+    did_change_favicon(Web::PageId page_id, Web::HTML::CrossProcessId document_id, Optional<URL::URL> icon_url, Optional<Gfx::ShareableBitmap> favicon, Web::HTML::FaviconChangeCause cause) =|
 
     did_request_document_cookie_version_index(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, i64 document_id, String domain) =|
     did_request_all_cookies_webdriver(URL::URL url, Optional<HTTP::Cookie::PartitionContext> partition_context) => (Vector<HTTP::Cookie::Cookie> cookies)
@@ -279,7 +280,7 @@ endpoint WebContentClient routed by Web::PageId page_id
     did_change_picture_in_picture_video_size(Web::PageId page_id, Gfx::IntSize video_size) =|
     did_change_picture_in_picture_player_controls_visibility(Web::PageId page_id, bool shown) =|
     did_request_file(Web::PageId page_id, ByteString path, i32 request_id) =|
-    did_request_extension_resource(Web::PageId page_id, URL::URL url, ByteString method, Optional<Web::HTML::CrossProcessId> client_document_id, Optional<URL::URL> document_url, Optional<URL::URL> url_that_redirected, ByteString web_request_type, i32 request_id) =|
+    did_request_extension_resource(Web::PageId page_id, URL::URL url, ByteString method, Optional<Web::HTML::CrossProcessId> client_document_id, bool has_origin_of_url_unlike_client, Optional<URL::URL> document_url, Optional<URL::URL> url_that_redirected, ByteString web_request_type, i32 request_id) =|
     did_send_extension_api_request(Web::PageId page_id, Web::HTML::CrossProcessId document_id, Optional<String> content_script_extension_uuid, u64 request_id, String namespace_name, String function_name, String arguments_json) =|
     did_check_responsiveness(Web::PageId page_id, u64 token) =|
     // A command of a filter of webRequest.filterResponseData() of the document, see ExtensionWebRequests.h.

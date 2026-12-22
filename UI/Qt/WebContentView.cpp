@@ -46,6 +46,7 @@
 #include <UI/Qt/ScreenshotViewer.h>
 #include <UI/Qt/WebCompatReportReview.h>
 #ifdef AK_OS_MACOS
+#    include <Carbon/Carbon.h>
 #    include <UI/Qt/MacWindow.h>
 #endif
 #include <UI/Qt/InputMethodUtils.h>
@@ -64,6 +65,10 @@
 #    include "WebContentViewAccessibility.h"
 #else
 #    include "AccessibilityInterface.h"
+#endif
+
+#if defined(AK_OS_WINDOWS)
+#    include <UI/Qt/TouchpadGesturesWindows.h>
 #endif
 
 #include <QAction>
@@ -576,10 +581,40 @@ Web::UIEvents::KeyModifier get_modifiers_from_qt_keyboard_modifiers(Qt::Keyboard
     return result;
 }
 
-static Web::UIEvents::KeyModifier get_modifiers_from_qt_key_event(QKeyEvent const& event)
+static bool is_keypad_key(QKeyEvent const& event)
+{
+#ifdef AK_OS_MACOS
+    // AppKit also sets the numeric-pad flag on the standalone arrow keys.
+    static constexpr auto keypad_keys = to_array<u32>({
+        kVK_ANSI_Keypad0,
+        kVK_ANSI_Keypad1,
+        kVK_ANSI_Keypad2,
+        kVK_ANSI_Keypad3,
+        kVK_ANSI_Keypad4,
+        kVK_ANSI_Keypad5,
+        kVK_ANSI_Keypad6,
+        kVK_ANSI_Keypad7,
+        kVK_ANSI_Keypad8,
+        kVK_ANSI_Keypad9,
+        kVK_ANSI_KeypadPlus,
+        kVK_ANSI_KeypadMinus,
+        kVK_ANSI_KeypadMultiply,
+        kVK_ANSI_KeypadDivide,
+        kVK_ANSI_KeypadEquals,
+        kVK_ANSI_KeypadDecimal,
+        kVK_JIS_KeypadComma,
+        kVK_ANSI_KeypadEnter,
+    });
+    return keypad_keys.contains_slow(event.nativeVirtualKey());
+#else
+    return event.modifiers().testFlag(Qt::KeypadModifier);
+#endif
+}
+
+Web::UIEvents::KeyModifier get_modifiers_from_qt_key_event(QKeyEvent const& event)
 {
     auto modifiers = get_modifiers_from_qt_keyboard_modifiers(event.modifiers());
-    if (event.modifiers().testFlag(Qt::KeypadModifier))
+    if (is_keypad_key(event))
         modifiers |= Web::UIEvents::KeyModifier::Mod_Keypad;
     return modifiers;
 }
@@ -910,6 +945,18 @@ QVariant WebContentView::inputMethodQuery(Qt::InputMethodQuery query) const
     if (auto result = input_method_query_for_state(input_method_state(), query, device_pixel_ratio()); result.isValid())
         return result;
     return WebContentViewBase::inputMethodQuery(query);
+}
+
+void WebContentView::enterEvent(QEnterEvent* event)
+{
+    WebContentViewBase::enterEvent(event);
+    // A pointer that enters a child, such as an overlay covering the page, enters this view too.
+    if (childAt(event->position().toPoint()))
+        return;
+    // Synthesize a move event when the content is entered so that the window being focused on macOS triggers a hover
+    // change.
+    QMouseEvent move_event { QEvent::MouseMove, event->position(), event->globalPosition(), Qt::NoButton, QGuiApplication::mouseButtons(), QGuiApplication::keyboardModifiers() };
+    mouseMoveEvent(&move_event);
 }
 
 void WebContentView::leaveEvent(QEvent* event)
@@ -2336,6 +2383,9 @@ void WebContentView::showEvent(QShowEvent* event)
 {
     WebContentViewBase::showEvent(event);
     set_system_visibility_state(Web::HTML::VisibilityState::Visible);
+#if defined(AK_OS_WINDOWS)
+    take_touchpad_gestures_in_window_of(*this);
+#endif
 #ifdef LADYBIRD_QT_USE_IOSURFACE_LAYER
     // A frame may have arrived before this view had a native view for the page host to attach its layer to.
     schedule_repaint();
@@ -3101,8 +3151,9 @@ void WebContentView::update_cursor(Gfx::Cursor cursor)
                 dbgln("Failed to set cursor: Null QImage.");
                 return;
             }
-            auto qpixmap = QPixmap::fromImage(qimage);
-            if (qimage.isNull()) {
+            // NB: QPixmap can share the image's pixels, and the system may draw the cursor after we unmap the bitmap.
+            auto qpixmap = QPixmap::fromImage(qimage.copy());
+            if (qpixmap.isNull()) {
                 dbgln("Failed to set cursor: Couldn't create QPixmap from QImage.");
                 return;
             }

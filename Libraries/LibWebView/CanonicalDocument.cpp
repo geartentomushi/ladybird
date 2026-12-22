@@ -126,7 +126,14 @@ void CanonicalDocument::set_host(RefPtr<WebContentPage> host)
         if (auto site = URL::Site::serialize_for_partitioning(m_origin); site.has_value())
             m_host->client().did_host_document_of_site(site.release_value());
         m_host->client().note_hosted_document(*this);
+    } else {
+        m_navigation_client = nullptr;
     }
+}
+
+void CanonicalDocument::set_navigation_client(RefPtr<PartitionedRequestServerClient> client)
+{
+    m_navigation_client = move(client);
 }
 
 // NB: Only a navigation the UI process admitted to a file: URL creates a document from one.

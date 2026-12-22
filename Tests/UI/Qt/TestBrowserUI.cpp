@@ -5,6 +5,7 @@
  */
 
 #include <AK/AnyOf.h>
+#include <LibGfx/Bitmap.h>
 #include <LibMain/Main.h>
 #include <LibTest/TestSuite.h>
 #include <LibURL/Parser.h>
@@ -12,6 +13,8 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BookmarkStore.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/ExtensionPopover.h>
+#include <UI/Qt/ExtensionSidePanel.h>
 #include <UI/Qt/ExtensionWindow.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/JavaScriptDialog.h>
@@ -22,6 +25,10 @@
 #include <UI/Qt/WebContentView.h>
 
 #include <QAction>
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFileInfo>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
@@ -29,8 +36,10 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPointer>
+#include <QPushButton>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolButton>
 #include <QtCore/qtestsupport_core.h>
 
 using namespace Ladybird;
@@ -44,7 +53,8 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QCoreApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
 
-    Array argument_strings { arguments.strings[0], "--test-mode"sv };
+    auto extension_path = ak_string_from_qstring(QFileInfo(__FILE__).dir().absoluteFilePath("Extensions/slow-popup"));
+    Array argument_strings { arguments.strings[0], "--test-mode"sv, "--load-extension"sv, extension_path.bytes_as_string_view() };
     Main::Arguments browser_arguments { 1, arguments.argv, argument_strings };
 #if defined(LADYBIRD_BINARY_PATH)
     auto application = TRY(Application::create(browser_arguments, LADYBIRD_BINARY_PATH));
@@ -231,6 +241,225 @@ static HubWindow* open_popup_window(WebView::WindowRequest const& request)
             return window;
     }
     return nullptr;
+}
+
+TEST_CASE(unsigned_extension_install_requires_opt_in_and_confirmation)
+{
+    auto& settings = Application::settings();
+    constexpr auto allow_unsigned = WebView::ConfigVariableID::AllowUnsignedExtensions;
+    EXPECT(!settings.config_variable_as_bool(allow_unsigned));
+
+    auto path = QFileInfo(__FILE__).dir().absoluteFilePath("../../LibWeb/Extensions/packed.xpi");
+    VERIFY(QFileInfo::exists(path));
+    auto ask_to_install = [&] {
+        HubConnection::the().async_install_extension_from_file(ak_byte_string_from_qstring(path));
+        VERIFY(QTest::qWaitFor([] { return QApplication::activeModalWidget(); }));
+        return QPointer<QDialog>(qobject_cast<QDialog*>(QApplication::activeModalWidget()));
+    };
+
+    auto notice = ask_to_install();
+    auto* message = qobject_cast<QMessageBox*>(notice.data());
+    VERIFY(message);
+    EXPECT(message->informativeText().contains("Allow unsigned extensions"));
+    message->accept();
+    VERIFY(QTest::qWaitFor([&] { return !notice; }));
+
+    settings.set_config_variable(allow_unsigned, true);
+    auto prompt = ask_to_install();
+    VERIFY(prompt);
+    auto* confirmation = prompt->findChild<QCheckBox*>();
+    auto* buttons = prompt->findChild<QDialogButtonBox*>();
+    VERIFY(confirmation && buttons);
+    EXPECT(buttons->button(QDialogButtonBox::Cancel)->isDefault());
+    QAbstractButton* accept = nullptr;
+    for (auto* button : buttons->buttons()) {
+        if (buttons->buttonRole(button) == QDialogButtonBox::AcceptRole)
+            accept = button;
+    }
+    VERIFY(accept);
+    EXPECT(!confirmation->isChecked());
+    EXPECT(!accept->isEnabled());
+    confirmation->click();
+    EXPECT(accept->isEnabled());
+    confirmation->click();
+    EXPECT(!accept->isEnabled());
+    prompt->reject();
+    VERIFY(QTest::qWaitFor([&] { return !prompt; }));
+    settings.set_config_variable(allow_unsigned, false);
+}
+
+static constexpr auto slow_popup_extension_id = "slow-popup@extensions.tests.ladybird.org"sv;
+
+// Puts the button of the extension in the toolbar of the window, and returns it once it is there.
+static QToolButton* button_of_slow_popup(BrowserWindow& window)
+{
+    auto find_button = [&]() -> QToolButton* {
+        for (auto* button : window.findChildren<QToolButton*>()) {
+            if (button->property("extensionId").toString() == qstring_from_ak_string(slow_popup_extension_id))
+                return button;
+        }
+        return nullptr;
+    };
+    // The Hub tells of the buttons of extensions once the UI has started, which the main function of the browser tells it.
+    HubConnection::the().async_ui_did_start();
+    if (!QTest::qWaitFor([] { return !extension_actions().is_empty(); }))
+        return nullptr;
+    HubConnection::the().async_set_extension_pinned(MUST(String::from_utf8(slow_popup_extension_id)), true);
+    if (!QTest::qWaitFor([&] { return find_button() != nullptr; }))
+        return nullptr;
+    return find_button();
+}
+
+static ExtensionPopover* extension_popover(BrowserWindow& window)
+{
+    for (auto* widget : window.findChildren<QWidget*>()) {
+        if (auto* popover = as_if<ExtensionPopover>(widget))
+            return popover;
+    }
+    return nullptr;
+}
+
+TEST_CASE(extension_popup_is_shown_once_its_page_has_content_at_its_final_size)
+{
+    auto& window = Application::the().new_window({ URL::about_blank() });
+    auto* button = button_of_slow_popup(window);
+    VERIFY(button);
+
+    button->click();
+    VERIFY(QTest::qWaitFor([&] { return extension_popover(window) != nullptr; }));
+    QPointer popover = extension_popover(window);
+    EXPECT(popover->is_open());
+    EXPECT(!popover->isVisible());
+    EXPECT(button->isChecked());
+
+    Vector<QSize> sizes;
+    popover->on_size_change = [&] {
+        if (popover->isVisible())
+            sizes.append(popover->card().size());
+    };
+    VERIFY(QTest::qWaitFor([&] { return popover->isVisible(); }));
+    EXPECT(button->isChecked());
+    auto* view = popover->findChild<WebContentView*>();
+    VERIFY(view);
+    EXPECT_EQ(view->size(), QSize(240, 100));
+#ifndef LADYBIRD_QT_USE_IOSURFACE_LAYER
+    // The page was painted before the popover was shown, so its first frame has the content. Qt does not paint the page
+    // of a view that shows it in a layer of its own.
+    EXPECT_EQ(view->grab().toImage().pixelColor(200, 80), QColor(Qt::green));
+#endif
+    QTest::qWait(100);
+    EXPECT(sizes.is_empty());
+
+    popover->dismiss();
+    EXPECT(QTest::qWaitFor([&] { return !popover; }));
+    EXPECT(!button->isChecked());
+}
+
+// QApplication::sendEvent() marks an event as one that did not come from the system, which input from the user does.
+// QEvent lets this class, which QtTest uses for the same, mark an event as such.
+class QSpontaneKeyEvent {
+public:
+    static void set_spontaneous(QEvent& event) { event.setSpontaneous(); }
+};
+
+static void send_input_from_user(QWidget& widget, QEvent& event)
+{
+    QSpontaneKeyEvent::set_spontaneous(event);
+    QApplication::instance()->notify(&widget, &event);
+}
+
+static void send_mouse_event(QWidget& widget, QEvent::Type type, Qt::MouseButtons buttons)
+{
+    auto position = widget.rect().center();
+    QMouseEvent event(type, position, widget.mapToGlobal(position), Qt::LeftButton, buttons, Qt::NoModifier);
+    send_input_from_user(widget, event);
+}
+
+static void send_key_event(QWidget& widget, QEvent::Type type, Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier, QString const& text = {})
+{
+    QKeyEvent event(type, key, modifiers, text);
+    send_input_from_user(widget, event);
+}
+
+TEST_CASE(extension_popup_that_is_not_shown_yet_closes_once_the_user_goes_on)
+{
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank() });
+    auto* button = button_of_slow_popup(window);
+    VERIFY(button);
+
+    auto open_popup = [&] {
+        button->click();
+        VERIFY(QTest::qWaitFor([&] { return extension_popover(window) != nullptr; }));
+        QPointer popover = extension_popover(window);
+        EXPECT(!popover->isVisible());
+        EXPECT(button->isChecked());
+        return popover;
+    };
+
+    auto popover = open_popup();
+    button->click();
+    EXPECT(!button->isChecked());
+    // The Hub may tell that the popup is ready just as the user dismisses it.
+    VERIFY(popover);
+    popover->on_ready_to_show();
+    EXPECT(!popover->isVisible());
+    EXPECT(!button->isChecked());
+    EXPECT(QTest::qWaitFor([&] { return !popover; }));
+
+    // A press on the button does not close the popup before the click does, which would open it again.
+    popover = open_popup();
+    send_mouse_event(*button, QEvent::MouseButtonPress, Qt::LeftButton);
+    VERIFY(popover);
+    EXPECT(popover->is_open());
+    send_mouse_event(*button, QEvent::MouseButtonRelease, Qt::NoButton);
+    EXPECT(!button->isChecked());
+    EXPECT(QTest::qWaitFor([&] { return !popover; }));
+    EXPECT(!extension_popover(window));
+
+    popover = open_popup();
+    window.activate_tab(window.current_tab() == window.tab_at(0) ? 1 : 0);
+    EXPECT(!button->isChecked());
+    EXPECT(QTest::qWaitFor([&] { return !popover; }));
+
+    // The popup would take the keyboard from the page that the user clicks or types in.
+    auto& page = window.current_tab()->view();
+    popover = open_popup();
+    send_mouse_event(page, QEvent::MouseButtonPress, Qt::LeftButton);
+    send_mouse_event(page, QEvent::MouseButtonRelease, Qt::NoButton);
+    EXPECT(!button->isChecked());
+    EXPECT(QTest::qWaitFor([&] { return !popover; }));
+
+    popover = open_popup();
+    send_key_event(page, QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, "a");
+    EXPECT(!button->isChecked());
+    EXPECT(QTest::qWaitFor([&] { return !popover; }));
+
+    // So does a shortcut that moves the focus, but not a modifier on its own.
+    popover = open_popup();
+    send_key_event(page, QEvent::ShortcutOverride, Qt::Key_F6);
+    EXPECT(!button->isChecked());
+    EXPECT(QTest::qWaitFor([&] { return !popover; }));
+
+    popover = open_popup();
+    send_key_event(page, QEvent::KeyPress, Qt::Key_Shift, Qt::ShiftModifier);
+    VERIFY(popover);
+    EXPECT(popover->is_open());
+    // Nor does a key that the browser passes on again, as it does those that the page does not handle.
+    QKeyEvent passed_on(QEvent::KeyPress, Qt::Key_B, Qt::NoModifier, "b");
+    QApplication::sendEvent(page.parentWidget(), &passed_on);
+    EXPECT(popover->is_open());
+    button->click();
+    EXPECT(QTest::qWaitFor([&] { return !popover; }));
+
+    // The user may go on in another window, and come back to this one before the popup is ready.
+    auto& other_window = Application::the().new_window({ URL::about_blank() });
+    window.bring_to_front();
+    VERIFY(QTest::qWaitFor([&] { return QApplication::activeWindow() == &window; }));
+    popover = open_popup();
+    send_mouse_event(other_window.current_tab()->view(), QEvent::MouseButtonPress, Qt::LeftButton);
+    send_mouse_event(other_window.current_tab()->view(), QEvent::MouseButtonRelease, Qt::NoButton);
+    EXPECT(!button->isChecked());
+    EXPECT(QTest::qWaitFor([&] { return !popover; }));
 }
 
 static QPointer<ExtensionWindow> open_extension_window()
@@ -683,4 +912,143 @@ TEST_CASE(close_action_closes_the_active_extension_window)
     }
     EXPECT(QTest::qWaitFor([&] { return !window; }));
     EXPECT_EQ(browser_window.tab_count(), 1);
+}
+
+TEST_CASE(extension_side_panels_follow_the_window_geometry_even_when_hidden)
+{
+    auto& window = Application::the().new_window({ URL::about_blank() });
+    window.resize(1100, 720);
+    QCoreApplication::processEvents();
+    auto& panel = window.open_extension_side_panel({}, "example"_string);
+    auto check_geometry = [&](WebContentView& view) {
+        view.load_html("<script>document.title = [outerWidth, outerHeight, screenX, screenY].join(',')</script>"sv);
+        EXPECT(QTest::qWaitFor([&] {
+            return view.title().to_utf8() == MUST(String::formatted("{},{},{},{}", window.width(), window.height(), window.x(), window.y()));
+        }));
+    };
+    check_geometry(panel.view());
+
+    auto& other = window.open_extension_side_panel({}, "example"_string);
+    window.resize(950, 650);
+    window.move(window.pos() + QPoint { 15, 20 });
+    QCoreApplication::processEvents();
+    EXPECT(!panel.isVisible());
+    check_geometry(panel.view());
+    check_geometry(other.view());
+    window.close_extension_side_panel(other);
+    window.close_extension_side_panel(panel);
+}
+
+TEST_CASE(extension_side_panel_shares_the_page_row_across_tabs)
+{
+    Application::settings().set_appearance({ .show_bookmarks_bar = WebView::ShowBookmarksBar::Always });
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank() });
+    window.resize(1100, 720);
+    window.activate_tab(0);
+    QCoreApplication::processEvents();
+    auto page_width = window.view().width();
+    auto& panel = window.open_extension_side_panel({}, "example"_string);
+    EXPECT(QTest::qWaitFor([&] { return window.view().width() == page_width - 320; }));
+    EXPECT_EQ(panel.mapTo(&window, QPoint {}).y(), window.view().mapTo(&window, QPoint {}).y());
+    EXPECT(panel.mapTo(&window, QPoint {}).y() >= window.bookmarks_bar().mapTo(&window, QPoint {}).y() + window.bookmarks_bar().height());
+    EXPECT(panel.view().on_request_alert);
+    EXPECT(panel.view().on_request_file_picker);
+    EXPECT(panel.view().on_request_permission);
+    EXPECT_NE(panel.view().page_host(), window.view().page_host());
+    EXPECT(panel.view().is_shown_by_page_host());
+
+    window.activate_tab(1);
+    EXPECT(QTest::qWaitFor([&] { return window.view().width() == page_width - 320; }));
+    auto& other = window.open_extension_side_panel({}, "example"_string);
+    EXPECT(!panel.isVisible());
+    EXPECT(other.isVisible());
+    auto* host = panel.view().page_host();
+    window.set_extension_side_panel_visible(panel, true);
+    EXPECT(!other.isVisible());
+    EXPECT(panel.isVisible());
+    EXPECT_EQ(panel.view().page_host(), host);
+    window.close_extension_side_panel(other);
+    EXPECT(panel.isVisible());
+
+    auto* handle = panel.childAt(1, 10);
+    VERIFY(handle);
+    EXPECT_EQ(handle->width(), 4);
+    auto start = handle->mapToGlobal(QPoint { 1, 10 });
+    auto drag = [&](QEvent::Type type, QPoint position, Qt::MouseButton button, Qt::MouseButtons buttons) {
+        QMouseEvent event(type, handle->mapFromGlobal(position), position, button, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(handle, &event);
+    };
+    auto end = start - QPoint { 180, 0 };
+    drag(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+    drag(QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton);
+    drag(QEvent::MouseButtonRelease, end, Qt::LeftButton, Qt::NoButton);
+    EXPECT(QTest::qWaitFor([&] { return panel.width() == 500 && window.view().width() == page_width - 500; }));
+    EXPECT_EQ(Application::settings().tab_settings().extension_side_panel_width.value_or(0), 500);
+
+    window.resize(900, 720);
+    EXPECT(QTest::qWaitFor([&] { return panel.width() == 450; }));
+    start = handle->mapToGlobal(QPoint { 1, 10 });
+    drag(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+    drag(QEvent::MouseButtonRelease, start, Qt::LeftButton, Qt::NoButton);
+    EXPECT_EQ(Application::settings().tab_settings().extension_side_panel_width.value_or(0), 500);
+    drag(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+    drag(QEvent::MouseMove, start - QPoint { 10, 0 }, Qt::NoButton, Qt::LeftButton);
+    drag(QEvent::MouseButtonRelease, start - QPoint { 10, 0 }, Qt::LeftButton, Qt::NoButton);
+    window.resize(1100, 720);
+    EXPECT(QTest::qWaitFor([&] { return panel.width() == 500; }));
+
+    panel.set_panel_width(800);
+    EXPECT(QTest::qWaitFor([&] { return panel.width() == window.width() / 2 && window.view().width() == page_width - panel.width(); }));
+    window.resize(900, 720);
+    EXPECT(QTest::qWaitFor([&] { return panel.width() == window.width() / 2; }));
+    panel.set_panel_width(100);
+    EXPECT(QTest::qWaitFor([&] { return panel.width() == 200; }));
+    window.resize(1100, 720);
+    EXPECT(QTest::qWaitFor([&] { return window.view().width() == page_width - 200; }));
+    auto* close_button = panel.findChild<QToolButton*>("closeButton");
+    VERIFY(close_button);
+    EXPECT_EQ(close_button->focusPolicy(), Qt::NoFocus);
+    close_button->click();
+    EXPECT(QTest::qWaitFor([&] { return window.view().width() == page_width; }));
+    auto& reopened = window.open_extension_side_panel({}, "example"_string);
+    EXPECT_EQ(reopened.width(), 500);
+    window.close_extension_side_panel(reopened);
+    auto tabs = Application::settings().tab_settings();
+    tabs.extension_side_panel_width.clear();
+    Application::settings().set_tab_settings(tabs);
+}
+
+TEST_CASE(extension_side_panel_header_uses_the_selected_tabs_sidebar_action)
+{
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank() });
+    window.activate_tab(0);
+    auto bitmap = MUST(Gfx::Bitmap::create_shareable(Gfx::BitmapFormat::RGBA8888, Gfx::AlphaType::Unpremultiplied, { 1, 1 }));
+    bitmap->set_pixel(0, 0, Gfx::Color::Red);
+    Hub::ExtensionAction button { .extension_id = "example"_string, .state = { .title = "Button"_string } };
+    Hub::ExtensionAction sidebar {
+        .extension_id = "example"_string,
+        .state = { .title = "Default"_string },
+        .is_sidebar = true,
+    };
+    sidebar.tabs.append({ .tab_id = window.view().view_id(), .state = { .title = "<b>Books</b>"_string, .icon = bitmap->to_shareable_bitmap() } });
+    set_extension_actions({ button, sidebar }, true);
+    auto& panel = window.open_extension_side_panel({}, "example"_string);
+    auto* title = panel.findChild<QLabel*>();
+    VERIFY(title);
+    auto* icon = title->parentWidget()->findChild<QToolButton*>();
+    VERIFY(icon);
+    EXPECT(title->text() == "<b>Books</b>");
+    EXPECT(title->textFormat() == Qt::PlainText);
+    EXPECT(!icon->icon().isNull());
+
+    window.activate_tab(1);
+    EXPECT(title->text() == "Default");
+    EXPECT(icon->icon().isNull());
+    sidebar.is_sidebar = false;
+    sidebar.state.title = "Updated"_string;
+    set_extension_actions({ sidebar }, true);
+    window.update_extension_side_panel_header();
+    EXPECT(title->text() == "Updated");
+    window.close_extension_side_panel(panel);
+    set_extension_actions({}, false);
 }

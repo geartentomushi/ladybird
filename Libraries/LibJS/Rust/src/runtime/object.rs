@@ -13,7 +13,9 @@ use libgc_api::Trace;
 use libjs_abi::{Builtin, PutKind};
 
 use crate::bytecode::executable::PropertyLookupCache;
-use crate::bytecode::property_access::{Strict, get_with_property_lookup_cache, put_by_property_key};
+use crate::bytecode::property_access::{
+    Strict, get_by_value_with_keyed_cache, get_with_property_lookup_cache, put_by_property_key,
+};
 use crate::gc::class::{Class, Extends, GcCell, cast_ref, class_at, define_cell};
 use crate::gc::defer_gc::DeferGc;
 use crate::gc::heap::{Heap, RuntimeClassAllocator, SizeClassAllocator};
@@ -231,6 +233,8 @@ pub type InternalGet = fn(
     PropertyLookupPhase,
 ) -> ThrowCompletionOr<Value>;
 
+pub type GetOwnIndex = fn(&Object, u32) -> ThrowCompletionOr<Value>;
+
 pub type InternalSet = fn(
     &Object,
     &Vm,
@@ -304,6 +308,9 @@ pub struct ObjectMethods {
     pub has_internal_slots: Option<bool>,
     /// What Object::preserve_identity() runs, for the objects of an embedder that drops objects it can recreate.
     pub preserve_identity: Option<fn(&Object)>,
+    /// An exotic own data property whose presence and value the object can answer together
+    /// without running code. The empty value leaves the lookup to indexed storage and prototypes.
+    pub get_own_index: Option<GetOwnIndex>,
 }
 
 /// [[GetPrototypeOf]].
@@ -342,6 +349,7 @@ pub static ORDINARY_OBJECT_METHODS: ObjectMethods = ObjectMethods {
     error_data: error_data_of_error,
     has_internal_slots: None,
     preserve_identity: None,
+    get_own_index: None,
 };
 
 /// The this value to call an accessor function with, for a Get or a Set whose receiver is receiver.
@@ -547,7 +555,11 @@ const SPARSE_ARRAY_DENSITY_RATIO: usize = 8;
 fn are_dense_enough(filled: usize, length: usize) -> bool {
     filled >= length - length / 4
 }
-pub(crate) const MAX_TRANSITIONS_BEFORE_CONVERTING_TO_DICTIONARY: u32 = 64;
+
+/// How many named properties an object gets one by one before its shape becomes a dictionary shape, which no other
+/// object has. Property lookup caches and compiled code know objects by their shapes, so the objects that a large
+/// constructor makes should stay below this.
+pub(crate) const MAX_TRANSITIONS_BEFORE_CONVERTING_TO_DICTIONARY: u32 = 128;
 
 /// Moves the object that `build` returns into the heap, as Heap::allocate() does, and finishes what its constructor
 /// could not do before it had an address: its named properties start out in its inline storage.
@@ -957,6 +969,14 @@ impl Object {
                 && object.has_ordinary_get_own_property_for(vm, property_key)
             {
                 object.storage_get(vm, property_key)
+            } else if property_key.is_number()
+                && let Some(get_own_index) = methods.get_own_index
+            {
+                let value = get_own_index(&object, property_key.as_number())?;
+                if !value.is_empty() {
+                    return Ok(Some(value));
+                }
+                object.indexed_get(property_key.as_number())
             } else {
                 return object.get_with_presence_check(vm, property_key, self);
             };
@@ -983,6 +1003,12 @@ impl Object {
         // 1. Return ? O.[[Get]](P, O).
         let object = self.as_gc();
         get_with_property_lookup_cache(vm, object, property_key, Value::from_object(object), cache, 0)
+    }
+
+    /// Get a property through the VM's shared cache of lookups by shape and name.
+    pub fn get_with_keyed_cache(&self, vm: &Vm, property_key: &PropertyKey) -> ThrowCompletionOr<Value> {
+        let object = self.as_gc();
+        get_by_value_with_keyed_cache(vm, object, Value::from_object(object), property_key, None)
     }
 
     // NOTE: 7.3.3 GetV ( V, P ) is implemented as Value::get().
@@ -1603,9 +1629,8 @@ impl Object {
     /// properties as an accessor or as a data property that is not writable.
     pub fn set_of_properties_of_creates_them(&self, vm: &Vm, from: &Object) -> bool {
         let from_shape = from.shape();
-        // OPTIMIZATION: The answer holds for as long as the prototype chain stays as it is, so the shape of `from` keeps
-        //               the validity of the chain it was last found for. A dictionary shape changes in place, so it
-        //               keeps nothing.
+        // OPTIMIZATION: The shape of `from` remembers which destination prototype chains allow creating
+        //               its properties. A dictionary shape changes in place, so it keeps nothing.
         let validity = self
             .shape()
             .prototype()

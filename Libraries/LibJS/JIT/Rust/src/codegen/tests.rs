@@ -454,6 +454,12 @@ extern "C" fn to_boolean(value: u64) -> u64 {
     u64::from(value != value::UNDEFINED && value != value::NULL && value != NAN_BASE_TAG << 48)
 }
 
+/// A fake `asm_helper_strictly_equals`, for values that are equal only if their bits are.
+#[jit_abi]
+extern "C" fn strictly_equals(lhs: u64, rhs: u64) -> u64 {
+    u64::from(lhs == rhs)
+}
+
 /// A fake `libjs_jit_exit` that writes the exit's values into the frame,
 /// like the runtime does. Leaves neither count as exits nor move the pc.
 #[jit_abi]
@@ -641,9 +647,16 @@ fn fake_function_words(words: [u64; 4]) -> Vec<u64> {
     function
 }
 
+fn fake_slow_path(address: u64) -> Option<crate::snapshot::SlowPath> {
+    Some(crate::snapshot::SlowPath {
+        symbol: "fake_slow_path",
+        address,
+    })
+}
+
 fn runtime() -> RuntimeInfo {
-    let mut slow_paths = vec![0; NUM_OPCODES as usize];
-    let mut set = |opcode: OpCode, address: u64| slow_paths[opcode as usize] = address;
+    let mut slow_paths = vec![None; NUM_OPCODES as usize];
+    let mut set = |opcode: OpCode, address: u64| slow_paths[opcode as usize] = fake_slow_path(address);
     set(OpCode::Add, add_values as *const () as u64);
     set(OpCode::AddRhsInt32, add_values as *const () as u64);
     set(OpCode::Exp, add_values as *const () as u64);
@@ -661,10 +674,10 @@ fn runtime() -> RuntimeInfo {
         jit_call: jit_call as *const () as u64,
         jit_exit: jit_exit as *const () as u64,
         to_boolean: to_boolean as *const () as u64,
+        strictly_equals: strictly_equals as *const () as u64,
         create_arguments: create_arguments as *const () as u64,
         call_forwarding_arguments: call_forwarding_arguments as *const () as u64,
         finish_direct_call: direct_calls::finish_direct_call as *const () as u64,
-        no_yield_continuation: u32::MAX,
         heap_region_offset_mask: (1 << 48) - 1,
         primitive_storage_cage_base: PRIMITIVE_STORAGE_CAGE_BASE,
         shifted_is_cell_pattern: 0xFFF8 << 48,
@@ -948,7 +961,7 @@ impl Machine {
 
     #[cfg(target_arch = "x86_64")]
     fn run(&mut self, snapshot: &Snapshot, compiled: &CompiledCode) -> JitResult {
-        self.run_at(snapshot, compiled, compiled.entry_offset)
+        self.run_at(snapshot, compiled, 0)
     }
 
     /// Runs the code from `offset` on, like the entry point.
@@ -1387,10 +1400,9 @@ mod execution {
                 Instruction::Mov { dst: l(0), src: c(0) },
                 Instruction::Mov { dst: r(6), src: c(0) },
                 Instruction::Jump { target: label(11) },
-                Instruction::JumpIf {
+                Instruction::JumpFalse {
                     condition: a(0),
-                    true_target: label(5),
-                    false_target: label(10),
+                    target: label(10),
                 },
                 Instruction::Mov { dst: r(5), src: c(0) },
                 add(l(0), l(0), r(5)),
@@ -1455,10 +1467,9 @@ mod execution {
     fn truthiness_branches_use_the_fast_paths_and_the_helper() {
         let program = assemble(|label| {
             vec![
-                Instruction::JumpIf {
+                Instruction::JumpFalse {
                     condition: a(0),
-                    true_target: label(1),
-                    false_target: label(2),
+                    target: label(2),
                 },
                 Instruction::Return { value: c(1) },
                 Instruction::Return { value: c(0) },
@@ -1979,17 +1990,6 @@ mod execution {
                     return ReferenceEnd::Returned(if value == value::EMPTY { value::UNDEFINED } else { value });
                 }
                 Instruction::Jump { target } => next_pc = target.0,
-                Instruction::JumpIf {
-                    condition,
-                    true_target,
-                    false_target,
-                } => {
-                    next_pc = if truthy(read(&slots, condition)) {
-                        true_target.0
-                    } else {
-                        false_target.0
-                    };
-                }
                 Instruction::JumpTrue { condition, target } => {
                     if truthy(read(&slots, condition)) {
                         next_pc = target.0;
@@ -2344,10 +2344,9 @@ fn jumps_skip_blocks_that_only_jump_on() {
     // The builder splits the edges of a truthiness branch into blocks of their own, which only jump on.
     let program = assemble(|label| {
         vec![
-            Instruction::JumpIf {
+            Instruction::JumpFalse {
                 condition: a(0),
-                true_target: label(1),
-                false_target: label(2),
+                target: label(2),
             },
             Instruction::Return { value: c(1) },
             Instruction::Return { value: c(0) },
@@ -2469,10 +2468,9 @@ fn aarch64_code_disassembles() {
                 element_count: 2,
                 elements: crate::test_zone().alloc_slice_copy(&[l(0), a(0)]),
             },
-            Instruction::JumpIf {
+            Instruction::JumpFalse {
                 condition: r(6),
-                true_target: label(5),
-                false_target: label(6),
+                target: label(6),
             },
             Instruction::Jump { target: label(2) },
             Instruction::Return { value: l(0) },
@@ -2536,7 +2534,7 @@ fn aarch64_code_disassembles() {
         assert!(dump.contains("Exit NoFeedback [fs"), "{dump}");
         assert!(dump.contains("exit #0 (NoFeedback) of v"), "{dump}");
         assert!(dump.contains("exit stub (shared by all exits):\n"), "{dump}");
-        assert!(dump.contains("; asm_slow_path_jump_less_than_values\n"), "{dump}");
+        assert!(dump.contains("; fake_slow_path\n"), "{dump}");
         assert!(dump.contains("; libjs_jit_exit\n"), "{dump}");
         assert!(dump.contains("leave stub (shared by all leaves):\n"), "{dump}");
         assert!(

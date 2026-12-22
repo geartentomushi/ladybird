@@ -21,55 +21,11 @@ use crate::layout::realm::Realm;
 use crate::layout::value::Value;
 use crate::runtime::abstract_operations::get_prototype_from_constructor;
 use crate::runtime::completion::{Completion, CompletionType, Must, Throw, ThrowCompletionOr};
-use crate::runtime::ecmascript_function_object::EcmascriptFunctionObject;
 use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
 use crate::runtime::function_object::FunctionObject;
 use crate::runtime::iterator::{BuiltinIteratorNext, BuiltinIteratorStep};
-use crate::runtime::native_javascript_backed_function::NativeJavaScriptBackedFunction;
 use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, ORDINARY_OBJECT_METHODS, ObjectMethods};
-use crate::runtime::shared_function_instance_data::FunctionKind;
-
-/// The completion that a generator is resumed with, which its code reads with GetCompletionFields.
-#[derive(Trace)]
-pub struct PendingCompletion {
-    pub(crate) value: Cell<Value>,
-    #[gc(untraced)]
-    pub(crate) completion_type: Cell<CompletionType>,
-}
-
-impl Default for PendingCompletion {
-    fn default() -> Self {
-        Self {
-            value: Cell::new(Value::UNDEFINED),
-            completion_type: Cell::new(CompletionType::Normal),
-        }
-    }
-}
-
-/// Variant<GC::Ref<ECMAScriptFunctionObject>, GC::Ref<NativeJavaScriptBackedFunction>>: the function whose body a
-/// generator or an async generator runs.
-#[derive(Clone, Copy)]
-pub enum GeneratingFunction {
-    Ecmascript(Gc<EcmascriptFunctionObject>),
-    NativeJavaScriptBacked(Gc<NativeJavaScriptBackedFunction>),
-}
-
-impl GeneratingFunction {
-    pub fn kind(self) -> FunctionKind {
-        match self {
-            GeneratingFunction::Ecmascript(function) => function.kind(),
-            GeneratingFunction::NativeJavaScriptBacked(function) => function.kind(),
-        }
-    }
-
-    pub fn as_function_object(self) -> Gc<FunctionObject> {
-        match self {
-            GeneratingFunction::Ecmascript(function) => function.upcast(),
-            GeneratingFunction::NativeJavaScriptBacked(function) => function.upcast(),
-        }
-    }
-}
 
 /// GeneratorObject::IterationResult: what resuming a generator produced.
 #[derive(Clone, Copy, Debug)]
@@ -114,7 +70,6 @@ pub struct GeneratorObject {
     execution_context: GcRefCell<Option<OwnedExecutionContext>>,
     generator_state: Cell<GeneratorState>,
     generator_brand: Option<&'static str>,
-    pub(crate) pending_completion: PendingCompletion,
     #[gc(untraced)]
     execute: GeneratorExecuteFunction,
 }
@@ -144,24 +99,16 @@ impl GeneratorObject {
     pub fn create(
         vm: &Vm,
         realm: Gc<Realm>,
-        generating_function: GeneratingFunction,
+        generating_function: Gc<FunctionObject>,
         execution_context: OwnedExecutionContext,
     ) -> Gc<GeneratorObject> {
-        let kind = generating_function.kind();
-
-        let generating_function_prototype_object = if kind == FunctionKind::Async {
-            // We implement async functions by transforming them to generator function in the bytecode
-            // interpreter. However an async function does not have a prototype and should not be
-            // changed thus we hardcode the prototype.
-            realm.intrinsics().generator_prototype()
-        } else {
-            // 1. Let _generator_ be ? OrdinaryCreateFromConstructor(_functionObject_, *"%GeneratorPrototype%"*,
-            //    « [[GeneratorState]], [[GeneratorContext]], [[GeneratorBrand]] »).
-            get_prototype_from_constructor(vm, generating_function.as_function_object(), |intrinsics, _| {
+        // 2. Let _gen_ be ? OrdinaryCreateFromConstructor(_funcObj_, *"%GeneratorPrototype%"*,
+        //    « [[GeneratorState]], [[GeneratorContext]], [[GeneratorBrand]] »).
+        let generating_function_prototype_object =
+            get_prototype_from_constructor(vm, generating_function, |intrinsics, _| {
                 intrinsics.generator_prototype()
             })
-            .must()
-        };
+            .must();
 
         realm.create_object(vm, |_| {
             GeneratorObject::new(
@@ -191,13 +138,8 @@ impl GeneratorObject {
             execution_context: GcRefCell::new(Some(execution_context)),
             generator_state: Cell::new(GeneratorState::SuspendedStart),
             generator_brand,
-            pending_completion: PendingCompletion::default(),
             execute,
         }
-    }
-
-    pub fn as_gc(&self) -> Gc<GeneratorObject> {
-        Gc::from_ref(self)
     }
 
     fn as_builtin_iterator_if_next_is_not_redefined(_: &Object, next_method: Value) -> Option<BuiltinIteratorNext> {
@@ -266,10 +208,6 @@ impl GeneratorObject {
         self.generator_state.set(generator_state);
     }
 
-    pub fn pending_completion(&self) -> &PendingCompletion {
-        &self.pending_completion
-    }
-
     // 27.5.3.2 GeneratorValidate ( generator, generatorBrand ), https://tc39.es/ecma262/#sec-generatorvalidate
     fn validate(&self, vm: &Vm, generator_brand: Option<&str>) -> ThrowCompletionOr<GeneratorState> {
         // 1. Perform ? RequireInternalSlot(generator, [[GeneratorState]]).
@@ -306,7 +244,7 @@ impl GeneratorObject {
     fn execute(&self, vm: &Vm, completion: Completion) -> ThrowCompletionOr<IterationResult> {
         // Loosely based on step 4 of https://tc39.es/ecma262/#sec-generatorstart mixed with https://tc39.es/ecma262/#sec-generatoryield at the end.
 
-        let result_value = vm.resume_generator(Value::from_object(self.as_gc()), &self.pending_completion, completion);
+        let result_value = vm.resume_suspended_bytecode(completion);
 
         vm.pop_execution_context();
 

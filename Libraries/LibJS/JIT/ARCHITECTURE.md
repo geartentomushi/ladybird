@@ -154,6 +154,7 @@ Exits: E = eager, L = lazy. Every node that can exit has a frame state. "Call" m
 | Float64Binary, Float64Compare, Float64ToInt32, Float64ToUint8Clamped | Float64 arithmetic, comparison as a bool (false for NaN but in inequalities), ToInt32, and ToUint8Clamp. | | | | cse |
 | IsCallable | Whether input 0 is a function object. | | | | cse |
 | Typeof, TypeofIs | `typeof` of input 0, or whether it is one kind. | | | | cse |
+| StrictlyEquals | Strict equality or inequality of tagged values, through the runtime, preserving every register. | | | | cse |
 | ToBoolean | Truthiness through the runtime's `to_boolean`; the slow path of `BranchTruthy`. | | | | call, cse |
 | CallFloat64Function | `Math.exp`, `log`, `sin`, `cos`, `tan` and `pow` of float64 values, through the runtime's function of doubles for each, which only computes. | | | | call, cse |
 | PrimitiveToString, ToObject | ToString of a primitive, and ToObject of a primitive (but undefined and null) as a builtin of the running realm makes it (else the empty value), through the runtime. | | | | call, allocates |
@@ -202,15 +203,14 @@ Exits: E = eager, L = lazy. Every node that can exit has a frame state. "Call" m
 | **Strings and for-in** | | | | | |
 | StringLength, LoadStringCodeUnit | The length of a string, and a code unit of a readable string at an index in bounds, which the refinements of their branches establish. Strings never change. | | | | cse |
 | SingleCharacterString | The VM's string of an ASCII code unit (refined below 128). | | | | cse |
-| StringsEqual | Whether two strings are equal, as a tagged boolean, or the empty value where only the slow path can tell. | | | | cse |
-| StringEqualsValue | Whether a string equals a value, as a tagged boolean. Compares contents out of line with the SameValue helper when needed. | | | | cse |
+| StringsEqual | Equality or inequality of two strings. May compare their contents out of line through the runtime. | | | | cse |
+| StringEqualsValue | StringsEqual for a string and a value, which need not be a string. | | | | cse |
 | ConcatenateStrings | The concatenation of two strings, a rope or a cached short string, or the empty value where only the slow path makes it. If it is a `key` (`ConcatenateKeyStrings` in dumps), it is the string that the same two strings made when it became a property key before, where the VM remembers that, which the caches of keyed accesses know. | | | | allocates |
 | IntegerToString | The VM's cached string of an int32, or the empty value. | | | | cse |
 | LoadPropertyIteratorKeyCount, LoadPropertyIteratorKey | The keys of a property iterator cache, at an index refined to be in bounds. The keys never change. | | | | cse |
 | OpenArrayIteration | `GetIterator` in fast array mode, through a runtime call that preserves every register: the iterable, if it is an array that iterates with `%Array.prototype.values%` and whose array iterators have the builtin `next`, or the empty value. The iteration then keeps the index of the next element in the iterator operand and the array in the next operand, and makes no iterator. | | Any | | |
 | LoadArrayIteratorArray, LoadArrayIteratorIndex | The iterated array (`undefined` once done) and the low 32 bits of the next index of an array iterator (a `Repr::Pointer` that `BranchCondition::ArrayIterator` established is one). | | Iterators | | |
 | StoreArrayIteratorIndex, FinishArrayIterator | Sets the next index of an array iterator, or makes it done. | | | Iterators | |
-| LoadGeneratorCompletionType, LoadGeneratorCompletionValue | The type (as an int32) and the value of the completion a generator object (which a branch on `GeneratorObject` established it is) resumed with. | | Iterators | | |
 | LoadGlobalBinding | A binding of the global declarative environment; exits while uninitialized. | E | Global | | cse |
 | StoreGlobalBinding | Stores a mutable global binding; exits while uninitialized. | E | Global | Global | |
 | **Allocation** | | | | | |
@@ -221,7 +221,7 @@ Exits: E = eager, L = lazy. Every node that can exit has a frame state. "Call" m
 | **Frames and environments** | | | | | |
 | InitializeFrame, EnsureFrameInitialized | The `Enter` bytecode: publishes the frame, empties the registers and locals, copies the constants (the second only if the frame is not initialized yet). | | | Frame | |
 | PublishFrame | Makes the frame the running execution context, which direct calls leave to their callee's code. | | | Frame | |
-| Suspend | Records where the frame's generator or async function resumes (a continuation, or none once it completes) and what the value it returns is (yielded, an iterator result, or awaited), right before the `Return` of a `Yield`, `YieldIteratorResult` or `Await` (section 4.1). | | Frame | Frame | |
+| Suspend | Records where the frame's generator or async function resumes and what the value it returns is (yielded, an iterator result, or awaited), right before the `Return` of a `Yield`, `YieldIteratorResult` or `Await` (section 4.1). | | Frame | Frame | |
 | LoadFrameField | A field of the running execution context (an environment, the realm, the executable) as a pointer. The builder loads each once per path, until an instruction may replace it. | | Frame | | |
 | SetLexicalEnvironment | Makes a cell value the frame's lexical environment; its value is the environment's pointer. | | Frame | Frame | |
 | LeavePrivateEnvironment | Makes the private environment's outer one the frame's. | | Frame | Frame | |
@@ -342,29 +342,21 @@ without such a node after them keep the objects among legacy arguments allocated
 
 ### 4.1 Generators and async functions
 
-A generator runs in its own frame, which it keeps while it is suspended. Compiled code suspends it
-like the interpreter's `Yield` and `YieldIteratorResult` do: `StoreSlot`s put every slot live at
-the continuation in frame memory, `Suspend` records the continuation in the frame, and `Return`
-returns the yielded value to the runtime. So a suspended generator's frame is the frame the
-interpreter would have left, whichever of the two ran it.
+Generators and async functions keep their frame while suspended. Each `Yield`, `YieldIteratorResult`
+or `Await` ends a block. Its continuation starts at the next instruction. Compiled code puts the
+slots live at the continuation in frame memory with `StoreSlot`s. `Suspend` records the next pc
+and the kind of suspension in the frame, then `Return` returns the value to the runtime.
 
-Async functions and async generators are generators to the runtime: `AsyncFunctionDriverWrapper`
-and `AsyncGenerator` resume them the same way, and their `Await` suspends them like a `Yield`, except
-that `Suspend` marks the value as awaited (`yield_is_await`), which tells an async generator to
-await it rather than yield it.
+Each continuation gets a resume entry (`builder/osr.rs`), like an on-stack replacement entry.
+This block has no predecessors, loads the slots live there from the frame and jumps to the
+continuation's block. Both kinds of entry are listed in `Graph::osr_entries` by pc.
+`Vm::resume_suspended_bytecode()` puts the completion type in the accumulator and its value in
+the return value slot. `run_executable()` enters compiled code at the resume entry if the
+executable has code with one there, and interprets the continuation otherwise.
 
-Each continuation then gets a resume entry (`builder/osr.rs`), like an on-stack replacement entry:
-a block without predecessors that loads the slots live there from the frame (the accumulator the
-runtime resumes with among them) and jumps to the
-continuation's block, which nothing else in compiled code reaches. Both kinds of entry are listed in
-`Graph::osr_entries` by pc, since both continue a frame whose memory holds every value at that pc.
-`GeneratorObject::execute()` runs the generator from its continuation through `run_executable()`,
-which enters compiled code at the resume entry if the executable has code with one there, and
-interprets it otherwise. A continuation starts by reading the completion the generator resumed
-with (`GetCompletionFields`), which compiled code loads from the generator object; an async
-generator's completion comes from its `AsyncGenerator` through the slow path. The function's start
-is compiled like any function's: its `Enter`, and for generators and async generators the initial
-`Yield`. Async functions have no initial `Yield`; their call runs the body until it first awaits.
+Generators and async generators suspend at an initial `Yield` before the body runs. An async
+function runs in its call's frame until an await schedules a job. Its `AsyncFunctionDriverWrapper`
+keeps a copy of that frame for all subsequent resumptions.
 
 ### 4.2 Exception handlers
 
@@ -549,6 +541,16 @@ before, loads of the binding stay plain loads; for a captured binding, that hold
 loads. Closures are counted where they are created (`SharedFunctionInstanceData::closure_count()`),
 so compiled code only copies closure templates of functions that have several closures already.
 
+**Imports.** An executable belongs to one module, whose imports name the same bindings for good once
+the module is linked, as do the exports of a module namespace object. The snapshot records what each
+import that the code reads gives (`ExecutableSnapshot::imports`), and each export that it reads from
+an imported namespace object (`ExecutableSnapshot::namespace_exports`), which needs no property
+lookup cache. Namespace objects, and the values of initialized immutable bindings, are constants
+without any check. A mutable binding, like that of a function declaration, is loaded from the
+environment of the module that declares it, as `LoadEnvironmentBinding` of a constant environment,
+so that stores of code inlined from that module are known to change it, and an object that it held is
+speculated on as above. Reads of bindings that were not initialized yet stay generic.
+
 **Methods of prototypes.** A property lookup cache entry that found an object in a prototype (like
 a method) is a constant to the builder. Where the prototype's shape watches the property's slot
 (`PropertyCacheEntrySnapshot::prototype_property_watchpoint`), the code depends on the slot's
@@ -689,11 +691,15 @@ embedder gives a hint key, as the browser does for scripts in its cache of compi
 table per process (`Libraries/LibJS/Rust/src/jit_hints.rs` and `jit/hints.rs`). A hint is found by
 the partition of the HTTP cache, a fingerprint of the script's content, the function's row in the
 script and its bytecode length, so the same content compiled again in the same partition finds it.
-It says whether the function got code, after how many invocations its feedback last changed before
-that, whether it was refused, a compile floor, and up to fourteen exit sites. A function with a hint
-compiles a few invocations after its feedback settled in the last run, subject to the floor.
-Since function entry charges the budget before the body runs, the hint leaves more than one
-boosted call's worth of budget for collecting feedback. The regular budget still caps this.
+It says whether the function got code, an 11-bit fingerprint of the feedback that code used,
+whether compilation was refused, a compile floor, and up to fourteen exit sites. The fingerprint
+describes cache tiers, property offsets, call patterns and observed types. It holds no identities.
+The invocation finishing warm-up starts collecting feedback. On the next entry the JIT checks for
+a match, then checks at increasing intervals if the feedback differs, up to the regular threshold.
+Without warm-up, the first check leaves more than one boosted call's worth of profiling budget,
+since entry charges the budget before the body runs. A match, including a collision, only changes
+when the compiler takes its snapshot. The compiler still needs the current executable's feedback.
+
 The first code leaves out the speculations that exited
 before, and a refused function stays refused. Only a refusal for what the code is, like bytecode the
 JIT does not handle, goes into the hint, never one for what happened in a run, like too many
@@ -704,9 +710,8 @@ The hint keeps the count in the site's feedback byte. With `dump-feedback`, a hi
 leaves alone when a function is compiled and whether it is refused. When code compiled early from a
 hint is discarded because a speculation failed, the floor rises to 100 invocations after the point
 where that code was compiled, but not past the tier-up threshold. A floor past 1016 invocations does
-not fit, and then the function is never compiled earlier than without the hint. The floor is kept
-apart from the count, which the first code of every executable of the function replaces, and a hint
-with a floor is kept.
+not fit, and then the function is never compiled earlier than without the hint. A function with a floor compiles at the floor,
+subject to the regular budget. Each successful install replaces the fingerprint and keeps the floor.
 
 Where an exit met a type, element kind or callee that the feedback keeps, the hint also keeps 8
 bits of that feedback, which the next run ORs into its own before the first compile, so that its

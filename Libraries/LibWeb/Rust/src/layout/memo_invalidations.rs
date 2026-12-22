@@ -95,8 +95,8 @@ impl MemoInvalidations {
         if !notes.run_cache_entries_dropped {
             notes.fragment_cache_epoch_bumped = true;
             notes.generation = node.generation();
-            if invalidation == AncestorInvalidation::StructuralChange {
-                notes.structural_inline_changes += 1;
+            if let AncestorInvalidation::StructuralChanges(count) = invalidation {
+                notes.structural_inline_changes += count;
             }
         }
     }
@@ -122,8 +122,8 @@ impl MemoInvalidations {
                 in_flow_block_cache.remove_slot(slot);
             } else if notes.fragment_cache_epoch_bumped {
                 let node = NodeSlotId::new(slot, notes.generation);
-                for _ in 0..notes.structural_inline_changes {
-                    run_cache.note_inline_layout_damage(node);
+                if notes.structural_inline_changes != 0 {
+                    run_cache.note_inline_layout_damage(node, notes.structural_inline_changes);
                 }
                 run_cache.note_invalidated_entry(node);
             }

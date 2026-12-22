@@ -75,12 +75,12 @@ use super::strings::units_equal;
 use super::strings::units_equal_ascii;
 use super::strings::units_equal_ascii_lowercased;
 use super::tree_version::bump_dom_tree_version;
-use super::tree_version::dom_tree_version;
 use crate::css::declaration_block::DeclarationBlock;
 use crate::css::style::dom_inputs;
 use crate::dom::element::as_element;
 use crate::editing::history;
 use crate::html::custom_element_reactions::enqueue_an_attribute_changed_callback_reaction;
+use crate::html::input_attributes;
 use crate::html::presentational_hints::table_rules_class_state;
 use crate::html::reflected_token_lists;
 use crate::stage::MainThread;
@@ -650,7 +650,11 @@ fn handle_attribute_changes_of(
     };
     let class_has_steps = element.class_id().steps() & class_step != 0;
     let has_own_steps = class_has_steps && has_own_cxx_attribute_change_steps(element, parts);
-    if !style_engine_hears && !has_own_steps && run_core_attribute_change_steps(element, name_facts) {
+    if !style_engine_hears
+        && !has_own_steps
+        && (run_core_attribute_change_steps(element, name_facts)
+            || (changed_element != ChangedElement::Any && base_steps_need_existing_element(parts)))
+    {
         // NB: These were all the attribute change steps for the change.
     } else if has_attribute_change_steps(
         has_own_steps,
@@ -749,9 +753,21 @@ fn handle_attribute_changes_of(
             if attribute_types != 0 {
                 collection_attributes_changed(main_thread, element, attribute_types);
             }
-            bump_dom_tree_version_for_attribute_change(main_thread, element);
+            bump_dom_tree_version(main_thread, element);
         }
     }
+}
+
+/// Element::run_attribute_change_steps() updates spell checking for these names and the
+/// input method for a focused readonly control. An element the fragment parser just made
+/// has no text to check, no focus and no style node. Its class still runs its own steps.
+fn base_steps_need_existing_element(name: &QualifiedNameImpl) -> bool {
+    name.local_name_facts() & LOCAL_NAME_HAS_BASE_STEPS_FOR_NEW_VALUE != 0
+        && name.namespace().is_none()
+        && matches!(
+            name.local_name().units(),
+            Utf16StringUnits::Ascii(b"spellcheck" | b"readonly" | b"disabled" | b"type")
+        )
 }
 
 /// Answers whether the attribute change steps of every element for a change to its attribute without a namespace whose
@@ -930,18 +946,6 @@ pub(super) fn add_to_subtree_name_filter(element: NodeRef, bits: u64) {
         }
         filter.set(filter.get() | bits);
         current = node.parent();
-    }
-}
-
-/// Bumps the DOM tree version for a change to an attribute of the element, which moves no element, so the tree
-/// positions of the elements of the document taken at the version before stand.
-#[inline(always)]
-fn bump_dom_tree_version_for_attribute_change(main_thread: &mut MainThread<'_>, element: NodeRef) {
-    let version_before = dom_tree_version(element);
-    bump_dom_tree_version(main_thread, element);
-    let positions_version = element.document_core().element_tree_positions_dom_tree_version();
-    if positions_version.get() == version_before {
-        positions_version.set(dom_tree_version(element.document()));
     }
 }
 
@@ -1295,12 +1299,18 @@ pub unsafe extern "C" fn rust_dom_append_an_attribute(
     release_qualified_name(&mut main_thread, name);
 }
 
+enum RepeatedAttributeSteps {
+    None,
+    SetInputType(u8),
+    RunLast,
+}
+
 /// A shared attribute list for one tag in one scanned fragment. The parser holds a reference until it finishes
 /// building the fragment, even if a different list takes this one's place in the document's cache.
 pub(crate) struct RepeatedAttributes {
     start: u32,
     class: NodeClassId,
-    run_last_steps: bool,
+    steps: RepeatedAttributeSteps,
     list: SharedElementData,
     filter_bits: u64,
 }
@@ -1308,26 +1318,32 @@ pub(crate) struct RepeatedAttributes {
 impl RepeatedAttributes {
     /// Gives a new element the list for the nonempty run at `start` on the same tape, if it is the one we kept.
     /// The new element has the same steps as the one that shared the list. At most the
-    /// last attribute needs them, with the whole list visible to it.
+    /// last attribute needs them, with the whole list visible to it. For an input whose
+    /// only step sets its type, the list supplies the state too.
     pub(crate) fn try_adopt(&self, main_thread: &mut MainThread<'_>, element: NodeRef, start: u32) -> bool {
         if self.start != start || self.class != element.class_id() || !adoption_is_unobserved(element) {
             return false;
         }
         let core = element.element_core().expect("only an element has attributes");
         core.data().adopt(&self.list);
-        add_to_subtree_name_filter(element, self.filter_bits);
-        if self.run_last_steps {
-            // The reference we hold to the list keeps both the name and the value alive,
-            // even if the steps change the element's attributes.
-            let last = core.attributes().last().expect("only a nonempty run is shared");
-            handle_attribute_changes_of(
-                main_thread,
-                element,
-                NonNull::from(last.name().parts()),
-                None,
-                Some(last.value().raw()),
-                ChangedElement::NewFromParserWithSharedList,
-            );
+        // The parser adopts the list before linking the element or adding any children.
+        core.subtree_name_filter_cell().set(self.filter_bits);
+        match self.steps {
+            RepeatedAttributeSteps::None => {}
+            RepeatedAttributeSteps::SetInputType(state) => core.set_class_state(state),
+            RepeatedAttributeSteps::RunLast => {
+                // The reference we hold to the list keeps both the name and the value alive,
+                // even if the steps change the element's attributes.
+                let last = core.attributes().last().expect("only a nonempty run is shared");
+                handle_attribute_changes_of(
+                    main_thread,
+                    element,
+                    NonNull::from(last.name().parts()),
+                    None,
+                    Some(last.value().raw()),
+                    ChangedElement::NewFromParserWithSharedList,
+                );
+            }
         }
         true
     }
@@ -1397,7 +1413,7 @@ pub(crate) unsafe fn append_attributes_to_new_element(
         })
         .flatten();
     if let Some((filter_bits, names_need_no_changes)) = adopted {
-        add_to_subtree_name_filter(element, filter_bits);
+        core.subtree_name_filter_cell().set(filter_bits);
         let no_steps = skip == count || (!class_has_steps && names_need_no_changes && adoption_is_unobserved(element));
         // OPTIMIZATION: The same run on the tape can skip building and looking up the list
         //               altogether. If just the last attribute has steps, get its name and
@@ -1406,7 +1422,15 @@ pub(crate) unsafe fn append_attributes_to_new_element(
             *repeated = core.data().share().map(|list| RepeatedAttributes {
                 start,
                 class: element.class_id(),
-                run_last_steps: !no_steps,
+                steps: if no_steps {
+                    RepeatedAttributeSteps::None
+                } else if element.class_id() == NodeClassId::HTMLInputElement
+                    && let Some(state) = input_attributes::repeated_type_attribute(core)
+                {
+                    RepeatedAttributeSteps::SetInputType(state)
+                } else {
+                    RepeatedAttributeSteps::RunLast
+                },
                 list,
                 filter_bits,
             });
@@ -1492,6 +1516,8 @@ pub(crate) unsafe fn append_attributes_to_new_element(
 /// The attribute change steps of a class can read the other attributes, as an input's type
 /// change steps read its value. Such an element can still adopt a complete list if only
 /// the last attribute has steps to run. The list already supplies the ID and classes.
+/// The fragment parser leaves an input's value and checked attributes to its reset algorithm.
+/// A type attribute after them still sees them when it runs its steps.
 ///
 /// # Safety
 ///
@@ -1506,7 +1532,16 @@ unsafe fn leading_attributes_without_steps(element: NodeRef, names: &[*mut Quali
         .take_while(|&&name| {
             // SAFETY: Guaranteed by the caller.
             let name = unsafe { &*name };
-            name.namespace().is_none() && name.local_name_facts() & (LOCAL_NAME_IS_ID | LOCAL_NAME_IS_CLASS) != 0
+            if name.namespace().is_some() {
+                return false;
+            }
+            if name.local_name_facts() & (LOCAL_NAME_IS_ID | LOCAL_NAME_IS_CLASS) != 0 {
+                return true;
+            }
+            element.class_id() == NodeClassId::HTMLInputElement
+                && matches!(name.local_name().units(), Utf16StringUnits::Ascii(local) if input_attributes::waits_for_parser_reset(element, local))
+                && name_needs_no_attribute_changes_on_adoption(name)
+                && !has_own_cxx_attribute_change_steps(element, name)
         })
         .count()
 }
@@ -1883,18 +1918,6 @@ pub unsafe extern "C" fn rust_dom_write_attribute_value_without_change_steps(
             append_to_attribute_list(element, name, value);
         }
     }
-}
-
-/// Bumps the DOM tree version for a change to an attribute of the element that C++ makes itself.
-///
-/// # Safety
-///
-/// The element must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_dom_bump_dom_tree_version_for_attribute_change(element: &NodeCell) {
-    // SAFETY: Guaranteed by the caller.
-    let (mut main_thread, element) = unsafe { main_thread_and_node(element) };
-    bump_dom_tree_version_for_attribute_change(&mut main_thread, element);
 }
 
 // NB: The functions below are entry points for libweb_bindings_rust, which links libweb_rust and calls them as Rust

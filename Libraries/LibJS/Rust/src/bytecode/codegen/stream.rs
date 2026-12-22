@@ -42,6 +42,7 @@ use crate::bytecode::source_map::encode_source_map;
 use crate::slice_block::SliceBlock;
 use crate::slice_block::SliceBlockBuilder;
 use crate::u32_from_usize;
+use crate::utf16::Utf16View;
 
 use libjs_abi::ArgumentsKind;
 use libjs_abi::FunctionNamePrefix;
@@ -54,10 +55,8 @@ use super::emitter::FIRST_WIDE_SLOT;
 use super::emitter::FrameLayout;
 use super::emitter::OperandPosition;
 use super::environment::location_for_instructions;
-use super::generators::CompletionRegisters;
 use super::generators::emit_dispose_resources;
 use super::generators::generate_await_of_value;
-use super::generators::generate_await_with_completions;
 use super::generators::generate_yield_of_value;
 use super::members::*;
 use super::names::NameClass;
@@ -566,6 +565,7 @@ pub(super) struct Segment {
     last_source_offset: Option<SourceOffset>,
     /// See `ExecutableData::binding_names()`.
     binding_names: Vec<IdentifierTableIndex>,
+    last_destination: Option<LastDestination>,
     dead: bool,
 }
 
@@ -578,6 +578,7 @@ impl Segment {
         self.source_entries.clear();
         self.last_source_offset = None;
         self.binding_names.clear();
+        self.last_destination = None;
         self.dead = false;
     }
 }
@@ -680,7 +681,6 @@ pub struct Stream {
     temporary_count: u32,
     last_jump: Option<LastJump>,
     last_comparison: Option<LastComparison>,
-    last_destination: Option<LastDestination>,
     has_resolved_this: bool,
     /// Whether `this` got resolved in code that everything else comes after.
     has_resolved_this_for_good: bool,
@@ -724,7 +724,6 @@ impl Stream {
         self.controls.clear();
         self.last_jump = None;
         self.last_comparison = None;
-        self.last_destination = None;
         self.has_resolved_this = false;
         self.has_resolved_this_for_good = false;
         self.has_left_entry = false;
@@ -741,6 +740,13 @@ impl Stream {
     fn note_control_flow(&mut self) {
         self.has_left_entry = true;
         self.has_resolved_this = self.has_resolved_this_for_good;
+    }
+
+    fn begin_block(&mut self) {
+        self.last_jump = None;
+        self.last_comparison = None;
+        self.current.last_destination = None;
+        self.note_control_flow();
     }
 
     #[inline(always)]
@@ -823,7 +829,7 @@ impl Generator<'_> {
         });
         stream.last_jump = None;
         stream.last_comparison = None;
-        stream.last_destination = None;
+        stream.current.last_destination = None;
     }
 
     /// Everything from the start of the body on moves over for what comes at the start of the body.
@@ -956,7 +962,7 @@ impl Generator<'_> {
     pub(super) fn put_with_destination<I: TypedInstruction>(&mut self, instruction: I, dst: Operand) {
         let position = self.put_watching(instruction, dst);
         let stream = &mut self.context.stream;
-        stream.last_destination = (position != UNBOUND).then_some(LastDestination {
+        stream.current.last_destination = (position != UNBOUND).then_some(LastDestination {
             end: u32_from_usize(stream.current.bytes.len()),
             position,
             dst,
@@ -1041,10 +1047,7 @@ impl Generator<'_> {
             _ => stream.handler_changes.push((offset, handler)),
         }
         // NB: The offset has to stay where it is, and whatever is in the handler's range may never run.
-        stream.last_jump = None;
-        stream.last_comparison = None;
-        stream.last_destination = None;
-        stream.note_control_flow();
+        stream.begin_block();
     }
 
     /// Binds a label that something gets to, whatever comes before it: an exception, say.
@@ -1113,7 +1116,7 @@ impl Generator<'_> {
         }
         match exit {
             Exit::Jump { target, .. } => self.jump(target),
-            Exit::Return => self.put_return(value),
+            Exit::Return => self.put(op::Return { value }),
         }
         if self.handler() != handler {
             self.set_handler(handler);
@@ -1290,37 +1293,49 @@ impl Generator<'_> {
     /// Calls the `return` method of an async iterator and awaits what that gives, if it has one, and returns what it gave.
     pub(super) fn put_async_iterator_return(&mut self, iterator: OpenIterator, after_return: Label) -> Operand {
         let method = self.held_register();
-        let key = self.intern_property_key_text(crate::utf16::Utf16View::Ascii(b"return"));
-        let cache = self.next_property_lookup_cache();
-        self.put(op::GetMethod {
-            dst: method,
-            object: iterator.object,
-            property: key,
-            cache,
-        });
         let call = self.new_label();
-        self.put(op::JumpUndefined {
-            condition: method,
-            true_target: after_return,
-            false_target: call,
-        });
+        self.put_get_method(method, iterator.object, utf16!("return").into(), after_return, call);
         self.bind_label(call);
         let result = self.held_register();
+        self.put_call(result, method, iterator.object, &[]);
+        generate_await_of_value(self, result)
+    }
+
+    /// Reads the method `name` of `object` into `dst` and jumps by whether there is one.
+    pub(super) fn put_get_method(
+        &mut self,
+        dst: Operand,
+        object: Operand,
+        name: Utf16View<'_>,
+        if_undefined: Label,
+        if_defined: Label,
+    ) {
+        let property = self.intern_property_key_text(name);
+        let cache = self.next_property_lookup_cache();
+        self.put(op::GetMethod {
+            dst,
+            object,
+            property,
+            cache,
+        });
+        self.put(op::JumpUndefined {
+            condition: dst,
+            true_target: if_undefined,
+            false_target: if_defined,
+        });
+    }
+
+    /// Calls `callee` with `arguments` and puts the result in `dst`.
+    pub(super) fn put_call(&mut self, dst: Operand, callee: Operand, this_value: Operand, arguments: &[Operand]) {
         let call_feedback = self.next_call_feedback();
         self.put(op::Call {
             call_feedback,
-            dst: result,
-            callee: method,
-            this_value: iterator.object,
-            argument_count: 0,
-            arguments: &[],
+            dst,
+            callee,
+            this_value,
+            argument_count: operand_list_count(arguments.len()),
+            arguments,
         });
-        // NB: The method is dead after the call, and the result once the await takes it.
-        let received = CompletionRegisters {
-            completion_type: method,
-            value: result,
-        };
-        generate_await_with_completions(self, result, received)
     }
 
     fn close_iterator_on_exit(&mut self, iterator: OpenIterator, done: Option<Operand>) {
@@ -1356,18 +1371,6 @@ impl Generator<'_> {
             cache,
         });
         self.jump(after);
-    }
-
-    /// What it takes for the function to return `value`, wherever it is.
-    pub(super) fn put_return(&mut self, value: Operand) {
-        if self.is_in_generator_or_async_function() {
-            self.put(op::Yield {
-                continuation_label: None,
-                value,
-            });
-        } else {
-            self.put(op::Return { value });
-        }
     }
 
     /// Makes room for `count` more values, which are about to come.
@@ -1530,7 +1533,7 @@ impl Generator<'_> {
         }
         let stream = &mut self.context.stream;
         // NB: A handler sees a local as it was if the instruction throws, so that it cannot write the local itself.
-        if let Some(last) = stream.last_destination
+        if let Some(last) = stream.current.last_destination
             && last.dst == value
             && last.dst.is_register()
             && last.end as usize == stream.current.bytes.len()
@@ -1538,7 +1541,7 @@ impl Generator<'_> {
         {
             let position = last.position as usize;
             stream.current.bytes[position] = dst.raw() as u8;
-            stream.last_destination = None;
+            stream.current.last_destination = None;
             if value.index() >= FIRST_WIDE_SLOT {
                 let positions = &mut stream.current.operand_positions;
                 let noted = positions.iter().rposition(|position| position.offset == last.position);
@@ -1572,7 +1575,7 @@ impl Generator<'_> {
     pub(super) fn bind_label(&mut self, label: Label) {
         let stream = &mut self.context.stream;
         let segment = &mut stream.current;
-        if let Some(jump) = stream.last_jump.take()
+        if let Some(jump) = stream.last_jump
             && jump.target == label
             && jump.end as usize == segment.bytes.len()
         {
@@ -1586,9 +1589,7 @@ impl Generator<'_> {
             segment.dead = false;
         }
         stream.labels[label.0 as usize] = u32_from_usize(segment.bytes.len());
-        stream.last_comparison = None;
-        stream.last_destination = None;
-        stream.note_control_flow();
+        stream.begin_block();
     }
 
     #[inline(always)]
@@ -1634,7 +1635,7 @@ impl Generator<'_> {
             .operand_positions
             .truncate(comparison.operand_position_count as usize);
         stream.last_comparison = None;
-        stream.last_destination = None;
+        stream.current.last_destination = None;
         Some(comparison.comparison)
     }
 
@@ -1983,12 +1984,9 @@ impl Generator<'_> {
     }
 
     fn put_get_of_super(&mut self, dst: Operand, base: Operand, key: Result<Name, Operand>) {
-        let this_value = Operand::register(Register::THIS_VALUE);
         match key {
-            Ok(name) => emit_get_by_id_with_this(self, dst, base, name, this_value),
-            Err(key) => {
-                emit_get_by_value_with_this(self, dst, base, key, this_value);
-            }
+            Ok(name) => emit_get_by_id_with_this(self, dst, base, name),
+            Err(key) => emit_get_by_value_with_this(self, dst, base, key),
         }
     }
 
@@ -2555,7 +2553,7 @@ impl Generator<'_> {
         let stream = &self.context.stream;
         let start = u32_from_usize(stream.current.bytes.len());
         let operand_position_count = u32_from_usize(stream.current.operand_positions.len());
-        let arith_feedback_before = self.cache_counts.arith_feedback;
+        let arith_feedback = self.cache_counts.arith_feedback.min(UNCACHED_SITE);
         emit_binary_op(self, operator, dst, lhs, rhs);
         if is_comparison {
             let stream = &mut self.context.stream;
@@ -2566,7 +2564,7 @@ impl Generator<'_> {
                 dst,
                 comparison: Comparison {
                     operator,
-                    arith_feedback: u16::try_from(arith_feedback_before).unwrap_or(u16::MAX),
+                    arith_feedback,
                     lhs,
                     rhs,
                     source_offset: self.current_source_offset,
@@ -2741,12 +2739,17 @@ impl Generator<'_> {
 
     // --- Suspending ---
 
+    /// A yield or await resumes at the next instruction, which starts a block of its own.
+    pub(super) fn suspend(&mut self, instruction: impl TypedInstruction) {
+        self.put(instruction);
+        self.context.stream.begin_block();
+    }
+
     /// Awaits the value on top of the stack.
     pub(super) fn await_value(&mut self) {
         let (value, first_temporary) = self.pop_operand();
-        let held = self.hold_registers();
-        let result = generate_await_of_value(self, value);
-        self.take_result_of_held_registers(result, held, first_temporary);
+        let src = generate_await_of_value(self, value);
+        self.push_result_of(first_temporary, |dst| op::Mov { dst, src });
     }
 
     /// Yields the value on top of the stack if there is one, or what it iterates over if `is_yield_from`.
@@ -2757,13 +2760,7 @@ impl Generator<'_> {
             (self.context.constants.add_undefined(), self.next_temporary())
         };
         let held = self.hold_registers();
-        let received = CompletionRegisters::allocate(self);
-        let result = generate_yield_of_value(self, value, is_yield_from, received);
-        self.take_result_of_held_registers(result, held, first_temporary);
-    }
-
-    /// Makes `result` the value of an expression whose code took the registers since `held`.
-    fn take_result_of_held_registers(&mut self, result: Operand, held: HeldRegisters, first_temporary: u32) {
+        let result = generate_yield_of_value(self, value, is_yield_from);
         self.release_held_registers(held);
         self.push_result(first_temporary, |generator, dst| generator.emit_mov(dst, result));
     }
@@ -3018,14 +3015,10 @@ impl Generator<'_> {
                 emit_put_by_value(self, target.a, target.b, value, libjs_abi::PutKind::Normal);
             }
             ValKind::SuperTarget => {
-                let this_value = Operand::register(Register::THIS_VALUE);
-                let base = target.a;
                 if target.b != Operand::invalid() {
-                    let key = target.b;
-                    emit_put_normal_by_value_with_this(self, base, key, this_value, value);
+                    emit_put_by_value_with_this(self, target.a, target.b, value);
                 } else {
-                    let key = self.intern_property_key(Name(target.name));
-                    emit_put_normal_by_id_with_this(self, base, key, this_value, value);
+                    emit_put_by_id_with_this(self, target.a, Name(target.name), value);
                 }
             }
             ValKind::PrivateTarget => {
@@ -3137,7 +3130,7 @@ impl Generator<'_> {
             }),
             ValKind::MemberTarget => self.push_result(first_temporary, |generator, dst| {
                 generator.put_get_by_id(dst, target.a, Name(target.name));
-                generator.context.stream.last_destination = None;
+                generator.context.stream.current.last_destination = None;
             }),
             ValKind::IndexTarget => {
                 let key = self.read_modify_write_key(target.a, target.b);
@@ -3149,14 +3142,12 @@ impl Generator<'_> {
             }
             ValKind::SuperTarget => {
                 let dst = self.temporary();
-                let this_value = Operand::register(Register::THIS_VALUE);
-                let base = target.a;
                 if target.b != Operand::invalid() {
                     let key = self.read_modify_write_key(target.a, target.b);
                     self.context.stream.values.last_mut().expect("a target was evaluated").b = key;
-                    emit_get_by_value_with_this(self, dst, base, key, this_value);
+                    emit_get_by_value_with_this(self, dst, target.a, key);
                 } else {
-                    emit_get_by_id_with_this(self, dst, base, Name(target.name), this_value);
+                    emit_get_by_id_with_this(self, dst, target.a, Name(target.name));
                 }
                 self.push_value(dst, first_temporary);
             }
@@ -3841,14 +3832,7 @@ impl Generator<'_> {
                 None => self.context.constants.add_undefined(),
             };
             self.current_source_offset = SourceOffset::NONE;
-            if self.is_in_generator_or_async_function() {
-                self.put(op::Yield {
-                    continuation_label: None,
-                    value,
-                });
-            } else {
-                self.put(op::End { value });
-            }
+            self.put(op::End { value });
         }
         self.insert_body_head();
     }

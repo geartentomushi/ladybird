@@ -18,6 +18,7 @@ use crate::snapshot::KeyedFeedbackSnapshot;
 use crate::snapshot::keyed_feedback_bits;
 use ak::math;
 use libjs_runtime_macros::jit_abi;
+use std::cell::Cell;
 
 /// What the fake slow paths here produce.
 const MARKER: u64 = (value::UNDEFINED_TAG as u64) << 48 | 0xDEAD_BEEF;
@@ -91,6 +92,17 @@ extern "C" fn marker_comparison(vm: *mut u64, pc: u32, dst: *mut u64, _lhs: u64,
         *dst = MARKER;
     };
     continuation_after(vm, pc)
+}
+
+thread_local! {
+    static STRICT_EQUALITY_CALLS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Counts its calls, and finds any values strictly equal.
+#[jit_abi]
+extern "C" fn marker_strictly_equals(_lhs: u64, _rhs: u64) -> u64 {
+    STRICT_EQUALITY_CALLS.set(STRICT_EQUALITY_CALLS.get() + 1);
+    1
 }
 
 /// Counts its calls, and jumps to the true target.
@@ -216,7 +228,7 @@ fn set_marker_runtime(snapshot: &mut Snapshot) {
     let mut runtime = runtime();
     runtime.object_allocation.template = snapshot.add(&[PLAIN_OBJECT_CLASS]);
     let mut slow_paths = runtime.slow_paths.to_vec();
-    let mut set = |opcode: OpCode, address: u64| slow_paths[opcode as usize] = address;
+    let mut set = |opcode: OpCode, address: u64| slow_paths[opcode as usize] = fake_slow_path(address);
     for opcode in [
         O::Add,
         O::AddLhsInt32,
@@ -253,10 +265,6 @@ fn set_marker_runtime(snapshot: &mut Snapshot) {
         O::GreaterThanRhsInt32,
         O::GreaterThanEquals,
         O::GreaterThanEqualsRhsInt32,
-        O::StrictlyEquals,
-        O::StrictlyEqualsRhsInt32,
-        O::StrictlyInequals,
-        O::StrictlyInequalsRhsInt32,
         O::LooselyEquals,
         O::LooselyEqualsRhsInt32,
         O::LooselyInequals,
@@ -292,6 +300,7 @@ fn set_marker_runtime(snapshot: &mut Snapshot) {
         set(opcode, throwing_binding_access as *const () as u64);
     }
     runtime.jit_call = marker_call as *const () as u64;
+    runtime.strictly_equals = marker_strictly_equals as *const () as u64;
     runtime.float64_functions = crate::snapshot::Float64FunctionAddresses(fake_float64_function);
     for opcode in [O::ObjectPropertyIteratorNext, O::ResolveThisBinding] {
         set(opcode, marker_put as *const () as u64);
@@ -356,7 +365,9 @@ fn run_compiled_program(
     machine.executable.resize(4, 0);
     machine.frame[4] = machine.executable.as_ptr() as u64;
     prepare(&mut machine);
+    STRICT_EQUALITY_CALLS.set(0);
     let result = machine.run(snapshot, compiled);
+    machine.vm[VM_SLOW_JUMPS_WORD] += STRICT_EQUALITY_CALLS.get();
     (result, machine)
 }
 
@@ -1165,6 +1176,15 @@ fn compare_jump_instruction(
     }
 }
 
+/// Whether the out-of-line path of `comparison` is the strict equality helper.
+fn calls_strict_equality(comparison: Comparison, lhs: u64, rhs: u64) -> bool {
+    match comparison {
+        Comparison::StrictlyEquals | Comparison::StrictlyInequals => true,
+        Comparison::LooselyEquals | Comparison::LooselyInequals => tag(lhs) == STRING_TAG && tag(rhs) == STRING_TAG,
+        _ => false,
+    }
+}
+
 /// What a comparison results in: its boolean, or for the slow path, what it
 /// makes of the `MARKER` the fake writes, which is no `true`.
 fn boolean(result: Option<bool>) -> u64 {
@@ -1177,12 +1197,18 @@ fn boolean(result: Option<bool>) -> u64 {
 #[test]
 fn comparisons() {
     let values = values();
-    let check =
-        |(result, slow_calls), instruction: &Instruction<'static>, lhs: u64, rhs: u64, expected: Option<bool>| {
-            let context = format!("{instruction:?} {lhs:#x} {rhs:#x}: got {result:#x}");
-            assert_eq!(result, boolean(expected), "{context}");
-            assert_eq!(slow_calls, u64::from(expected.is_none()), "{context}");
-        };
+    let check = |(result, slow_calls),
+                 instruction: &Instruction<'static>,
+                 lhs: u64,
+                 rhs: u64,
+                 expected: Option<bool>,
+                 comparison: Comparison| {
+        let context = format!("{instruction:?} {lhs:#x} {rhs:#x}: got {result:#x}");
+        let found_equal = calls_strict_equality(comparison, lhs, rhs)
+            && matches!(comparison, Comparison::StrictlyEquals | Comparison::LooselyEquals);
+        assert_eq!(result, boolean(expected.or(Some(found_equal))), "{context}");
+        assert_eq!(slow_calls, u64::from(expected.is_none()), "{context}");
+    };
     for comparison in COMPARISONS {
         let instruction = compare_instruction(comparison, r(5), argument(0), OperationInput::Operand(argument(1)));
         let run = compile_instruction(GENERAL_FEEDBACK, instruction.clone());
@@ -1194,6 +1220,7 @@ fn comparisons() {
                     *lhs,
                     *rhs,
                     self::comparison(comparison, *lhs, *rhs, false),
+                    comparison,
                 );
             }
         }
@@ -1203,7 +1230,7 @@ fn comparisons() {
             for lhs in &values {
                 let expected = self::comparison(comparison, *lhs, value::int32(immediate), true);
                 let actual = run(&[*lhs, value::UNDEFINED]);
-                check(actual, &instruction, *lhs, value::UNDEFINED, expected);
+                check(actual, &instruction, *lhs, value::UNDEFINED, expected, comparison);
             }
         }
     }
@@ -1249,7 +1276,15 @@ fn conditional_jumps() {
                             }
                             None => {
                                 assert_eq!(slow_jumps, 1, "{context}");
-                                assert_eq!(result, returned(true_value), "{context}");
+                                let found_equal = calls_strict_equality(comparison, *lhs, rhs_bits);
+                                let is_inequality =
+                                    matches!(comparison, Comparison::StrictlyInequals | Comparison::LooselyInequals);
+                                let value = if found_equal && is_inequality {
+                                    false_value
+                                } else {
+                                    true_value
+                                };
+                                assert_eq!(result, returned(value), "{context}");
                             }
                         }
                         if matches!(rhs, OperationInput::Int32(_)) {
@@ -1375,9 +1410,6 @@ fn fake_object_layout() -> RuntimeLayout {
         array_iterator_index: 0,
         array_iterator_kind: 0,
         array_iterator_kind_value: 0,
-        generator_object_class: 0,
-        generator_object_pending_completion_value: 0,
-        generator_object_pending_completion_type: 0,
         proxy_object_class: 0,
         declarative_environment_binding_values: 48,
         declarative_environment_serial: 64,

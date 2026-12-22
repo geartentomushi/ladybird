@@ -25,6 +25,7 @@
 #include <LibCore/Forward.h>
 #include <LibGC/Root.h>
 #include <LibGC/Weak.h>
+#include <LibGfx/Bitmap.h>
 #include <LibGfx/Cursor.h>
 #include <LibGfx/Forward.h>
 #include <LibGfx/Palette.h>
@@ -297,6 +298,7 @@ public:
     // The popup of a WebExtension's toolbar button is browser UI, which script of the popup can always close, and
     // which the browser sizes to fit its content, as the page tells it.
     bool is_extension_popup() const { return m_extension_view_type == WebExtensions::ExtensionViewType::Popup; }
+    bool is_extension_sidebar() const { return m_extension_view_type == WebExtensions::ExtensionViewType::Sidebar; }
 
     // What the browser shows the page in, as the pages of an extension see it, the ID of the tab, if it is one, and the
     // ID of the window that it is in, or for a page in no tab, the window that it acts from, if there is one.
@@ -357,6 +359,9 @@ public:
     // How far the locked pointer moved with the mouse event that is handled now.
     CSSPixelPoint& locked_pointer_movement(Badge<HTML::EventLoop>) { return m_locked_pointer_movement; }
     CSSPixelPoint locked_pointer_movement() const { return m_locked_pointer_movement; }
+    // Whether the mouse event that is handled now is a click of the user that opens a link in a background tab.
+    bool& is_handling_background_tab_click(Badge<HTML::EventLoop>) { return m_is_handling_background_tab_click; }
+    bool is_handling_background_tab_click() const { return m_is_handling_background_tab_click; }
 
     Gfx::Cursor current_cursor() const { return m_cursor->current(); }
     PageCursor& cursor() { return *m_cursor; }
@@ -437,6 +442,7 @@ public:
     bool is_translating() const { return m_translation_target_language.has_value(); }
     void did_translate(TranslatedUnit);
     void did_completely_load_document(DOM::Document&);
+    void start_document_translation(DOM::Document&);
     u64 allocate_translation_unit_id() { return m_next_translation_unit_id++; }
     // Sends the most urgent units of the page's documents, as many as may be in flight at once.
     void notify_translation_progress();
@@ -717,6 +723,7 @@ private:
     // a child navigable. Retain the interaction owner separately from focus to clear its non-DOM input state.
     GC::Weak<HTML::LocalNavigable> m_mouse_event_tracking_navigable;
     CSSPixelPoint m_locked_pointer_movement;
+    bool m_is_handling_background_tab_click { false };
     // The navigable whose event handler reported the hovered link or tooltip the client shows, while it shows one. Only
     // that handler ends the hover when its document is replaced; another navigable's replacement (an iframe the pointer
     // once passed through, e.g.) leaves the report standing.
@@ -1067,7 +1074,7 @@ public:
     virtual void page_did_middle_click_link(HTML::PreparedNavigationDescriptor, [[maybe_unused]] ByteString const& target, [[maybe_unused]] unsigned modifiers) { }
     virtual void page_did_enter_tooltip_area(ByteString const&) { }
     virtual void page_did_leave_tooltip_area() { }
-    virtual void page_did_change_favicon(HTML::CrossProcessId, Optional<URL::URL> const&, Gfx::Bitmap const&, HTML::FaviconChangeCause) { }
+    virtual void page_did_change_favicon(HTML::CrossProcessId, Optional<URL::URL> const&, Optional<Gfx::Bitmap const&>, HTML::FaviconChangeCause) { }
     virtual void page_did_change_media_session_state(Optional<MediaSession::MediaSessionState> const&) { }
     virtual void page_did_request_alert(Utf16String const&) { }
     virtual void page_did_request_before_unload(String const&) { }
@@ -1164,7 +1171,9 @@ public:
     using ExtensionResourceCallback = Function<void(Optional<ByteBuffer>, Vector<HTTP::Header>)>;
     // NB: The navigable of the Window that asks lets the browser decide which files of an extension it may load.
     // NB: The URL that redirected the request, if one did, keeps the request to what that URL's origin may load too.
-    virtual void request_extension_resource(URL::URL const&, StringView /* method */, Optional<HTML::CrossProcessId> /* client_document_id */, Optional<URL::URL> const& /* document_url */, Optional<URL::URL> const& /* url_that_redirected */, StringView /* web_request_type */, ExtensionResourceCallback on_complete) { on_complete({}, {}); }
+    // NB: A request that has the origin of its URL, unlike the Window that asks, may get more of the files, if the
+    //     browser lets a wrapper world of that Window have that origin.
+    virtual void request_extension_resource(URL::URL const&, StringView /* method */, Optional<HTML::CrossProcessId> /* client_document_id */, bool /* has_origin_of_url_unlike_client */, Optional<URL::URL> const& /* document_url */, Optional<URL::URL> const& /* url_that_redirected */, StringView /* web_request_type */, ExtensionResourceCallback on_complete) { on_complete({}, {}); }
     // Sends a request that a page of the WebExtension whose pages this process hosts, or the content scripts of the
     // extension with the UUID in a document, made through its API to the Hub, which answers it with
     // WebExtensions::deliver_response().

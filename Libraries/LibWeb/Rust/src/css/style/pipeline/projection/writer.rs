@@ -21,7 +21,6 @@ use super::super::super::input_types::TreeRelations;
 use super::super::super::instrumentation::Counter;
 use super::super::super::instrumentation::Counters;
 use super::super::super::tree::StyleNodeID;
-use super::super::super::tree::TreeScopeID;
 
 use super::super::super::element_declarations::{
     InlineDeclarationColumn, InlineDeclarationSnapshot, InlineDeclarations,
@@ -39,7 +38,6 @@ use super::ShadowColumn;
 use super::ShadowLinks;
 use super::ShadowSnapshot;
 use super::SharedList;
-use super::WrittenRows;
 use super::fact_lists::FactLists;
 use super::fact_lists::RecentFactLists;
 use super::fact_lists::{EditedList, FactListsEdit};
@@ -86,12 +84,8 @@ pub(in crate::css::style) struct ProjectionWriter {
     recent_lists: RecentFactLists,
     /// A slotted text node's slot. Text nodes have no rows, and a slotted one is rare.
     text_assigned_slots: crate::cow_map::CowMap<StyleNodeID, StyleNodeID>,
-    /// The elements whose rows were written since the last publication.
-    written: WrittenRows,
-    /// Of those, the elements whose links were written.
-    links_written: WrittenRows,
-    /// Of those, the elements whose own relations were written, rather than only their first element child.
-    relations_written: WrittenRows,
+    /// The elements the host wrote since the last publication.
+    written: PendingWrites,
     /// Whether the catalogs or the slots of text nodes were written since the last publication, which no row says.
     catalogs_written: bool,
     /// Whether the host facts of an element were written since the last publication, which the rows written do not
@@ -101,6 +95,90 @@ pub(in crate::css::style) struct ProjectionWriter {
     departures: Vec<StyleNodeID>,
     /// What the writes since the last publication counted.
     pub(in crate::css::style) counters: Counters,
+}
+
+/// Which rows to send at the next publication, each list in order of first write. The writer
+/// never shares the membership bits with a reader. Keep the three bits per element together
+/// so that a write to an element's relations can record the change to its links at the same time.
+#[derive(Default)]
+struct PendingWrites {
+    nodes: Vec<StyleNodeID>,
+    links: Vec<StyleNodeID>,
+    /// Changes to the element's own relations, beyond just a change to its first element child.
+    relations: Vec<StyleNodeID>,
+    words: Vec<WriteBits>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct WriteBits {
+    nodes: u64,
+    links: u64,
+    relations: u64,
+}
+
+impl Clone for PendingWrites {
+    fn clone(&self) -> Self {
+        // After publication the words are only scratch space. A fork of a settled document
+        // can start with empty lists without copying a document-sized array of zeroes.
+        if self.nodes.is_empty() && self.links.is_empty() {
+            return Self::default();
+        }
+        Self {
+            nodes: self.nodes.clone(),
+            links: self.links.clone(),
+            relations: self.relations.clone(),
+            words: self.words.clone(),
+        }
+    }
+}
+
+impl PendingWrites {
+    fn bits(&mut self, slot: usize) -> (&mut WriteBits, u64) {
+        let word = slot / 64;
+        if word >= self.words.len() {
+            self.words.resize(word + 1, WriteBits::default());
+        }
+        (&mut self.words[word], 1_u64 << (slot % 64))
+    }
+
+    fn note_row(&mut self, node: StyleNodeID, slot: usize) {
+        let (bits, bit) = self.bits(slot);
+        if bits.nodes & bit == 0 {
+            bits.nodes |= bit;
+            self.nodes.push(node);
+        }
+    }
+
+    fn note_links(&mut self, node: StyleNodeID, own_relations: bool) {
+        let (bits, bit) = self.bits(node.element_slot());
+        let new_links = bits.links & bit == 0;
+        let new_relations = own_relations && bits.relations & bit == 0;
+        bits.links |= bit;
+        if new_relations {
+            bits.relations |= bit;
+            self.relations.push(node);
+        }
+        if new_links {
+            self.links.push(node);
+        }
+    }
+
+    fn contains_relations(&self, slot: usize) -> bool {
+        self.words
+            .get(slot / 64)
+            .is_some_and(|bits| bits.relations & (1_u64 << (slot % 64)) != 0)
+    }
+
+    /// Clear a sparse set of writes without going over the entire document.
+    fn clear_bits(&mut self) {
+        if self.words.len() <= self.nodes.len() + self.links.len() {
+            self.words.fill(WriteBits::default());
+        } else {
+            for node in self.nodes.iter().chain(&self.links) {
+                self.words[node.element_slot() / 64] = WriteBits::default();
+            }
+        }
+    }
 }
 
 /// What the host published of its rows at a barrier: the rows as written, which share every chunk with the host's
@@ -158,10 +236,10 @@ impl ProjectionWriter {
             bytes += texts.values().map(|text| size_of_val::<[u16]>(text)).sum::<usize>();
         }
         bytes += self.text_assigned_slots.heap_size();
-        bytes += [&self.written, &self.links_written, &self.relations_written]
-            .iter()
-            .map(|rows| rows.heap_size())
-            .sum::<usize>();
+        bytes += crate::heap_size::vec_bytes(&self.written.nodes);
+        bytes += crate::heap_size::vec_bytes(&self.written.links);
+        bytes += crate::heap_size::vec_bytes(&self.written.relations);
+        bytes += crate::heap_size::vec_bytes(&self.written.words);
         bytes += crate::heap_size::vec_bytes(&self.departures);
         report.add(
             crate::css::style::memory_report::MemoryOwner::ProjectionGenerations,
@@ -174,13 +252,14 @@ impl ProjectionWriter {
         super::super::super::projection_writes::ProjectionWrites { projection: self }
     }
 
-    /// Whether anything was written since the last publication.
     #[must_use]
-    pub(in crate::css::style) fn has_unpublished_writes(&self) -> bool {
-        !self.written.nodes.is_empty()
-            || self.catalogs_written
-            || self.host_facts_written
-            || !self.inline_declarations_written.is_empty()
+    pub(in crate::css::style) fn has_unpublished_catalog_writes(&self) -> bool {
+        self.catalogs_written
+    }
+
+    #[must_use]
+    pub(in crate::css::style) fn has_unpublished_element_writes(&self) -> bool {
+        !self.written.nodes.is_empty() || self.host_facts_written || !self.inline_declarations_written.is_empty()
     }
 
     /// Whether the unpublished writes in this writer may affect any element in `chain` (an element and its
@@ -251,6 +330,7 @@ impl ProjectionWriter {
                 (count != 0).then_some((counter, count))
             })
             .collect();
+        self.written.clear_bits();
         let publication = ProjectionPublication {
             rows: rows.clone(),
             shadows: self.shadows.publish(),
@@ -259,9 +339,9 @@ impl ProjectionWriter {
             catalogs: self.catalogs.clone(),
             host_fact_sets: Arc::clone(&self.host_fact_sets),
             text_assigned_slots: self.text_assigned_slots.clone(),
-            written: self.written.take(),
-            links_written: self.links_written.take(),
-            relations_written: self.relations_written.take(),
+            written: std::mem::take(&mut self.written.nodes),
+            links_written: std::mem::take(&mut self.written.links),
+            relations_written: std::mem::take(&mut self.written.relations),
             counts,
         };
         self.published = rows;
@@ -311,14 +391,6 @@ impl ProjectionWriter {
         self.row(node).is_some_and(|row| row.live())
     }
 
-    fn note_written(&mut self, node: StyleNodeID, slot: usize) {
-        self.written.insert(node, slot);
-    }
-
-    fn note_links_written(&mut self, node: StyleNodeID) {
-        self.links_written.insert(node, node.element_slot());
-    }
-
     /// The element's facts as written, or none where nothing was written of it.
     #[must_use]
     pub(in crate::css::style) fn written_facts(&self, node: StyleNodeID) -> Option<&ElementFacts> {
@@ -334,7 +406,7 @@ impl ProjectionWriter {
     /// Whether the relations of `node` were written since the last publication.
     #[must_use]
     pub(in crate::css::style) fn relations_were_written(&self, node: StyleNodeID) -> bool {
-        node.element_index().is_some() && self.relations_written.contains(node.element_slot())
+        node.element_index().is_some() && self.written.contains_relations(node.element_slot())
     }
 
     /// Whether `node` arrives in the publication to come: it stood in no tree as last published, and stands in one as
@@ -364,7 +436,7 @@ impl ProjectionWriter {
     fn edit<R>(&mut self, node: StyleNodeID, edit: impl FnOnce(&mut Row) -> R) -> R {
         let slot = node.element_slot();
         assert!(node.element_index().is_some(), "only an element has a projection row");
-        self.note_written(node, slot);
+        self.written.note_row(node, slot);
         self.rows.grow_to(slot + 1);
         self.slot_count = self.slot_count.max(slot + 1);
         let mut row = self.rows.row_mut(slot).expect("the row was just made room for");
@@ -376,7 +448,7 @@ impl ProjectionWriter {
     fn edit_facts(&mut self, node: StyleNodeID, edit: impl FnOnce(&mut ElementFacts)) {
         let slot = node.element_slot();
         assert!(node.element_index().is_some(), "only an element has a projection row");
-        self.note_written(node, slot);
+        self.written.note_row(node, slot);
         self.rows.grow_to(slot + 1);
         self.slot_count = self.slot_count.max(slot + 1);
         let mut row = self.rows.row_mut(slot).expect("the row was just made room for");
@@ -386,22 +458,19 @@ impl ProjectionWriter {
         drop(row);
     }
 
-    /// Update the relations held in the fact lists. A departing element keeps its tree scope.
-    fn set_scope_and_slot(&mut self, node: StyleNodeID, scope: Option<TreeScopeID>, slot: Option<StyleNodeID>) {
+    /// Update the assigned slot without changing the element's local facts.
+    fn write_assigned_slot(&mut self, node: StyleNodeID, slot: Option<StyleNodeID>) {
         let empty = FactLists::default();
         let held = self
             .rows
             .get(node.element_slot())
             .map_or(&empty, |row| &row.facts.lists);
-        // Most insertions and removals leave both relations alone. Avoid unpacking the
+        // Most insertions and removals leave the slot alone. Avoid unpacking the
         // classes, attributes and other facts just to put them back unchanged.
-        if held.assigned_slot() == slot && scope.is_none_or(|scope| held.tree_scope() == scope) {
+        if held.assigned_slot() == slot {
             return;
         }
         let mut lists = held.edit();
-        if let Some(scope) = scope {
-            lists.tree_scope = scope;
-        }
         lists.assigned_slot = slot;
         let lists = Self::make_lists(&mut self.recent_lists, &self.catalogs, lists);
         self.edit(node, |row| row.facts.lists = lists);
@@ -456,9 +525,21 @@ impl ProjectionWriter {
         Some(shadow)
     }
 
-    /// Make the element identity `node` live, with no links yet.
+    #[cfg(test)]
     pub(in crate::css::style) fn mint(&mut self, node: StyleNodeID) {
-        self.edit(node, |row| {
+        self.mint_elements([node]);
+    }
+
+    /// Make the element identities live, with no links yet. The host usually mints a subtree
+    /// together in consecutive slots, and each row changes at least its live bit.
+    pub(in crate::css::style) fn mint_elements(&mut self, nodes: impl IntoIterator<Item = StyleNodeID>) {
+        let mut rows = self.rows.writer();
+        for node in nodes {
+            let Some(slot) = node.element_index() else { continue };
+            let slot = slot as usize;
+            self.written.note_row(node, slot);
+            self.slot_count = self.slot_count.max(slot + 1);
+            let row = rows.row_mut(slot);
             assert!(!row.live(), "minting an element identity that is live");
             row.links = Links::default();
             row.subtree_keys = 0;
@@ -467,7 +548,7 @@ impl ProjectionWriter {
             // NB: A departed element keeps its host facts until its identity is minted again, which may hand it to a
             //     shadow root or the document, which publish none of their own.
             row.facts.host_facts = Default::default();
-        });
+        }
     }
 
     /// Whether the inline declarations currently stored in the projection for `node` declare any custom properties.
@@ -515,7 +596,7 @@ impl ProjectionWriter {
             row.facts.lists.assigned_slot()
         });
         if slot.is_some() {
-            self.set_scope_and_slot(node, None, None);
+            self.write_assigned_slot(node, None);
         }
         let shadow = self.take_shadow(node);
         if let Some(slot) = slot {
@@ -530,7 +611,7 @@ impl ProjectionWriter {
                     self.text_assigned_slots.remove(&assigned);
                 }
             } else if self.row(assigned).and_then(|row| row.facts.lists.assigned_slot()) == Some(node) {
-                self.set_scope_and_slot(assigned, None, None);
+                self.write_assigned_slot(assigned, None);
             }
         }
         if let Some(root) = shadow.shadow_root {
@@ -583,14 +664,13 @@ impl ProjectionWriter {
     }
 
     pub(in crate::css::style) fn set_tag(&mut self, node: StyleNodeID, tag: StyleAtomID) {
-        self.edit_facts(node, |facts| facts.tag = tag);
+        self.edit_lists(node, |lists| std::mem::replace(&mut lists.tag, tag) != tag);
     }
 
     /// A folding equal to the name itself carries no information and is dropped.
     pub(in crate::css::style) fn set_folded_tag(&mut self, node: StyleNodeID, folded: StyleAtomID) {
-        let tag = self.row(node).map_or(StyleAtomID::NONE, |row| row.facts.tag);
         self.edit_lists(node, |lists| {
-            let folded = if folded == tag { StyleAtomID::NONE } else { folded };
+            let folded = if folded == lists.tag { StyleAtomID::NONE } else { folded };
             std::mem::replace(&mut lists.folded_tag, folded) != folded
         });
     }
@@ -674,7 +754,7 @@ impl ProjectionWriter {
             .host_facts = id;
         self.host_facts_written = true;
         if previous.associated_pseudo_kind() != set.associated_pseudo_kind() {
-            self.note_written(node, slot);
+            self.written.note_row(node, slot);
         }
         previous
     }
@@ -731,26 +811,36 @@ impl ProjectionWriter {
     /// set, its classes and attributes join any its row holds, and its states join those set.
     /// Relations it arrives with are written in the same edit, as [`Self::write_relations`] writes them.
     pub(in crate::css::style) fn write_arrival_facts(&mut self, node: StyleNodeID, arrival: &ArrivalFacts<'_>) {
-        let empty = FactLists::default();
         let mut lists = self
             .rows
             .get(node.element_slot())
-            .map_or_else(|| empty.edit(), |row| row.facts.lists.edit());
-        for &class in arrival.classes {
-            if let Err(index) = lists.classes.binary_search(&class) {
-                lists.classes.to_mut().insert(index, class);
+            .map_or_else(FactListsEdit::default, |row| row.facts.lists.edit());
+        // Most elements arrive with no earlier writes. Borrow any lists
+        // already in the order the selector index uses, with no duplicates.
+        if lists.classes.is_empty() && arrival.classes.is_sorted_by(|left, right| left < right) {
+            lists.classes = EditedList::Held(arrival.classes);
+        } else {
+            for &class in arrival.classes {
+                if let Err(index) = lists.classes.binary_search(&class) {
+                    lists.classes.to_mut().insert(index, class);
+                }
             }
         }
-        for &attribute in arrival.attributes {
-            match lists
-                .attributes
-                .binary_search_by_key(&attribute.name, |written| written.name)
-            {
-                Ok(index) => lists.attributes.to_mut()[index].value = attribute.value,
-                Err(index) => lists.attributes.to_mut().insert(index, attribute),
+        if lists.attributes.is_empty() && arrival.attributes.is_sorted_by(|left, right| left.name < right.name) {
+            lists.attributes = EditedList::Held(arrival.attributes);
+        } else {
+            for &attribute in arrival.attributes {
+                match lists
+                    .attributes
+                    .binary_search_by_key(&attribute.name, |written| written.name)
+                {
+                    Ok(index) => lists.attributes.to_mut()[index].value = attribute.value,
+                    Err(index) => lists.attributes.to_mut().insert(index, attribute),
+                }
             }
         }
         lists.custom_states = EditedList::Held(arrival.custom_states);
+        lists.tag = arrival.tag;
         lists.namespace = arrival.namespace;
         if !arrival.id.is_none() {
             lists.id = arrival.id;
@@ -766,19 +856,18 @@ impl ProjectionWriter {
             false => arrival.folded_tag,
         };
         if let Some(relations) = arrival.relations {
-            lists.tree_scope = relations.tree_scope;
             lists.assigned_slot = relations.assigned_slot;
         }
         let lists = Self::make_lists(&mut self.recent_lists, &self.catalogs, lists);
         if arrival.relations.is_some() {
-            self.relations_written.insert(node, node.element_slot());
-            self.note_links_written(node);
+            self.written.note_links(node, true);
         }
         // The arrival already records the row as written, including any change of pseudo-element.
         let host_facts = self.host_fact_set_id(arrival.host_facts);
         let host_facts_changed = self.edit(node, |row| {
             if let Some(relations) = arrival.relations {
                 assert!(row.live(), "linking an identity that is not live");
+                row.facts.tree_scope = relations.tree_scope;
                 row.links.parent = relations.parent;
                 row.links.previous_element_sibling = relations.previous_element_sibling;
                 row.links.next_element_sibling = relations.next_element_sibling;
@@ -786,7 +875,6 @@ impl ProjectionWriter {
             }
             let facts = &mut row.facts;
             facts.set_flag(ElementFacts::RESIDENT, true);
-            facts.tag = arrival.tag;
             facts.set_flag(ElementFacts::IS_SLOT, arrival.is_slot);
             facts.set_flag(ElementFacts::HAS_TEXT_CONTENT, arrival.has_text_content);
             facts.states.0 |= arrival.states.0;
@@ -865,12 +953,11 @@ impl ProjectionWriter {
 
     /// Edit the relations of an element, which are all its links but its first element child.
     fn edit_links(&mut self, node: StyleNodeID, edit: impl FnOnce(&mut Row)) {
-        self.relations_written.insert(node, node.element_slot());
-        self.edit_any_links(node, edit);
+        self.edit_any_links(node, true, edit);
     }
 
-    fn edit_any_links(&mut self, node: StyleNodeID, edit: impl FnOnce(&mut Row)) {
-        self.note_links_written(node);
+    fn edit_any_links(&mut self, node: StyleNodeID, own_relations: bool, edit: impl FnOnce(&mut Row)) {
+        self.written.note_links(node, own_relations);
         self.edit(node, |row| {
             assert!(row.live(), "linking an identity that is not live");
             edit(row);
@@ -883,7 +970,7 @@ impl ProjectionWriter {
     }
 
     pub(in crate::css::style) fn set_first_element_child(&mut self, node: StyleNodeID, child: Option<StyleNodeID>) {
-        self.edit_any_links(node, |row| row.links.first_element_child = child);
+        self.edit_any_links(node, false, |row| row.links.first_element_child = child);
     }
 
     pub(in crate::css::style) fn set_previous_element_sibling(
@@ -906,9 +993,8 @@ impl ProjectionWriter {
     #[cfg(test)]
     /// Assign an element to `slot`, or to no slot.
     pub(in crate::css::style) fn set_assigned_slot(&mut self, node: StyleNodeID, slot: Option<StyleNodeID>) {
-        self.note_links_written(node);
-        self.relations_written.insert(node, node.element_slot());
-        self.set_scope_and_slot(node, None, slot);
+        self.written.note_links(node, true);
+        self.write_assigned_slot(node, slot);
     }
 
     /// Write how an element stands in the tree, or that it stands in none, leaving the links of
@@ -921,6 +1007,7 @@ impl ProjectionWriter {
             let links = &mut row.links;
             match relations {
                 Some(relations) => {
+                    row.facts.tree_scope = relations.tree_scope;
                     links.parent = relations.parent;
                     links.previous_element_sibling = relations.previous_element_sibling;
                     links.next_element_sibling = relations.next_element_sibling;
@@ -934,9 +1021,9 @@ impl ProjectionWriter {
             row.facts.set_flag(ElementFacts::CONNECTED, relations.is_some());
         });
         if let Some(relations) = relations {
-            self.set_scope_and_slot(node, Some(relations.tree_scope), relations.assigned_slot);
+            self.write_assigned_slot(node, relations.assigned_slot);
         } else {
-            self.set_scope_and_slot(node, None, None);
+            self.write_assigned_slot(node, None);
             self.departures.push(node);
         }
     }

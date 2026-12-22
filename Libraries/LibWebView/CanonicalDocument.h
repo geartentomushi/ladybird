@@ -147,6 +147,9 @@ public:
     RefPtr<WebContentPage> const& host() const { return m_host; }
     void set_host(RefPtr<WebContentPage>);
 
+    RefPtr<PartitionedRequestServerClient> const& navigation_client() const { return m_navigation_client; }
+    void set_navigation_client(RefPtr<PartitionedRequestServerClient>);
+
     bool is_top_level() const;
 
     ErrorOr<NonnullRefPtr<PartitionedRequestServerClient>> subframe_navigation_client(BrowsingSession&, Optional<NavigationRequestSites> const&, Optional<u64> performance_owner, NavigationFrame const&);
@@ -215,6 +218,7 @@ private:
     RefPtr<PartitionedRequestServerClient> m_subframe_navigation_client;
     u64 m_subframe_navigation_client_frame_id { 0 };
     i64 m_subframe_navigation_client_parent_frame_id { -1 };
+    RefPtr<PartitionedRequestServerClient> m_navigation_client;
 };
 
 }

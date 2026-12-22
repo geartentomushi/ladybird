@@ -26,6 +26,8 @@
 #include <UI/Qt/ChromeLayout.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/DevToolsBanner.h>
+#include <UI/Qt/ExtensionPopover.h>
+#include <UI/Qt/ExtensionSidePanel.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LadybirdButton.h>
@@ -112,6 +114,15 @@ static bool focus_is_in_location_edit_of(QWidget const& window)
 static bool is_empty_window_drag_region(QWidget const& widget, QPoint position)
 {
     return widget.property(WINDOW_DRAG_REGION_PROPERTY).toBool() && widget.childAt(position) == nullptr;
+}
+
+bool left_press_moves_window(QWidget const& widget, QPoint position)
+{
+    if (widget.childAt(position) != nullptr)
+        return false;
+    if (auto const* tab_bar = as_if<TabBar>(widget))
+        return !tab_bar->has_tab_at(position);
+    return widget.property(WINDOW_DRAG_REGION_PROPERTY).toBool() || widget.property(MOVES_WINDOW_ON_PRESS_PROPERTY).toBool();
 }
 
 FullscreenMode::FullscreenMode(BrowserWindow* window, ExclusiveAccessToast* toast)
@@ -458,11 +469,15 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
 
     m_screen_observer = new WindowScreenObserver(*this);
     m_screen_observer->on_device_pixel_ratio_change = [this] {
+        for (auto const& [_, panel] : m_extension_side_panels)
+            panel->view().set_device_pixel_ratio(m_screen_observer->device_pixel_ratio());
         for_each_tab([this](auto& tab) {
             tab.view().set_device_pixel_ratio(m_screen_observer->device_pixel_ratio());
         });
     };
     m_screen_observer->on_display_metadata_change = [this] {
+        for (auto const& [_, panel] : m_extension_side_panels)
+            panel->view().set_display_metadata(display_id(), refresh_rate(), high_dynamic_range_headroom());
         for_each_tab([this](auto& tab) {
             tab.view().set_display_metadata(m_screen_observer->display_id(), m_screen_observer->refresh_rate(), m_screen_observer->high_dynamic_range_headroom());
         });
@@ -1312,6 +1327,7 @@ void BrowserWindow::set_current_tab(Tab* tab)
     m_current_tab = tab;
     m_background_tabs_from_current_tab.clear();
     m_tabs_container->show_page_of(tab);
+    update_extension_side_panel_header();
 
     if (m_current_tab) {
         m_current_tab->clear_attention();
@@ -1667,8 +1683,9 @@ void BrowserWindow::sync_session_tab_order()
 
 void BrowserWindow::report_window_to_hub(Optional<u64> moved_view_id)
 {
-    // NB: Nothing of a private window reaches extensions, and a window that closes says nothing after that.
-    if (m_is_private == WebView::IsPrivate::Yes || m_reported_closing_to_hub || !m_tabs_container)
+    // NB: A window that closes says nothing after that. The Hub tells of a private window only to the extensions that run
+    //     in private windows.
+    if (m_reported_closing_to_hub || !m_tabs_container)
         return;
     // NB: A window that is not shown yet has no bounds of its own yet, so it is reported first as it shows.
     if (!isVisible() && !m_closing_for_hub)
@@ -1685,6 +1702,7 @@ void BrowserWindow::report_window_to_hub(Optional<u64> moved_view_id)
     auto report = report_without_tabs();
     report.is_popup = m_is_popup_window == IsPopupWindow::Yes;
     report.is_closing = m_closing_for_hub;
+    report.is_private = m_is_private == WebView::IsPrivate::Yes;
     // NB: The Hub keeps no more tabs of a window than a report holds, so the report holds those that come first.
     auto count = min(static_cast<size_t>(m_tabs_container->count()), WebView::WindowReport::max_view_count);
     report.view_ids.ensure_capacity(count);
@@ -1741,6 +1759,8 @@ void BrowserWindow::tab_favicon_changed(int index, QIcon const& icon)
 
 void BrowserWindow::update_chrome_style()
 {
+    if (auto* panel = m_tabs_container->extension_side_panel())
+        panel->update_chrome_style();
     menuBar()->setStyleSheet(ChromeStyle::menu_bar_style_sheet(Theme::chrome_palette(*this)));
     if (m_ladybird_menu_zoom_row)
         m_ladybird_menu_zoom_row->update_style();
@@ -2471,14 +2491,65 @@ void BrowserWindow::clear_resize_cursor()
     m_resize_cursor_active = false;
 }
 
+ExtensionSidePanel& BrowserWindow::open_extension_side_panel(Optional<u64> hub_view_id, String extension_id)
+{
+    auto* panel = new ExtensionSidePanel(*this, hub_view_id, AK::move(extension_id));
+    m_extension_side_panels.set(panel->view().view_id(), panel);
+    set_extension_side_panel_visible(*panel, true);
+    return *panel;
+}
+
+void BrowserWindow::set_extension_side_panel_visible(ExtensionSidePanel& panel, bool visible)
+{
+    if (visible) {
+        panel.set_panel_width(Application::settings().tab_settings().extension_side_panel_width.value_or(ExtensionSidePanel::default_width));
+        panel.update_chrome_style();
+        m_tabs_container->set_extension_side_panel(&panel);
+        update_extension_side_panel_header();
+    } else if (m_tabs_container->extension_side_panel() == &panel) {
+        m_tabs_container->set_extension_side_panel(nullptr);
+    }
+}
+
+void BrowserWindow::update_extension_side_panel_header()
+{
+    auto* panel = m_tabs_container->extension_side_panel();
+    if (!panel)
+        return;
+    Hub::ExtensionAction const* sidebar = nullptr;
+    for (auto const& action : extension_actions()) {
+        if (action.extension_id != panel->extension_id())
+            continue;
+        sidebar = &action;
+        if (action.is_sidebar)
+            break;
+    }
+    if (!sidebar)
+        return;
+    auto tab_id = m_current_tab ? Optional<u64> { m_current_tab->view().view_id() } : Optional<u64> {};
+    auto const& state = extension_action_state(*sidebar, tab_id);
+    panel->set_header(qstring_from_ak_string(state.title), icon_of_extension_action(state));
+}
+
+void BrowserWindow::close_extension_side_panel(ExtensionSidePanel& panel)
+{
+    m_extension_side_panels.remove(panel.view().view_id());
+    set_extension_side_panel_visible(panel, false);
+    panel.deleteLater();
+}
+
 void BrowserWindow::resizeEvent(QResizeEvent* event)
 {
+    if (auto* panel = m_tabs_container->extension_side_panel())
+        panel->update_width();
     QWidget::resizeEvent(event);
     update_window_border();
 
     for_each_tab([&](auto& tab) {
         tab.view().set_window_size({ width(), height() });
     });
+    for (auto const& [_, panel] : m_extension_side_panels)
+        panel->view().set_window_size({ width(), height() });
 
     report_session_window_geometry();
     report_window_to_hub();
@@ -2674,6 +2745,8 @@ void BrowserWindow::moveEvent(QMoveEvent* event)
     for_each_tab([&](auto& tab) {
         tab.view().set_window_position({ x(), y() });
     });
+    for (auto const& [_, panel] : m_extension_side_panels)
+        panel->view().set_window_position({ x(), y() });
 
     report_session_window_geometry();
     report_window_to_hub();

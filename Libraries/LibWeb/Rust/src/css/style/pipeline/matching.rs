@@ -138,10 +138,56 @@ impl MatchCounters {
     }
 }
 
+/// Which sheet segments supply a family of buckets. A group of shadow trees shares its own
+/// segments. Whether it draws on the author's document sheets as well can differ per tree.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SheetSources {
+    Document,
+    Shadow {
+        group: Option<ScopeGroupID>,
+        non_author: bool,
+    },
+}
+
+/// The sources of the family matched last. Elements in the same scope draw from the same
+/// sheet segments for the entire pass.
+#[derive(Default)]
+struct FamilySources<'a> {
+    key: Option<(TreeScopeID, Family, SheetSources)>,
+    sources: SmallVec<[BucketSource<'a>; 4]>,
+    key_bits: u64,
+}
+
+/// The buckets reached by one element's dispatch keys. The index and projection do not
+/// change during a matcher's lifetime, even when it visits several trees of a group.
+struct ReachedBuckets<'a> {
+    sheets: SheetSources,
+    family: Family,
+    facts: &'a ElementFacts,
+    is_document_root: bool,
+    buckets: SmallVec<[(BucketSlots<'a>, BucketSource<'a>); 4]>,
+}
+
+impl ReachedBuckets<'_> {
+    fn applies(&self, sheets: SheetSources, family: Family, facts: &ElementFacts, is_document_root: bool) -> bool {
+        // These are all the inputs to Projection::for_each_dispatch_probe. The lists include
+        // the tag, id, classes, attributes, directionality, custom states and part names.
+        self.family == family
+            && self.sheets == sheets
+            && self.is_document_root == is_document_root
+            && self.facts.lists_identity() == facts.lists_identity()
+            && self.facts.states() == facts.states()
+            && self.facts.heading_level() == facts.heading_level()
+    }
+}
+
 pub(super) struct Matcher<'a> {
     index: &'a RuleIndex,
     /// The buckets elements reach entries of `index` by: its own, or those of a part of it.
     buckets: &'a RuleIndex,
+    family_sources: FamilySources<'a>,
+    recent: Vec<ReachedBuckets<'a>>,
+    next_recent: usize,
     state: &'a RetainedState,
     evaluator: ProjectionEvaluator<'a>,
     projection: &'a Projection,
@@ -182,6 +228,9 @@ impl<'a> Matcher<'a> {
         Self {
             index,
             buckets,
+            family_sources: FamilySources::default(),
+            recent: Vec::new(),
+            next_recent: 0,
             state,
             // NB: A matcher lives for one pass, over which the projection holds still, so its
             //     evaluator keeps the sibling positions and positional answers it finds for the
@@ -464,6 +513,60 @@ impl<'a> Matcher<'a> {
         Ok(())
     }
 
+    fn gather_sources(&mut self, scope: TreeScopeID, family: Family) -> SheetSources {
+        let index = self.buckets;
+        let held = &mut self.family_sources;
+        if let Some((previous_scope, previous_family, sheets)) = held.key
+            && previous_scope == scope
+            && previous_family == family
+        {
+            return sheets;
+        }
+        // https://drafts.csswg.org/css-scoping-1/#shadow-cascading
+        // NB: A shadow tree decides with the document's user agent and user sheets, and with its
+        //     author sheets as well where it is built from the document's styles. Those sheets
+        //     do not name the host of such a tree.
+        let sheets = match scope {
+            TreeScopeID::DOCUMENT => SheetSources::Document,
+            _ => SheetSources::Shadow {
+                group: index.group_of(scope),
+                non_author: family == Family::Host || !self.state.rules.scope_uses_document_sheets(scope),
+            },
+        };
+        if let Some((_, previous_family, previous_sheets)) = held.key.replace((scope, family, sheets))
+            && previous_family == family
+            && previous_sheets == sheets
+        {
+            return sheets;
+        }
+        held.sources.clear();
+        held.key_bits = 0;
+        let mut add_source = |source: BucketSource<'a>| {
+            let bits = source.buckets.family(family).key_bits();
+            if bits != 0 {
+                held.sources.push(source);
+                held.key_bits |= bits;
+            }
+        };
+        match sheets {
+            SheetSources::Document => index
+                .bucket_sources(ScopeGroupID::DOCUMENT, false)
+                .for_each(&mut add_source),
+            SheetSources::Shadow { group, non_author } => {
+                if let Some(group) = group {
+                    index.bucket_sources(group, false).for_each(&mut add_source);
+                }
+                index
+                    .bucket_sources(ScopeGroupID::DOCUMENT, non_author)
+                    .for_each(&mut add_source);
+            }
+        }
+        if let Some(source) = index.user_agent_buckets() {
+            add_source(source);
+        }
+        sheets
+    }
+
     /// Append the element's matches among the entries of one bucket family of `scope` to `out`:
     /// those of the scope's own sheets, and of the document's sheets that decide in it.
     fn match_family(
@@ -474,25 +577,12 @@ impl<'a> Matcher<'a> {
         out: &mut Vec<ElementMatch>,
     ) -> Result<(), Incomplete> {
         let (scope, family) = (reach.scope, reach.family);
-        let index = self.buckets;
-        // https://drafts.csswg.org/css-scoping-1/#shadow-cascading
-        // NB: A shadow tree decides with the document's user agent and user sheets, and with its
-        //     author sheets as well where it is built from the document's styles.
-        let mut sources: SmallVec<[BucketSource<'_>; 8]> = SmallVec::new();
-        match scope {
-            TreeScopeID::DOCUMENT => sources.extend(index.bucket_sources(ScopeGroupID::DOCUMENT, false)),
-            _ => {
-                if let Some(group) = index.group_of(scope) {
-                    sources.extend(index.bucket_sources(group, false));
-                }
-                // NB: A tree built from the document's styles stands in for what they were written for, whose host they do
-                //     not name.
-                let non_author = family == Family::Host || !self.state.rules.scope_uses_document_sheets(scope);
-                sources.extend(index.bucket_sources(ScopeGroupID::DOCUMENT, non_author));
-            }
-        }
-        sources.extend(index.user_agent_buckets());
-        if sources.is_empty() {
+        let sheets = self.gather_sources(scope, family);
+        let projection = self.projection;
+        let is_document_root = projection.parent(node).is_none();
+        // OPTIMIZATION: The element already summarizes every key for_each_dispatch_probe will visit.
+        let reachable = self.family_sources.key_bits & facts.dispatch_bloom(is_document_root);
+        if reachable == 0 {
             return Ok(());
         }
         // NB: An entry is offered once for each tree that reaches the element: the shadow trees of
@@ -503,8 +593,6 @@ impl<'a> Matcher<'a> {
             self.stamp = 1;
         }
         self.enter_scope(scope, reach.part_exposure);
-        let projection = self.projection;
-        let is_document_root = projection.parent(node).is_none();
         let keys = ElementKeys {
             bloom: element_bloom_of(
                 facts,
@@ -514,39 +602,65 @@ impl<'a> Matcher<'a> {
             // NB: A tag that is its own ASCII-lowercase form has no folding of its own.
             tag_is_lowercase: facts.folded_tag().is_none(),
         };
-        // NB: Each source is asked for the same keys, which are read from the element and hashed once.
-        let mut combined_bucket_bits: u64 = 0;
-        for source in &sources {
-            combined_bucket_bits |= source.buckets.family(family).key_bits();
-        }
-        if combined_bucket_bits == 0 {
+        let scope_group = self.index.group_of(scope);
+        // Share the lookups alone. An entry still has to see this element's own ancestors,
+        // siblings and tree, and to record every structural dependency of matching it.
+        if let Some(i) = self
+            .recent
+            .iter()
+            .position(|held| held.applies(sheets, family, facts, is_document_root))
+        {
+            for j in 0..self.recent[i].buckets.len() {
+                let (bucket, source) = self.recent[i].buckets[j].clone();
+                self.offer_all(bucket, source, node, reach, scope_group, keys, out)?;
+            }
             return Ok(());
         }
+        // NB: Each source is asked for the same keys, which are read from the element and hashed once.
         let mut probes: SmallVec<[(DispatchKey, KeyHash, u64); 16]> = SmallVec::new();
-        let mut probe_bits: u64 = 0;
         projection.for_each_dispatch_probe(facts, is_document_root, |key, _| {
             let bit = crate::css::style::index::dispatch_bloom_bit(key);
-            if combined_bucket_bits & bit != 0 {
-                probe_bits |= bit;
+            if reachable & bit != 0 {
                 probes.push((key, Buckets::hash_of(&key), bit));
             }
         });
-        if probe_bits == 0 {
-            return Ok(());
-        }
-        let scope_group = self.index.group_of(scope);
-        for &source in &sources {
+        let mut reached = SmallVec::new();
+        let mut fits = true;
+        for i in 0..self.family_sources.sources.len() {
+            let source = self.family_sources.sources[i];
             let buckets = source.buckets.family(family);
             let bucket_bits = buckets.key_bits();
-            if bucket_bits & probe_bits == 0 {
+            if bucket_bits & reachable == 0 {
                 continue;
             }
             for (key, hash, bit) in &probes {
                 if bucket_bits & *bit != 0
                     && let Some(bucket) = buckets.get_hashed(key, *hash)
                 {
+                    if reached.len() < reached.inline_size() {
+                        reached.push((bucket.clone(), source));
+                    } else {
+                        fits = false;
+                    }
                     self.offer_all(bucket, source, node, reach, scope_group, keys, out)?;
                 }
+            }
+        }
+        // Bound both the number of elements and the storage for any one element.
+        if fits && let Some(held) = projection.facts(node).filter(|held| std::ptr::eq(*held, facts)) {
+            const CAPACITY: usize = 8;
+            let selection = ReachedBuckets {
+                sheets,
+                family,
+                facts: held,
+                is_document_root,
+                buckets: reached,
+            };
+            if self.recent.len() < CAPACITY {
+                self.recent.push(selection);
+            } else {
+                self.recent[self.next_recent] = selection;
+                self.next_recent = (self.next_recent + 1) % CAPACITY;
             }
         }
         Ok(())

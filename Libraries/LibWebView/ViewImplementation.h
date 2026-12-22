@@ -216,8 +216,9 @@ public:
     bool is_extension_background_page() const { return m_is_extension_background_page; }
     // Whether the view is the popup of a WebExtension's toolbar button, which is sized to fit its content.
     bool is_extension_popup() const { return m_is_extension_popup; }
+    Optional<u64> extension_sidebar_window() const { return m_extension_sidebar_window; }
     // Whether WebDriver sees the view as a window: a view that another view owns, or a background page, it does not.
-    bool is_exposed_to_webdriver() const { return !m_owner_view_id.has_value() && !m_is_extension_background_page; }
+    bool is_exposed_to_webdriver() const { return !m_owner_view_id.has_value() && !m_is_extension_background_page && !m_extension_sidebar_window.has_value(); }
     // The view whose tab this view is part of, which is none for a view whose owner is gone or that has left its tab.
     Optional<ViewImplementation&> tab_view();
     // The owner's document that this view acts for, which limits what the view is allowed, until it leaves the tab.
@@ -246,7 +247,7 @@ public:
     void set_title(Badge<WebContentPage>, Utf16String title) { set_title(move(title)); }
     Utf16String const& title() const { return m_title; }
 
-    void set_favicon(Badge<WebContentPage>, Gfx::Bitmap const& favicon, Optional<URL::URL const&> icon_url, Web::HTML::FaviconChangeCause cause) { set_favicon(favicon, icon_url, cause); }
+    void set_favicon(Badge<WebContentPage>, Optional<Gfx::Bitmap const&> favicon, Optional<URL::URL const&> icon_url, Web::HTML::FaviconChangeCause cause) { set_favicon(favicon, icon_url, cause); }
     // The URL of the favicon, if the page has one that came from a URL.
     Optional<URL::URL> const& favicon_url() const { return m_favicon_url; }
 
@@ -338,7 +339,7 @@ public:
     void open_url_in_new_window(URL::URL const&, IsPrivate);
     // Opens a blank tab that an extension asked for from this view: one of the application's, or a view of this view's
     // own if the application has none, as in a headless browser.
-    Optional<ViewImplementation&> open_blank_new_tab_for_extension(Web::HTML::ActivateTab);
+    Optional<ViewImplementation&> open_blank_new_tab_for_extension(Web::HTML::ActivateTab, IsPrivate);
     void load(Web::HTML::PreparedNavigationDescriptor);
     void open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor, Web::HTML::ActivateTab);
     void open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor, IsPrivate);
@@ -751,6 +752,8 @@ public:
     Function<void()> on_close;
     // The size in CSS pixels that the content of an extension's popup asks for, which nothing has checked.
     Function<void(Gfx::IntSize)> on_preferred_size_change;
+    // A document in an extension's popup paints something, or content, for the first time.
+    Function<void(Web::HTML::CrossProcessId document_id, bool is_contentful)> on_first_paint;
     Function<void(URL::URL const&)> on_link_hover;
     Function<void()> on_link_unhover;
     Function<void(Utf16String const&)> on_title_change;
@@ -1511,6 +1514,7 @@ protected:
     Optional<u64> m_owner_view_id;
     bool m_is_extension_background_page { false };
     bool m_is_extension_popup { false };
+    Optional<u64> m_extension_sidebar_window;
     bool m_accepts_input { true };
     // NB: Counted so that whether this view owns another is known without looking at every view.
     size_t m_owned_view_count { 0 };

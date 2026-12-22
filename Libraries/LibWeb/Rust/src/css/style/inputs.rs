@@ -567,8 +567,11 @@ impl RetainedState {
 
     /// The element asks for another principal box, as its published host facts say.
     pub(crate) fn note_box_kind_change(&mut self, node: StyleNodeID) {
-        if let Some(style_record) = self.held_style_record(node) {
-            self.set_element_container_query_inputs(node, style_record);
+        if let Some(record) = self.held_style_records.get(node)
+            && bridge::host_record_identity(record) != 0
+        {
+            let available = self.record_supports_size_queries(node, record);
+            self.size_container_queries.set_availability(node, available);
         }
     }
 
@@ -899,6 +902,14 @@ impl RetainedState {
         self.projection.language_tag_of(node)
     }
 
+    pub(super) fn generic_font_language(&self, node: StyleNodeID) -> bridge::GenericFontLanguage {
+        if cfg!(target_os = "macos") {
+            bridge::GenericFontLanguage::from_tag(self.element_language_tag(node))
+        } else {
+            bridge::GenericFontLanguage::Default
+        }
+    }
+
     /// The language tag a text node's transform reads: the one its DOM parent element resolves to.
     /// A text node under a shadow root or the document has no element above it and reads none.
     pub(crate) fn text_language_tag(&self, node: StyleNodeID) -> &[u16] {
@@ -961,6 +972,7 @@ impl RetainedState {
     }
 
     /// Record whether the text node holds the value of a password input.
+    #[cfg(test)]
     pub fn set_text_is_password_input(&mut self, node: StyleNodeID, value: bool) {
         self.tree.set_text_is_password_input(node, value);
     }
@@ -971,6 +983,7 @@ impl RetainedState {
     }
 
     /// Record which kind of tree the text node arrived in.
+    #[cfg(test)]
     pub fn set_text_is_in_user_agent_shadow_tree(&mut self, node: StyleNodeID, value: bool) {
         self.tree.set_text_is_in_user_agent_shadow_tree(node, value);
     }
@@ -1113,13 +1126,8 @@ impl RetainedState {
 
     /// Splice nodes into the DOM child sequence, given as `(node, parent, previous sibling)`
     /// triples of raw identities in tree order, so that each previous sibling is linked first.
-    pub fn link_style_nodes_in_dom_order(&mut self, links: &[u32]) {
-        for &[node, parent, previous] in links.as_chunks::<3>().0 {
-            if let Some(node) = StyleNodeID::from_raw(node) {
-                self.tree
-                    .link_in_dom_order(node, StyleNodeID::from_raw(parent), StyleNodeID::from_raw(previous));
-            }
-        }
+    pub fn link_style_nodes_in_dom_order(&mut self, links: &[[u32; 3]]) {
+        self.tree.link_nodes_in_dom_order(links);
     }
 
     pub fn unlink_style_node_from_dom_order(&mut self, node: StyleNodeID, parent: Option<StyleNodeID>) {
@@ -1156,10 +1164,14 @@ impl RetainedState {
         sheet
     }
 
+    pub(crate) fn keyframes_read_parent_reset_values(&self, node: StyleNodeID) -> bool {
+        self.keyframes_reading_parent_reset_values.contains(&node)
+    }
+
     /// Keep whether the keyframes of the animations of `node`, as the host sampled them, say
     /// `inherit` for a property that does not inherit.
     pub(crate) fn note_keyframes_read_parent_reset_values(&mut self, node: StyleNodeID, reads: bool) {
-        if reads == self.keyframes_reading_parent_reset_values.contains(&node) {
+        if reads == self.keyframes_read_parent_reset_values(node) {
             return;
         }
         match reads {
@@ -1376,12 +1388,18 @@ impl RetainedState {
         record: Option<std::sync::Arc<super::pipeline::Record>>,
     ) {
         let style_record = record.as_deref().map_or(0, bridge::host_record_identity);
+        let available = style_record != 0
+            && record
+                .as_deref()
+                .is_some_and(|record| self.record_supports_size_queries(node, record));
         let previous = self.held_style_records.set(node, record);
-        if let (Some(previous), Some(current)) = (previous, self.held_style_records.get(node)) {
+        if let Some(previous) = previous
+            && let Some(current) = self.held_style_records.get(node)
+        {
             self.size_container_queries
                 .note_held_record_change(node, previous, current);
         }
-        self.set_element_container_query_inputs(node, style_record);
+        self.size_container_queries.set_availability(node, available);
         // A `rem` the host resolves reads the font of the record it holds for the document element,
         // which it can install in the middle of a style update.
         if self.projection.adjustment_facts(node) & bridge::element_adjustment_fact::IS_DOCUMENT_ELEMENT != 0 {
@@ -1428,13 +1446,11 @@ impl RetainedState {
         self.container_query_input_row(node, self.container_style_record(node)?, false)
     }
 
-    /// Follow whether an element answers size queries as a record it is published with says. A
-    /// record without its box group makes it answer none, and so does one naming no container type.
-    pub(super) fn set_element_container_query_inputs(&mut self, node: StyleNodeID, style_record: u64) {
-        let is_available = self
-            .container_query_input_row(node, style_record, false)
-            .is_some_and(|row| row.supports_size_queries());
-        self.size_container_queries.set_availability(node, is_available);
+    /// The caller already has this record in hand. Check its groups directly instead of
+    /// looking it up again by the identity it was installed under.
+    pub(super) fn record_supports_size_queries(&self, node: StyleNodeID, record: &super::pipeline::Record) -> bool {
+        self.container_query_input_row_of_payloads(node, &record.payloads, 0, false)
+            .is_some_and(|row| row.supports_size_queries())
     }
 
     /// What a record says of its element as a query container: none for a record without its box

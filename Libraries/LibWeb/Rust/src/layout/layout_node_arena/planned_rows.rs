@@ -16,14 +16,16 @@ mod planned_style_fact {
     pub(crate) const HAS_PRESERVE_3D_TRANSFORM_STYLE: u32 = 1 << 2;
     pub(crate) const HAS_AUTO_CONTENT_VISIBILITY: u32 = 1 << 3;
     pub(crate) const HAS_SCROLL_SNAP_AREA: u32 = 1 << 4;
-    pub(crate) const HAS_CONTAIN_INTRINSIC_SIZE_AUTO: u32 = 1 << 5;
+    pub(crate) const HAS_TEXT_BOX_TRIM: u32 = 1 << 5;
+    pub(crate) const HAS_CONTAIN_INTRINSIC_SIZE_AUTO: u32 = 1 << 11;
     pub(crate) const MAKES_SCROLL_CONTAINER: u32 = 1 << 6;
     /// The style may make the box establish a containing block for positioned boxes.
     pub(crate) const MAY_ESTABLISH_POSITIONING_CONTAINING_BLOCKS: u32 = 1 << 7;
     pub(crate) const IS_ABSOLUTELY_POSITIONED: u32 = 1 << 8;
     /// The box has size containment or is a size container, which a box's replaced content facts follow.
     pub(crate) const HAS_SIZE_CONTAINMENT_OR_IS_SIZE_CONTAINER: u32 = 1 << 9;
-    pub(crate) const HAS_UNCLIPPED_MASK: u32 = 1 << 10;
+    pub(crate) const POSITION_ALONE_ESTABLISHES_CONTAINING_BLOCK: u32 = 1 << 10;
+    pub(crate) const HAS_UNCLIPPED_MASK: u32 = 1 << 12;
     /// Where the SVG paint resource kinds the row enrolls start, in the bits above the others.
     pub(crate) const SVG_PAINT_RESOURCE_KINDS_SHIFT: u32 = 16;
 }
@@ -50,6 +52,9 @@ pub(crate) fn planned_record_style_facts(style: ComputedValuesView<'_>) -> u32 {
     if style.misc_interaction().scroll_snap_strictness != crate::css::css_enums::scroll_snap_strictness::NONE {
         facts |= HAS_SCROLL_SNAP_AREA;
     }
+    if style.text_box_trim() != crate::css::css_enums::text_box_trim::NONE {
+        facts |= HAS_TEXT_BOX_TRIM;
+    }
     if style.contain_intrinsic_width_has_auto() || style.contain_intrinsic_height_has_auto() {
         facts |= HAS_CONTAIN_INTRINSIC_SIZE_AUTO;
     }
@@ -59,8 +64,10 @@ pub(crate) fn planned_record_style_facts(style: ComputedValuesView<'_>) -> u32 {
     if super::super::node_facts::style_makes_scroll_container(style) {
         facts |= MAKES_SCROLL_CONTAINER;
     }
-    if crate::painting::style_queries::style_may_establish_positioning_containing_blocks(style) {
+    if crate::painting::style_queries::style_may_establish_containing_block_apart_from_position(style) {
         facts |= MAY_ESTABLISH_POSITIONING_CONTAINING_BLOCKS;
+    } else if style.position() != crate::css::css_enums::positioning::STATIC {
+        facts |= POSITION_ALONE_ESTABLISHES_CONTAINING_BLOCK;
     }
     if style.is_absolutely_positioned() {
         facts |= IS_ABSOLUTELY_POSITIONED;
@@ -95,6 +102,13 @@ pub(crate) fn planned_style_facts_for_kind(record_facts: u32, kind: NodeKind) ->
     use crate::painting::svg_paint_resources::SvgPaintResourceKind;
     use planned_style_fact::*;
     let mut facts = record_facts;
+    // The style of an ordinary positioned block settles this before the box has a parent.
+    // Other kinds can have their own rules, or hand their position to a table wrapper.
+    if facts & POSITION_ALONE_ESTABLISHES_CONTAINING_BLOCK != 0
+        && !matches!(kind, NodeKind::BlockContainer | NodeKind::ListItemBox)
+    {
+        facts = (facts & !POSITION_ALONE_ESTABLISHES_CONTAINING_BLOCK) | MAY_ESTABLISH_POSITIONING_CONTAINING_BLOCKS;
+    }
     if kind == NodeKind::Viewport {
         facts |= MAKES_SCROLL_CONTAINER;
     }
@@ -134,6 +148,9 @@ pub(crate) struct PreallocatedRow {
 pub(crate) fn planned_style_flags(style_facts: u32) -> u32 {
     use planned_style_fact::*;
     let mut flags = 0;
+    if style_facts & POSITION_ALONE_ESTABLISHES_CONTAINING_BLOCK != 0 {
+        flags |= NodeFlag::EstablishesAbsolutePositionContainingBlock as u32;
+    }
     if style_facts & HAS_ANCHOR_NAMES != 0 {
         flags |= NodeFlag::HasAnchorNames as u32;
     }
@@ -164,26 +181,36 @@ fn planned_row_enrolls_for_replaced_content_facts(row: &NodeData, style_facts: u
         && kind != NodeKind::SVGSVGBox
 }
 
+fn planned_row_needs_containing_block_flags(row: &NodeData, style_facts: u32) -> bool {
+    use planned_style_fact::*;
+    let absolute = NodeFlag::EstablishesAbsolutePositionContainingBlock as u32;
+    let fixed = NodeFlag::EstablishesFixedPositionContainingBlock as u32;
+    let expected = if style_facts & POSITION_ALONE_ESTABLISHES_CONTAINING_BLOCK != 0 {
+        absolute
+    } else {
+        0
+    };
+    style_facts & MAY_ESTABLISH_POSITIONING_CONTAINING_BLOCKS != 0
+        || matches!(row.kind.get(), NodeKind::Viewport | NodeKind::SVGForeignObjectBox)
+        || row.flags.get() & (absolute | fixed) != expected
+}
+
 /// Whether the build has to note what the style of `row`, an element's row stamped completely by a plan with a record
 /// whose facts are `style_facts` (see [`planned_style_facts_for_kind`]), tells the rest of the document with
 /// [`LayoutNodeArena::note_planned_element_row_style`], or derive what attaching it derives with
-/// [`LayoutNodeArena::note_planned_child_attached_with_derived_facts`]: a row that may establish a containing block, is
-/// absolutely positioned, enrolls for a sync, holds SVG paint resources, is a scroll container or is the document
-/// element's. Any other row of a planned parent takes nothing from either.
+/// [`LayoutNodeArena::note_planned_child_attached_with_derived_facts`]: a row whose containing block flags depend
+/// on the attached box, is absolutely positioned, enrolls for a sync, holds SVG paint resources, trims lines, is a
+/// scroll container or is the document element's. Any other row of a planned parent takes nothing from either.
 pub(crate) fn planned_element_row_notes_its_style(row: &NodeData, style_facts: u32) -> bool {
     use planned_style_fact::*;
     style_facts
-        & (MAY_ESTABLISH_POSITIONING_CONTAINING_BLOCKS
-            | IS_ABSOLUTELY_POSITIONED
+        & (IS_ABSOLUTELY_POSITIONED
+            | HAS_TEXT_BOX_TRIM
             | MAKES_SCROLL_CONTAINER
             | (u32::from(u8::MAX) << SVG_PAINT_RESOURCE_KINDS_SHIFT))
         != 0
-        || row.flags.get()
-            & (NodeFlag::IsDocumentElement as u32
-                | NodeFlag::EstablishesAbsolutePositionContainingBlock as u32
-                | NodeFlag::EstablishesFixedPositionContainingBlock as u32)
-            != 0
-        || matches!(row.kind.get(), NodeKind::Viewport | NodeKind::SVGForeignObjectBox)
+        || row.flags.get() & NodeFlag::IsDocumentElement as u32 != 0
+        || planned_row_needs_containing_block_flags(row, style_facts)
         || planned_row_enrolls_for_replaced_content_facts(row, style_facts)
 }
 
@@ -218,6 +245,9 @@ impl LayoutNodeArena {
         }
 
         // As the build notes the style of a row it made.
+        if style_facts & HAS_TEXT_BOX_TRIM != 0 {
+            self.pending_text_box_trim.insert(slot);
+        }
         if self.data(slot).flags.get() & NodeFlag::IsDocumentElement as u32 != 0 {
             let viewport = self.bound_viewport_row();
             if !viewport.is_invalid() {
@@ -609,29 +639,13 @@ impl LayoutNodeArena {
     ) -> bool {
         use planned_style_fact::*;
         debug_assert_eq!(self.data(child).parent.get(), parent);
-        if !parent_is_planned {
-            self.note_child_attached_to_built_parent(parent);
-        }
         let data = self.data(child);
         let kind = data.kind.get();
         // NB: A text neither establishes a containing block nor is positioned.
         if super::super::node_facts::kind_is_text(kind) {
             return false;
         }
-        let (may_establish_positioning_containing_blocks, may_be_absolutely_positioned) =
-            style_facts.map_or((true, true), |facts| {
-                (
-                    facts & MAY_ESTABLISH_POSITIONING_CONTAINING_BLOCKS != 0,
-                    facts & IS_ABSOLUTELY_POSITIONED != 0,
-                )
-            });
-        if may_establish_positioning_containing_blocks
-            || matches!(kind, NodeKind::Viewport | NodeKind::SVGForeignObjectBox)
-            || data.flags.get()
-                & (NodeFlag::EstablishesAbsolutePositionContainingBlock as u32
-                    | NodeFlag::EstablishesFixedPositionContainingBlock as u32)
-                != 0
-        {
+        if style_facts.is_none_or(|facts| planned_row_needs_containing_block_flags(data, facts)) {
             self.derive_containing_block_establishment_flags(child);
         }
 
@@ -643,7 +657,7 @@ impl LayoutNodeArena {
             self.paintable_rows.invalidate_committed_geometry(child.slot_index());
             self.invalidate_committed_geometry_of_ancestors(child);
         }
-        may_be_absolutely_positioned
+        style_facts.is_none_or(|facts| facts & IS_ABSOLUTELY_POSITIONED != 0)
     }
 
     /// Marks the boxes `node`, a row of a planned subtree, escapes if it is absolutely positioned, as attaching it
@@ -754,7 +768,7 @@ impl LayoutNodeArena {
     pub(crate) fn note_child_list_restructured(&mut self, parent: NodeSlotId) {
         self.invalidate_self_and_ancestors(
             parent,
-            AncestorInvalidation::StructuralChange,
+            AncestorInvalidation::StructuralChanges(1),
             AncestorIntrinsicSizes::Reset,
         );
     }

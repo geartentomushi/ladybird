@@ -450,9 +450,9 @@ impl LayoutNodeArena {
         let Some(style) = node_facts::node_style_view(data) else {
             return false;
         };
-        let inset = &style.surround().inset;
-        let inline_uses_static_position = inset.left.is_auto() && inset.right.is_auto();
-        let block_uses_static_position = inset.top.is_auto() && inset.bottom.is_auto();
+        let style = crate::layout::StyleValues::new(style).in_frame(inputs.frame);
+        let inline_uses_static_position = style.inset_left().is_auto() && style.inset_right().is_auto();
+        let block_uses_static_position = style.inset_top().is_auto() && style.inset_bottom().is_auto();
         // NB: The saved inputs hold no static position in an axis the box's insets placed it in. Once it falls back to
         //     its static position there, that has to be computed.
         let (inline_placed_by_insets, block_placed_by_insets) =
@@ -533,6 +533,18 @@ impl LayoutNodeArena {
         }
     }
 
+    /// The child can be laid out or removed on its own only if its containing
+    /// block has a committed padding box. A fragmented inline gets its geometry
+    /// from its line fragments, which the change can affect.
+    fn can_confine_abspos_child_change(&self, parent: NodeSlotId, child: NodeSlotId, inserting: bool) -> bool {
+        let data = self.data(parent);
+        node_facts::kind_is_box(data.kind.get())
+            && !node_facts::node_is_fragmented_inline(data, node_facts::node_style_view(data))
+            && self.paintable_rows().paintable_row_is_populated(parent)
+            && !self.subtree_may_affect_anchor_positioning(child, inserting)
+            && !self.abspos_child_may_affect_text_box_trim(parent, child)
+    }
+
     /// Layout inputs for a new absolutely positioned box, derived from its parent's committed
     /// geometry, when nothing but that geometry and the box's own style places it.
     fn abspos_layout_inputs_confined_to_parent(&self, node: NodeSlotId) -> Option<AbsposLayoutInputs> {
@@ -541,7 +553,7 @@ impl LayoutNodeArena {
         use crate::layout::abspos_inputs::{
             AbsposAxisMode, AbsposContainingBlockInfo, AxisPlacement, StaticPositionRect,
         };
-        use crate::layout::geometry::{LogicalOffset, LogicalRect, LogicalSize};
+        use crate::layout::geometry::{Frame, LogicalOffset, LogicalRect, LogicalSize};
 
         let data = self.data(node);
         if !node_facts::kind_is_box(data.kind.get())
@@ -552,8 +564,7 @@ impl LayoutNodeArena {
         let parent = data.parent.get();
         if parent.is_invalid()
             || !node_facts::has_flag(self.data(parent), NodeFlag::EstablishesAbsolutePositionContainingBlock)
-            || !node_facts::kind_is_box(self.data(parent).kind.get())
-            || self.subtree_may_affect_anchor_positioning(node, true)
+            || !self.can_confine_abspos_child_change(parent, node, true)
         {
             return None;
         }
@@ -598,12 +609,6 @@ impl LayoutNodeArena {
         }
 
         let parent_data = self.data(parent);
-        if !node_facts::kind_is_box(parent_data.kind.get())
-            || !node_facts::has_flag(parent_data, NodeFlag::HasCommittedFragmentLink)
-            || !self.paintable_rows().paintable_row_is_populated(parent)
-        {
-            return None;
-        }
         // A grid container places its absolutely positioned children in grid areas, and a table's
         // own box is not what its cells' children are positioned against.
         let parent_style = node_facts::node_style_view(parent_data);
@@ -627,8 +632,14 @@ impl LayoutNodeArena {
             mode: AbsposAxisMode::InsetFromRect,
             alignment: None,
         };
-        let padding = crate::painting::paintable_geometry::committed_padding(self, parent);
-        let content_size = crate::painting::paintable_geometry::committed_content_size(&self.paintable_rows(), parent);
+        // The committed fragment is in physical coordinates. The partial layout pass
+        // places the child in its containing block's writing mode, just like a full pass.
+        let frame = Frame::of(parent_style?.writing_mode());
+        let sides = self.with_committed_fragment_link(parent, |link| {
+            link.map(|link| link.fragment.sides.in_frame(Frame::PHYSICAL, frame))
+        })?;
+        let padding = sides.padding;
+        let content_size = sides.content_size;
         Some(AbsposLayoutInputs {
             containing_block: parent,
             inline_containing_block: NodeSlotId::INVALID,
@@ -662,19 +673,24 @@ impl LayoutNodeArena {
             resolved_anchor_sizes: Default::default(),
             position_option: Default::default(),
             placed_in_columns: false,
-            frame: crate::layout::geometry::Frame::PHYSICAL,
+            frame,
         })
     }
 
+    /// A static position marker can occupy the first or last line, changing which
+    /// of its siblings receive the trim, even if insets place the box.
+    fn abspos_child_may_affect_text_box_trim(&self, parent: NodeSlotId, child: NodeSlotId) -> bool {
+        self.text_box_trim_sides(parent).is_some()
+            && self
+                .style_view(child)
+                .is_some_and(|style| style.display_before_box_type_transformation().is_inline_outside())
+    }
+
     /// An absolutely positioned child left `parent`, which is its containing block.
-    /// Unless the removed subtree affects anchor positioning, only the cached runs that still
-    /// describe it and the scrollable overflow it contributed to are invalidated.
+    /// Unless the removal affects anchor positioning or line trimming, only the cached runs
+    /// that still describe it and the scrollable overflow it contributed to are invalidated.
     pub(crate) fn note_contained_abspos_child_removal(&mut self, parent: NodeSlotId, child: NodeSlotId) {
-        let parent_data = self.data(parent);
-        if !node_facts::kind_is_box(parent_data.kind.get())
-            || !self.paintable_rows().paintable_row_is_populated(parent)
-            || self.subtree_may_affect_anchor_positioning(child, false)
-        {
+        if !self.can_confine_abspos_child_change(parent, child, false) {
             self.set_needs_layout_update(parent, true);
             return;
         }

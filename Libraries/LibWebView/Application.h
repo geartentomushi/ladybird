@@ -23,6 +23,7 @@
 #include <LibCore/EventLoop.h>
 #include <LibCore/Forward.h>
 #include <LibCore/GeolocationProvider.h>
+#include <LibCore/Handle.h>
 #include <LibCore/Timer.h>
 #include <LibDatabase/Forward.h>
 #include <LibDevTools/DevToolsDelegate.h>
@@ -111,6 +112,15 @@ public:
     static RequestServerOptions const& request_server_options() { return the().m_request_server_options; }
     static WebContentOptions& web_content_options() { return the().m_web_content_options; }
 
+    struct HelperProcessPaths {
+        Vector<ByteString> paths;
+        Optional<int> first_path_fd;
+
+        Optional<int> executable_fd_for(size_t index) const { return index == 0 ? first_path_fd : Optional<int> {}; }
+    };
+    ErrorOr<HelperProcessPaths> helper_process_paths(StringView name) const;
+    void clear_helper_executables_for_testing();
+
     SpellChecker* spell_checker() { return m_spell_checker.ptr(); }
 
     // Going through history, the application can have a reason to keep what was typed to reach a page.
@@ -124,6 +134,8 @@ public:
     static FontService& font_service() { return *the().m_font_service; }
     static FontServiceHost& font_service_host() { return *the().m_font_service_host; }
     static ExtensionRegistry& extension_registry() { return *the().m_extension_registry; }
+    // NB: The registry is gone while the browser exits.
+    static bool has_extension_registry() { return the().m_extension_registry; }
     // Loads the extension in the directory, which must be an absolute path, and starts its background page.
     ErrorOr<NonnullRefPtr<Extension>, String> load_extension(StringView directory);
     // Stops the extension with the ID: its popups and the tabs that show its pages close, without a prompt to unload,
@@ -151,11 +163,18 @@ public:
 
     // Installs the extension in the packed file at the path, which the user picked, once the user accepts the prompt
     // that this has the UI show. Nothing is copied into the profile for good or loaded before then.
-    void begin_extension_install(StringView path);
+    enum class ExtensionInstallSource {
+        File,
+        Installed,
+    };
+    void begin_extension_install(StringView source, ExtensionInstallSource = ExtensionInstallSource::File);
     void answer_extension_install(u64 request_id, bool accepted);
     // Enables, disables or removes an extension that the user installed, which loads or unloads it at once. What cannot
     // take effect at once, as in a browser that does not own the profile, does at the next start, which the UI tells.
     void set_installed_extension_enabled(StringView id, bool enabled);
+    // Lets the extension run in private windows or not, which takes effect as it loads again. The user is shown why it
+    // could not be changed, which this returns too.
+    ErrorOr<void, String> set_extension_private_browsing_allowed(StringView id, bool allowed);
     void remove_installed_extension(StringView id);
 
     // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/permissions/request
@@ -176,6 +195,20 @@ public:
     ErrorOr<void, String> open_extension_popup(ViewImplementation& owner_view, StringView extension_id);
     // The URL of the popup that open_extension_popup() would open, or why it would not.
     ErrorOr<URL::URL, String> extension_popup_url(ViewImplementation const& owner_view, StringView extension_id) const;
+    ErrorOr<void, String> open_extension_sidebar(u64 window_id, Extension const&);
+    ErrorOr<void, String> open_extension_sidebar(u64 window_id, Extension const&, Optional<u64> tab_id);
+    ErrorOr<void, String> close_extension_side_panel(u64 window_id, Extension const&, Optional<u64> tab_id);
+    void refresh_extension_sidebar(u64 window_id, bool tab_changed = false);
+    void refresh_extension_sidebars(StringView extension_id);
+    void extension_sidebar_opened(u64 view_id);
+    bool close_extension_sidebar(u64 window_id, StringView extension_id);
+    void close_extension_sidebar_view(u64 view_id);
+    void close_extension_sidebar_for_tab(u64 window_id, u64 tab_id);
+    void close_extension_sidebars_in_window(u64 window_id);
+    void close_all_extension_sidebars();
+    bool can_toggle_extension_sidebar(Extension const&, Optional<u64> tab_id) const;
+    bool extension_sidebar_is_open(u64 window_id, StringView extension_id) const;
+    bool extension_sidebar_may_show(u64 view_id, URL::URL const&) const;
     void close_extension_popup(u64 owner_view_id);
     void close_all_extension_popups();
     ExtensionPopup* extension_popup_of_tab(u64 owner_view_id);
@@ -249,6 +282,7 @@ public:
     virtual Vector<u64> platform_presentation_drm_format_modifiers() const { return {}; }
 
     virtual OwnPtr<PictureInPictureWindow> create_picture_in_picture_window(WebContentPage& requesting_page, CanonicalTraversable&, Gfx::IntSize video_size);
+    virtual OwnPtr<ExtensionSidebar> create_extension_sidebar(ViewImplementation&, u64 window_id, String extension_id);
     virtual OwnPtr<ExtensionPopup> create_extension_popup(ViewImplementation& owner_view, String extension_id);
     // An extension was loaded.
     virtual void extensions_did_change() { }
@@ -306,6 +340,8 @@ public:
     Optional<UnixDateTime> content_blocker_list_last_updated_at(StringView identifier) const;
 
     static BrowsingSession& default_session() { return *the().m_default_session; }
+    // The private session, while a view or a process keeps it.
+    static RefPtr<BrowsingSession> private_session_if_open() { return the().m_private_session.strong_ref(); }
 
     static NonnullRefPtr<BrowsingSession> session_for_new_view(IsPrivate);
 
@@ -757,6 +793,13 @@ private:
 
     Main::Arguments m_arguments;
     OwnPtr<Core::StatsLog> m_stats_log;
+#if defined(AK_OS_LINUX)
+    struct HelperExecutable {
+        Vector<ByteString> paths;
+        Core::Handle handle;
+    };
+    HashMap<StringView, HelperExecutable> m_helper_executables;
+#endif
     BrowserOptions m_browser_options;
     Optional<Core::Process> m_cpu_profiler_process;
     OwnPtr<Core::File> m_cpu_profiler_control_socket;
@@ -827,6 +870,10 @@ private:
     // The extensions whose background pages wait for start_extension_background_page_for_testing().
     HashTable<String> m_extensions_held_from_start_for_testing;
     // The popup that each tab has open, by the ID of the tab's view.
+    ExtensionSidebar* visible_extension_sidebar(u64 window_id) const;
+    ExtensionSidebar* extension_sidebar_for_scope(u64 window_id, Optional<u64> tab_id) const;
+    HashMap<u64, NonnullOwnPtr<ExtensionSidebar>> m_extension_sidebars;
+    HashMap<u64, String> m_extension_sidebars_to_open_on_activation;
     HashMap<u64, NonnullOwnPtr<ExtensionPopup>> m_extension_popups;
     struct ExtensionPopupStateWaiter {
         String state;

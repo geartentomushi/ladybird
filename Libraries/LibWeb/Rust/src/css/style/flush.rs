@@ -76,9 +76,8 @@ impl StyleEngine {
     fn run_style_update_with_clock(
         &mut self,
         root: StyleNodeID,
-        mut emit: impl FnMut(&[PublishedStyleDeltaRecord]),
         clock: &mut TransactionClock,
-    ) {
+    ) -> Vec<PublishedStyleDeltaRecord> {
         self.reclaim_unreachable_computed_records();
         if let Some(cache) = &mut self.retained.font_resolution {
             cache.forget_mixed_resolutions();
@@ -119,18 +118,15 @@ impl StyleEngine {
         self.own_from_the_start(root);
         let rows = self.install_restyled(root);
         self.release_transaction_and_sweep_atoms(transaction);
-        if !rows.is_empty() {
-            emit(&rows);
-        }
         clock.enter(Counter::TransactionRemainderMicroseconds, &self.retained.counters);
+        rows
     }
-}
 
-impl StyleEngine {
-    pub fn run_style_update(&mut self, root: StyleNodeID, emit: impl FnMut(&[PublishedStyleDeltaRecord])) {
+    pub fn run_style_update(&mut self, root: StyleNodeID) -> Vec<PublishedStyleDeltaRecord> {
         let mut clock = TransactionClock::new();
-        self.run_style_update_with_clock(root, emit, &mut clock);
+        let rows = self.run_style_update_with_clock(root, &mut clock);
         // Include transaction-local destruction.
         clock.finish(&self.retained.counters);
+        rows
     }
 }

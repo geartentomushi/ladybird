@@ -131,7 +131,7 @@ pub(super) fn content_sizes_of_inline_content(
                 run.pass,
                 &parent,
             );
-            context.intrinsic_inline_sizes()
+            context.content_inline_sizes()
         };
         if !facts.lays_out_in_columns() {
             return sizes;

@@ -16,6 +16,8 @@ use libwebcommon_rust::web_extensions::content_script::{ContentScriptMatcher, Co
 use libwebcommon_rust::web_extensions::match_pattern::MatchPattern;
 use serde_json::{Map, Value};
 
+use super::permission_text::is_data_collection_permission;
+
 /// The most bytes that the text of a manifest.json may take. The manifest comes from the extension's directory, so this
 /// bounds the memory and time that reading it takes.
 pub const MAX_MANIFEST_LENGTH: usize = 1024 * 1024;
@@ -93,6 +95,14 @@ pub struct BrowserAction {
     pub browser_style: Option<bool>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SidebarAction {
+    pub default_panel: String,
+    pub default_title: Option<String>,
+    pub default_icon: Option<Icon>,
+    pub open_at_install: bool,
+}
+
 /// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/commands
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Command {
@@ -157,12 +167,24 @@ pub struct OptionsUi {
 pub struct Permissions {
     pub api: Vec<String>,
     pub hosts: Vec<String>,
+    /// The kinds of data that the extension shares with its developer, such as "locationInfo", as the required or the
+    /// optional list of browser_specific_settings.gecko.data_collection_permissions names them.
+    pub data_collection: Vec<String>,
 }
 
 impl Permissions {
     /// Whether the manifest asks for the API permission, such as "storage".
     pub fn has(&self, permission: &str) -> bool {
         self.api.iter().any(|name| name == permission)
+    }
+
+    /// Whether the extension may share the kind of data with its developer.
+    pub fn has_data_collection(&self, kind: &str) -> bool {
+        self.data_collection.iter().any(|name| name == kind)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.api.is_empty() && self.hosts.is_empty() && self.data_collection.is_empty()
     }
 }
 
@@ -471,9 +493,12 @@ pub struct Manifest {
     pub content_security_policy_error: Option<String>,
     // What `content_security_policy()` gives.
     extension_pages_content_security_policy: String,
-    pub sidebar_action: Option<Value>,
+    pub sidebar_action: Option<SidebarAction>,
+    pub side_panel: Option<String>,
     /// The legacy user scripts of Manifest V2.
     pub user_scripts: Option<UserScripts>,
+    /// Whether the manifest's incognito key keeps the user from letting the extension run in private windows.
+    pub incognito_not_allowed: bool,
     /// The keys of the manifest that are not modeled above, as the manifest has them.
     pub other_keys: Map<String, Value>,
     /// What the manifest has that is not used, such as a host permission that is not a valid match pattern.
@@ -506,7 +531,9 @@ const MODELED_KEYS: &[&str] = &[
     "applications",
     "content_security_policy",
     "sidebar_action",
+    "side_panel",
     "user_scripts",
+    "incognito",
 ];
 
 /// Parses the text of a manifest.json into its JSON object, which is to be localized before it is read.
@@ -627,6 +654,32 @@ pub fn localize(value: &mut Value, localize_string: &dyn Fn(&str) -> Option<Stri
 struct Reader<'a> {
     object: &'a Map<String, Value>,
     path: String,
+}
+
+// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/incognito
+fn read_incognito(reader: &Reader, warnings: &mut Vec<String>) -> bool {
+    match reader.value("incognito").map(|value| value.as_str()) {
+        None | Some(Some("spanning")) => false,
+        Some(Some("not_allowed")) => true,
+        // NB: As other browsers do, "split" is not supported and is read as "not_allowed", which mixes no state of
+        //     private windows with that of the others.
+        Some(Some("split")) => {
+            warnings.push(
+                "incognito: \"split\" is not supported, so the extension does not run in private windows".to_owned(),
+            );
+            true
+        }
+        // NB: An extension with any other value loaded before the key was read, so it still does, kept out of private
+        //     windows.
+        Some(_) => {
+            warnings.push(
+                "incognito: Expected \"spanning\", \"split\" or \"not_allowed\", so the extension does not run in \
+                 private windows"
+                    .to_owned(),
+            );
+            true
+        }
+    }
 }
 
 impl<'a> Reader<'a> {
@@ -768,6 +821,8 @@ impl Manifest {
                 .hosts
                 .extend(reader.string_list("optional_host_permissions")?.unwrap_or_default());
         }
+        (permissions.data_collection, optional_permissions.data_collection) =
+            read_data_collection_permissions(&reader, &mut warnings)?;
 
         let mut manifest = Manifest {
             manifest_version,
@@ -791,12 +846,17 @@ impl Manifest {
             content_security_policy: None,
             content_security_policy_error: None,
             extension_pages_content_security_policy: String::new(),
-            sidebar_action: None,
+            sidebar_action: read_sidebar_action(&reader)?,
+            side_panel: reader
+                .object("side_panel")?
+                .map(|panel| panel_path(&panel, "default_path"))
+                .transpose()?,
             user_scripts: if manifest_version >= 3 {
                 None
             } else {
                 read_user_scripts(&reader)?
             },
+            incognito_not_allowed: read_incognito(&reader, &mut warnings),
             other_keys: Map::new(),
             warnings,
         };
@@ -848,13 +908,6 @@ impl Manifest {
         manifest.drop_invalid_host_permissions();
         manifest.check_match_patterns()?;
         manifest.grant_hosts_of_content_scripts();
-
-        if let Some(sidebar_action) = reader.value("sidebar_action") {
-            if !sidebar_action.is_object() {
-                return Err(ManifestError::new("sidebar_action", "Expected an object"));
-            }
-            manifest.sidebar_action = Some(sidebar_action.clone());
-        }
 
         for (key, value) in object {
             if !MODELED_KEYS.contains(&key.as_str()) {
@@ -1074,6 +1127,25 @@ fn read_browser_action(reader: &Reader<'_>, manifest_version: u64) -> Result<Opt
     }))
 }
 
+fn panel_path(reader: &Reader<'_>, key: &str) -> Result<String> {
+    let path = reader.required_string(key)?;
+    super::popup::popup_url_path_of(&path)
+        .map_err(|_| ManifestError::new(reader.key_path(key), "Expected a path inside the extension"))?;
+    Ok(path)
+}
+
+fn read_sidebar_action(reader: &Reader<'_>) -> Result<Option<SidebarAction>> {
+    let Some(action) = reader.object("sidebar_action")? else {
+        return Ok(None);
+    };
+    Ok(Some(SidebarAction {
+        default_panel: panel_path(&action, "default_panel")?,
+        default_title: action.string("default_title")?,
+        default_icon: read_icon(&action, "default_icon")?,
+        open_at_install: action.boolean("open_at_install")?.unwrap_or(true),
+    }))
+}
+
 fn read_commands(reader: &Reader<'_>) -> Result<Vec<Command>> {
     let Some(commands) = reader.object("commands")? else {
         return Ok(Vec::new());
@@ -1207,6 +1279,69 @@ fn read_permissions(reader: &Reader<'_>, key: &str) -> Result<Permissions> {
         }
     }
     Ok(permissions)
+}
+
+/// The most entries of a list of data_collection_permissions that are read. Only twelve kinds are known, and each is kept
+/// once, so this bounds only the work of reading a long list.
+const MAX_DATA_COLLECTION_ENTRIES: usize = 1024;
+
+// The kinds of data that the extension shares with its developer: those that it needs to work, and those that the user
+// may let it share. A kind that is not known is left out with a warning, and "none" says that it needs none.
+// NB: A list of the wrong shape is not used, with a warning, rather than make the manifest invalid, as the key was not
+//     read before.
+// https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/
+fn read_data_collection_permissions(
+    reader: &Reader<'_>,
+    warnings: &mut Vec<String>,
+) -> Result<(Vec<String>, Vec<String>)> {
+    let Some(settings) = reader.object(browser_specific_settings_key(reader))? else {
+        return Ok(Default::default());
+    };
+    let Some(gecko) = settings.object("gecko")? else {
+        return Ok(Default::default());
+    };
+    let lists_path = gecko.key_path("data_collection_permissions");
+    let lists = match gecko.value("data_collection_permissions") {
+        None => return Ok(Default::default()),
+        Some(Value::Object(lists)) => lists,
+        Some(_) => {
+            warnings.push(format!("{lists_path}: Expected an object, so it is not used"));
+            return Ok(Default::default());
+        }
+    };
+    let mut read = |key: &str| -> Vec<String> {
+        let key_path = format!("{lists_path}.{key}");
+        let entries = match lists.get(key) {
+            None => return Vec::new(),
+            Some(Value::Array(entries)) => entries,
+            Some(_) => {
+                warnings.push(format!("{key_path}: Expected an array of strings, so it is not used"));
+                return Vec::new();
+            }
+        };
+        if entries.len() > MAX_DATA_COLLECTION_ENTRIES {
+            warnings.push(format!(
+                "{key_path}: Only the first {MAX_DATA_COLLECTION_ENTRIES} entries are used"
+            ));
+        }
+        let mut kinds: Vec<String> = Vec::new();
+        for (index, entry) in entries.iter().take(MAX_DATA_COLLECTION_ENTRIES).enumerate() {
+            let Value::String(kind) = entry else {
+                warnings.push(format!("{key_path}[{index}]: Expected a string, so it is not used"));
+                continue;
+            };
+            if key == "required" && kind == "none" {
+                continue;
+            }
+            if !is_data_collection_permission(kind, key == "optional") {
+                warnings.push(format!("{key_path}: \"{kind}\" is not used"));
+            } else if !kinds.contains(kind) {
+                kinds.push(kind.clone());
+            }
+        }
+        kinds
+    };
+    Ok((read("required"), read("optional")))
 }
 
 fn read_web_accessible_resources(
@@ -1413,6 +1548,24 @@ mod tests {
         )
         .unwrap();
         assert_eq!(declared_id(&object).unwrap().as_deref(), Some("a@example.com"));
+    }
+
+    #[test]
+    fn incognito_says_whether_the_extension_may_run_in_private_windows() {
+        let with =
+            |value: &str| format!(r#"{{ "manifest_version": 2, "name": "T", "version": "1", "incognito": {value} }}"#);
+        let manifest = parse(r#"{ "manifest_version": 2, "name": "T", "version": "1" }"#).unwrap();
+        assert!(!manifest.incognito_not_allowed);
+        assert!(!parse(&with(r#""spanning""#)).unwrap().incognito_not_allowed);
+        assert!(parse(&with(r#""not_allowed""#)).unwrap().incognito_not_allowed);
+        let split = parse(&with(r#""split""#)).unwrap();
+        assert!(split.incognito_not_allowed);
+        assert_eq!(split.warnings.len(), 1);
+        for other in [r#""sometimes""#, "true"] {
+            let manifest = parse(&with(other)).unwrap();
+            assert!(manifest.incognito_not_allowed);
+            assert_eq!(manifest.warnings.len(), 1);
+        }
     }
 
     #[test]
@@ -1821,6 +1974,61 @@ mod tests {
         let mut unrecorded = manifest;
         unrecorded.keep_approved_hosts(None);
         assert_eq!(unrecorded.permissions.hosts, ["https://example.com/*"]);
+    }
+
+    #[test]
+    fn side_panel_requires_a_local_default_path() {
+        for panel in [r#"{}"#, r#"{ "default_path": "//example.org/panel" }"#] {
+            let error = manifest_v3(&format!(r#""side_panel": {panel}"#)).unwrap_err();
+            assert_eq!(error.key, "side_panel.default_path");
+        }
+    }
+
+    #[test]
+    fn sidebar_action_defaults() {
+        let sidebar = manifest_v3(r#""sidebar_action": { "default_panel": "panel.html" }"#)
+            .unwrap()
+            .sidebar_action
+            .unwrap();
+        assert_eq!(sidebar.default_panel, "panel.html");
+        assert!(sidebar.open_at_install);
+        assert_eq!(sidebar.default_title, None);
+        assert_eq!(sidebar.default_icon, None);
+
+        let sidebar = parse(
+            r#"{
+            "manifest_version": 2, "name": "T", "version": "1",
+            "sidebar_action": {
+                "default_panel": "/panel.html?view=reading",
+                "default_title": "Reading list",
+                "default_icon": { "32": "icon.png" },
+                "open_at_install": false
+            }
+        }"#,
+        )
+        .unwrap()
+        .sidebar_action
+        .unwrap();
+        assert_eq!(
+            sidebar.default_icon,
+            Some(Icon::Sizes(vec![(32, "icon.png".to_owned())]))
+        );
+        assert_eq!(sidebar.default_title.as_deref(), Some("Reading list"));
+        assert!(!sidebar.open_at_install);
+    }
+
+    #[test]
+    fn sidebar_action_requires_a_panel_of_the_extension() {
+        for (action, key) in [
+            (r#"{}"#, "default_panel"),
+            (r#"{ "default_panel": "https://example.org/" }"#, "default_panel"),
+            (r#"{ "default_panel": "a", "default_title": false }"#, "default_title"),
+            (r#"{ "default_panel": "a", "default_icon": [] }"#, "default_icon"),
+            (r#"{ "default_panel": "a", "open_at_install": 1 }"#, "open_at_install"),
+        ] {
+            let error = manifest_v3(&format!(r#""sidebar_action": {action}"#)).unwrap_err();
+            assert_eq!(error.key, format!("sidebar_action.{key}"));
+        }
     }
 
     #[test]
@@ -2314,5 +2522,77 @@ mod tests {
         assert!(localize(&mut Value::Object(object.clone()), &|_| Some("short".to_owned())).is_ok());
         // A string that is too long by itself.
         assert!(localize(&mut Value::Object(object), &|_| None).is_err());
+    }
+
+    #[test]
+    fn data_collection_permissions_are_read_from_the_gecko_settings() {
+        let manifest = parse(
+            r#"{ "manifest_version": 2, "name": "T", "version": "1", "browser_specific_settings": { "gecko": {
+                "data_collection_permissions": {
+                    "required": ["none", "locationInfo", "technicalAndInteraction", "locationInfo"],
+                    "optional": ["technicalAndInteraction", "searchTerms", "somethingNew"] } } } }"#,
+        )
+        .unwrap();
+        assert_eq!(manifest.permissions.data_collection, ["locationInfo"]);
+        assert_eq!(
+            manifest.optional_permissions.data_collection,
+            ["technicalAndInteraction", "searchTerms"]
+        );
+        assert_eq!(
+            manifest.warnings,
+            [
+                "browser_specific_settings.gecko.data_collection_permissions.required: \"technicalAndInteraction\" is \
+                 not used",
+                "browser_specific_settings.gecko.data_collection_permissions.optional: \"somethingNew\" is not used",
+            ]
+        );
+        let none = parse(
+            r#"{ "manifest_version": 2, "name": "T", "version": "1",
+                "applications": { "gecko": { "data_collection_permissions": { "required": ["none"] } } } }"#,
+        )
+        .unwrap();
+        assert!(none.permissions.is_empty() && none.optional_permissions.is_empty());
+    }
+
+    #[test]
+    fn data_collection_permissions_of_the_wrong_shape_are_not_used() {
+        let lists_of = |lists: &str| {
+            parse(&format!(
+                r#"{{ "manifest_version": 3, "name": "T", "version": "1", "browser_specific_settings": {{ "gecko": {{
+                    "data_collection_permissions": {lists} }} }} }}"#
+            ))
+            .unwrap()
+        };
+        let long = format!(
+            r#"{{ "optional": ["{}"] }}"#,
+            vec!["searchTerms"; MAX_DATA_COLLECTION_ENTRIES + 1].join(r#"", ""#)
+        );
+        let manifest = lists_of(&long);
+        assert_eq!(manifest.optional_permissions.data_collection, ["searchTerms"]);
+        assert_eq!(
+            manifest.warnings,
+            [format!(
+                "browser_specific_settings.gecko.data_collection_permissions.optional: Only the first \
+                 {MAX_DATA_COLLECTION_ENTRIES} entries are used"
+            )]
+        );
+        let manifest = lists_of(r#"{ "required": "locationInfo", "optional": [1, "searchTerms"] }"#);
+        assert!(manifest.permissions.data_collection.is_empty());
+        assert_eq!(manifest.optional_permissions.data_collection, ["searchTerms"]);
+        assert_eq!(
+            manifest.warnings,
+            [
+                "browser_specific_settings.gecko.data_collection_permissions.required: Expected an array of strings, \
+                 so it is not used",
+                "browser_specific_settings.gecko.data_collection_permissions.optional[0]: Expected a string, so it is \
+                 not used",
+            ]
+        );
+        let manifest = lists_of(r#"["locationInfo"]"#);
+        assert!(manifest.permissions.is_empty());
+        assert_eq!(
+            manifest.warnings,
+            ["browser_specific_settings.gecko.data_collection_permissions: Expected an object, so it is not used"]
+        );
     }
 }

@@ -21,6 +21,7 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/ChromeLayout.h>
 #include <UI/Qt/ChromeStyle.h>
+#include <UI/Qt/ExtensionSidePanel.h>
 #if defined(USE_DIRECTX)
 #    include <UI/Qt/FloatingSurfaceLayer.h>
 #endif
@@ -3596,6 +3597,7 @@ TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
     recreate_icons();
 
     m_tab_bar_row = new QWidget(this);
+    m_tab_bar_row->setProperty(MOVES_WINDOW_ON_PRESS_PROPERTY, true);
     m_tab_bar_row->setObjectName("LadybirdTabStrip");
     m_tab_bar_row->setAcceptDrops(true);
     m_tab_bar_row_layout = new QHBoxLayout(m_tab_bar_row);
@@ -3613,6 +3615,7 @@ TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
     m_vertical_tabs_content->installEventFilter(this);
 
     m_vertical_tab_bar_column = new QWidget(this);
+    m_vertical_tab_bar_column->setProperty(MOVES_WINDOW_ON_PRESS_PROPERTY, true);
     m_vertical_tab_bar_column->setObjectName("LadybirdVerticalTabBar");
     m_vertical_tab_bar_column->setAcceptDrops(true);
 #if defined(AK_OS_MACOS)
@@ -5578,8 +5581,32 @@ void TabWidget::add_page_to_page_column()
     m_page_column_layout->addWidget(m_notification_bar_column);
     if (!m_bookmarks_bar->shows_over_page())
         m_page_column_layout->addWidget(m_bookmarks_bar);
-    m_page_column_layout->addWidget(m_stacked_widget, 1);
+    m_page_row = new QHBoxLayout;
+    m_page_row->setSpacing(0);
+    m_page_column_layout->addLayout(m_page_row, 1);
+    m_page_row->addWidget(m_stacked_widget, 1);
+    if (m_extension_side_panel)
+        m_page_row->addWidget(m_extension_side_panel);
     m_page_column_layout->addWidget(&m_toolbar->performance_monitor_row());
+}
+
+void TabWidget::set_extension_side_panel(ExtensionSidePanel* panel)
+{
+    if (m_extension_side_panel == panel)
+        return;
+    if (m_extension_side_panel) {
+        m_page_row->removeWidget(m_extension_side_panel);
+        m_extension_side_panel->hide();
+    }
+    m_extension_side_panel = panel;
+#ifdef LADYBIRD_QT_USE_WIN32_PAGE_WINDOW
+    m_page_host->set_clip_page_window_to_widget(panel != nullptr);
+#endif
+    if (panel) {
+        m_page_row->addWidget(panel);
+        panel->show();
+    }
+    m_page_column_layout->activate();
 }
 
 void TabWidget::update_bookmarks_bar_visibility()
@@ -5590,7 +5617,7 @@ void TabWidget::update_bookmarks_bar_visibility()
     if (m_bookmarks_bar->shows_over_page() && index != -1)
         m_page_column_layout->removeWidget(m_bookmarks_bar);
     else if (!m_bookmarks_bar->shows_over_page() && index == -1)
-        m_page_column_layout->insertWidget(m_page_column_layout->indexOf(m_stacked_widget), m_bookmarks_bar);
+        m_page_column_layout->insertWidget(m_page_column_layout->indexOf(m_page_row), m_bookmarks_bar);
 
     m_bookmarks_bar->update_geometry();
 }

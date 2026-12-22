@@ -25,9 +25,10 @@ use super::slots::assign_slots_after_unlinking;
 use super::steps::after_removal_unlink_does_nothing;
 use super::steps::character_data_removing_steps_do_nothing;
 use super::steps::removing_steps_do_nothing;
+use super::steps::try_finish_descendant_removing_steps;
 use super::traversal::run_node_iterator_pre_remove_steps;
 use super::tree::for_each_shadow_including_descendant;
-use super::tree::for_each_shadow_including_inclusive_descendant;
+use super::tree::shadow_including_inclusive_descendants;
 use super::tree_version::bump_dom_tree_version;
 use super::tree_version::dom_tree_version;
 use crate::html::custom_element_reactions::enqueue_a_custom_element_callback_reaction;
@@ -287,13 +288,13 @@ fn run_removing_steps_for_subtree(
     //     steps run, since those can ask about nodes that come later in the subtree.
     if parent_root.is_connected() {
         let (old_root, root) = (parent_root.pointer(), node.pointer());
-        for_each_shadow_including_inclusive_descendant(node, &mut |inclusive_descendant| {
+        for inclusive_descendant in shadow_including_inclusive_descendants(node) {
             // NB: The nodes below node take node as their root here where unlinking left them their old one, see
             //     unlink_and_assign_slots().
             links::settle_root(inclusive_descendant, old_root, root);
             inclusive_descendant.core().set_is_connected(false);
             id_map::element_disconnected(main_thread, inclusive_descendant, parent_root);
-        });
+        }
     }
     if steps_may_do_something(node) {
         hooks::run_removing_steps(
@@ -314,7 +315,8 @@ fn run_removing_steps_for_subtree(
     //        with descendant, callback name "disconnectedCallback", and « ».
     //     2. Run the removing steps with descendant, false, and parent.
     for_each_shadow_including_descendant(node, &mut |descendant| {
-        if !steps_may_do_something(descendant) {
+        if !steps_may_do_something(descendant) || try_finish_descendant_removing_steps(main_thread, descendant, parent)
+        {
             return;
         }
         hooks::run_removing_steps(

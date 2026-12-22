@@ -569,6 +569,14 @@ enum ResetInput {
 ///       hears of a connected element, and updating the shadow tree, which in these states only updates the
 ///       decorations and the date and time fields.
 pub(crate) fn reset_algorithm_of_new_input(main_thread: &mut MainThread<'_>, input: NodeRef) {
+    // OPTIMIZATION: Without either attribute a new Text or Checkbox input already has its reset value, checkedness
+    //               and flags. Neither state changes the empty string on sanitization.
+    if !as_element(main_thread, input)
+        .core()
+        .may_have_value_or_checked_attribute()
+    {
+        return;
+    }
     reset_algorithm_of(main_thread, input, ResetInput::New);
 }
 

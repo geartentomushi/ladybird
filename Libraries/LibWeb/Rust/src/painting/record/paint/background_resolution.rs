@@ -673,11 +673,11 @@ fn computed_mask_layers(
     let image_items = items(&mask.mask_image);
     let clip_items = items(&mask.mask_clip);
     let composite_items = items(&mask.mask_composite);
-    let mode_items = items(&mask.mask_mode);
     let origin_items = items(&mask.mask_origin);
     let position_items = items(&mask.mask_position);
     let repeat_items = items(&mask.mask_repeat);
     let size_items = items(&mask.mask_size);
+    let mode_items = items(&mask.mask_mode);
 
     let mut layers = Vec::with_capacity(image_items.len());
     for (index, image_item) in image_items.iter().enumerate() {

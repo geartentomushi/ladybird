@@ -70,6 +70,10 @@ pub(crate) enum ErrorCode {
     JavascriptError,
     InvalidArgument,
     NoSuchHandle,
+    NoSuchFrame,
+    UnknownError,
+    UnsupportedOperation,
+    InvalidSelector,
 }
 
 /// The kinds of WebDriver::JSONNode, in Libraries/LibWeb/WebDriver/JSON.cpp.

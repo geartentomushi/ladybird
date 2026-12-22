@@ -2709,6 +2709,22 @@ fn generate_node_classes(manifest_dir: &Path, out_dir: &Path) -> Result<(), Box<
         writeln!(rust, "    pub const {}: Self = Self({});", class.name, id(index))?;
     }
     rust.push_str("}\n\n");
+    rust.push_str("pub mod node_classes {\n    use super::{NodeClass, NodeClassId, NodeSubclass};\n\n");
+    for class in &classes {
+        writeln!(rust, "    /// {}::{}", class.namespace, class.name)?;
+        writeln!(rust, "    pub enum {} {{}}", class.name)?;
+        writeln!(rust, "    impl NodeClass for {} {{", class.name)?;
+        writeln!(
+            rust,
+            "        const ID: NodeClassId = NodeClassId::{};\n    }}",
+            class.name
+        )?;
+        if let Some(parent) = class.parent {
+            writeln!(rust, "    impl NodeSubclass for {} {{", class.name)?;
+            writeln!(rust, "        type Parent = {};\n    }}", classes[parent].name)?;
+        }
+    }
+    rust.push_str("}\n\n");
     writeln!(rust, "/// The number of class ids, the id of no class included.")?;
     writeln!(rust, "pub const NODE_CLASS_ID_COUNT: usize = {count};\n")?;
     rust.push_str(
@@ -2922,14 +2938,11 @@ fn generate_element_shells(classes: &[NodeClass], out_dir: &Path) -> Result<(), 
 fn main() -> Result<(), Box<dyn Error>> {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
-    generate(&manifest_dir, &out_dir)
+    println!("cargo:rerun-if-changed=build.rs");
+    generate_rust_sources(&manifest_dir, &out_dir)
 }
 
-pub fn generate(manifest_dir: &Path, out_dir: &Path) -> Result<(), Box<dyn Error>> {
-    for input in ["build.rs", "cbindgen.toml", "src"] {
-        rerun_if_changed_recursively(&manifest_dir.join(input));
-    }
-
+fn generate_rust_sources(manifest_dir: &Path, out_dir: &Path) -> Result<(), Box<dyn Error>> {
     generate_selector_pseudo_types(manifest_dir, out_dir)?;
     generate_property_metadata(manifest_dir, out_dir)?;
     generate_descriptor_metadata(manifest_dir, out_dir)?;
@@ -2941,7 +2954,18 @@ pub fn generate(manifest_dir: &Path, out_dir: &Path) -> Result<(), Box<dyn Error
     generate_keywords(manifest_dir, out_dir)?;
     generate_css_enums(manifest_dir, out_dir)?;
     generate_transform_functions(manifest_dir, out_dir)?;
-    generate_node_classes(manifest_dir, out_dir)?;
+    generate_node_classes(manifest_dir, out_dir)
+}
+
+/// Generates the headers that C++ includes to call the crate.
+#[allow(dead_code, reason = "only the build script of ffi_headers generates the headers")]
+pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), Box<dyn Error>> {
+    for input in ["build.rs", "cbindgen.toml", "src"] {
+        rerun_if_changed_recursively(&manifest_dir.join(input));
+    }
+
+    // cbindgen reads some of the generated sources too.
+    generate_rust_sources(manifest_dir, out_dir)?;
 
     let base_config = cbindgen::Config::from_file(manifest_dir.join("cbindgen.toml"))?;
 
@@ -3062,7 +3086,6 @@ pub fn generate(manifest_dir: &Path, out_dir: &Path) -> Result<(), Box<dyn Error
         "DocumentLoadingFlag".to_string(),
         "ElementCore".to_string(),
         "AttrCore".to_string(),
-        "NamedNodeMapCore".to_string(),
         "EventTargetCore".to_string(),
         "WrappablePrefix".to_string(),
         "EventTargetPrefix".to_string(),
@@ -3358,6 +3381,7 @@ pub fn generate(manifest_dir: &Path, out_dir: &Path) -> Result<(), Box<dyn Error
             manifest_dir.join("src/html/text_control_editing.rs"),
             manifest_dir.join("src/html/date_time_fields.rs"),
             manifest_dir.join("src/html/title.rs"),
+            manifest_dir.join("src/translation.rs"),
             manifest_dir.join("src/mathml/mod.rs"),
             manifest_dir.join("src/selection/caret_navigation.rs"),
             manifest_dir.join("src/selection/modifier.rs"),
@@ -3517,6 +3541,7 @@ pub fn generate(manifest_dir: &Path, out_dir: &Path) -> Result<(), Box<dyn Error
         "FfiMediaEnvironment".to_string(),
         "FfiMediaFeatureValue".to_string(),
         "FfiMediaFeatureValueKind".to_string(),
+        "FfiSteadyViewport".to_string(),
         "ParseContext".to_string(),
     ];
     // A tree scope's counter styles are queued on the document host, which the layout header declares.

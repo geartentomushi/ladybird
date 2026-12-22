@@ -37,6 +37,7 @@ add_library(ladybird_impl STATIC
     EventLoopImplementationQtEventTarget.cpp
     ExtensionInstall.cpp
     ExtensionPopover.cpp
+    ExtensionSidePanel.cpp
     ExtensionWindow.cpp
     FeedbackPopover.cpp
     FindInPageWidget.cpp
@@ -230,6 +231,9 @@ if (APPLE)
             set(ladybird_swift_architecture "${CMAKE_OSX_ARCHITECTURES}")
         endif()
         set(CMAKE_Swift_COMPILER_TARGET "${ladybird_swift_architecture}-apple-macosx${CMAKE_OSX_DEPLOYMENT_TARGET}")
+        if (POLICY CMP0157)
+            cmake_policy(SET CMP0157 NEW)
+        endif()
         enable_language(Swift)
         # NB: Whatever links the library keeps linking as C++, so it keeps the link options that only apply to C and C++
         #     links.
@@ -302,7 +306,7 @@ if (HAS_DIRECTX)
 endif()
 
 if (WIN32)
-    target_sources(ladybird_impl PRIVATE DefaultBrowserWindows.cpp SpellCheckerWindows.cpp)
+    target_sources(ladybird_impl PRIVATE DefaultBrowserWindows.cpp SpellCheckerWindows.cpp TouchpadGesturesWindows.cpp)
     target_link_libraries(ladybird_impl PRIVATE dwmapi shlwapi)
 endif()
 

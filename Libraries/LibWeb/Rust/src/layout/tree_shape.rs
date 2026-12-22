@@ -181,6 +181,16 @@ impl<'a> ShapeWriter<'a> {
         self.writes.note_chunk_written(self.chunk_index);
     }
 
+    /// Disconnect a row in a subtree whose every row is being freed.
+    pub(crate) fn clear_tree_links(&mut self) {
+        self.mark();
+        self.data.parent.set(NodeSlotId::INVALID);
+        self.data.first_child.set(NodeSlotId::INVALID);
+        self.data.last_child.set(NodeSlotId::INVALID);
+        self.data.previous_sibling.set(NodeSlotId::INVALID);
+        self.data.next_sibling.set(NodeSlotId::INVALID);
+    }
+
     pub(crate) fn set_parent(&mut self, parent: NodeSlotId) {
         self.write(|data| &mut data.parent, parent);
     }
@@ -230,7 +240,10 @@ impl<'a> ShapeWriter<'a> {
     }
 
     pub(crate) fn set_style(&mut self, style: Option<LayoutStyleRef>) {
-        self.write(|data| &mut data.style, style);
+        if self.data.style.get() != style {
+            self.mark();
+            self.data.set_style(style);
+        }
     }
 
     /// Installing a style record also writes the record ID alongside the row.
@@ -238,7 +251,7 @@ impl<'a> ShapeWriter<'a> {
     pub(crate) fn install_style_record(&mut self, style: Option<LayoutStyleRef>) {
         self.mark_row();
         self.writes.note_style();
-        self.data.style.set(style);
+        self.data.set_style(style);
     }
 }
 
@@ -449,12 +462,13 @@ mod tests {
 
     #[test]
     fn only_a_write_of_what_a_row_is_counts_as_an_identity_write() {
+        let defaults = crate::css::computed_values::DefaultGroups::default();
         let mut chunk = Box::<Chunk>::default();
         let mut writes = ShapeWrites::default();
         writes.add_chunk(0);
         let mut shape = chunk.write_shape(0, 3, &mut writes);
         shape.set_parent(NodeSlotId::new(1, 1));
-        shape.set_style(Some(LayoutStyleRef::dangling()));
+        shape.set_style(Some(LayoutStyleRef::of_groups(defaults.groups())));
         shape.set_flags(NodeFlag::HasStyle as u32);
         shape.mark();
         assert_eq!((writes.all(), writes.identity()), (4, 0));

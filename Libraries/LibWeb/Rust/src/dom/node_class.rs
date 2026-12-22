@@ -29,6 +29,14 @@ super::trace::fields_without_cells!(NodeClassId);
 #[repr(transparent)]
 pub struct NodeClassId(u16);
 
+pub trait NodeClass {
+    const ID: NodeClassId;
+}
+
+pub trait NodeSubclass: NodeClass {
+    type Parent: NodeClass;
+}
+
 include!(concat!(env!("OUT_DIR"), "/node_classes_generated.rs"));
 
 #[allow(non_upper_case_globals, reason = "the ids are named as the C++ classes are")]
@@ -162,11 +170,12 @@ unsafe extern "C" {
     safe static ladybird_dom_node_class_steps: [u16; NODE_CLASS_ID_COUNT];
 }
 
-/// The unit tests take an input element to have the steps it has in C++, and every other class to have none.
+/// The unit tests model the steps of an input element and the insertion steps of a select element.
 #[cfg(test)]
 #[allow(non_upper_case_globals, reason = "the table is named as in C++")]
 static ladybird_dom_node_class_steps: [u16; NODE_CLASS_ID_COUNT] = {
     let mut steps = [0; NODE_CLASS_ID_COUNT];
+    steps[NodeClassId::HTMLSelectElement.index()] = NODE_CLASS_HAS_INSERTION_STEPS;
     steps[NodeClassId::HTMLInputElement.index()] = NODE_CLASS_HAS_INSERTION_STEPS
         | NODE_CLASS_HAS_REMOVING_STEPS
         | NODE_CLASS_HAS_MOVING_STEPS

@@ -58,7 +58,9 @@ public:
     void close_for_other_window();
 
 protected:
-    explicit Popover(QWidget* parent, Qt::WindowType = Qt::Popup);
+    explicit Popover(QWidget* parent);
+
+    void set_leaves_input_to_window(bool);
 
     // The user did not close the popover, so one that waits for an answer can come back with its window.
     virtual void will_close_for_other_window() { }
@@ -77,6 +79,9 @@ protected:
 
 private:
     void place_arrow();
+#if defined(AK_OS_LINUX)
+    void keep_card_in_place_on_wayland();
+#endif
 
     QFrame* m_card { nullptr };
     Optional<QPoint> m_anchor_point;
@@ -200,7 +205,7 @@ int room_for_popover_above(Popover const&, QWidget const& anchor);
 // The screen that a popover below or above the anchor is kept on, if any.
 QScreen* screen_for_popover_below(QWidget const& anchor, Optional<QRect> anchor_rect = {});
 QScreen* screen_for_popover_above(QWidget const& anchor, Optional<QRect> anchor_rect = {});
-void cast_popover_shadow(QWidget&);
+void cast_popover_shadow(QWidget&, qreal blur_radius = 36, qreal offset = 14);
 
 // A surface that is a native view of its own, floating over the page, cannot draw a shadow outside itself. This gives it
 // the popovers' shadow, cast by a native view behind it that follows it around and lets the mouse through.
