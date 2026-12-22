@@ -446,14 +446,11 @@ impl super::StyleEngine {
                 .ok_or(NeedsHost)?
             {
                 Some(current_key) => {
-                    composed.push(anim::SampledAnimationEffect::new(
-                        timing.accumulated_iterations(effect.keyframe_set.as_deref(), samples),
-                        effect.description().clone(),
+                    composed.push(anim::SampledAnimationEffect {
+                        accumulated_iterations: timing.accumulated_iterations(effect.keyframe_set.as_deref(), samples),
+                        description: effect.description().clone(),
                         current_key,
-                        timing,
-                        samples,
-                        crate::animations::timing::EndpointInclusiveActiveInterval::No,
-                    ));
+                    });
                     composed_properties.extend(properties);
                 }
                 None => ended_properties.extend(properties),

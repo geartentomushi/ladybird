@@ -1111,7 +1111,6 @@ impl RowTransitions {
                             accumulated_iterations: 0.0,
                             description: transition.description.clone(),
                             current_key,
-                            motion_path_repeat_index: 0.0,
                         });
                     }
                 }
@@ -1267,7 +1266,6 @@ impl FreshTransitionSample {
                 accumulated_iterations: 0.0,
                 description: effect.description().clone(),
                 current_key: effect.key()?,
-                motion_path_repeat_index: 0.0,
             });
         }
         if composed.is_empty() {
@@ -1779,7 +1777,6 @@ impl HoverTransitions {
                 accumulated_iterations: 0.0,
                 description: effect.description().clone(),
                 current_key,
-                motion_path_repeat_index: 0.0,
             });
         }
         let after = engine.host_record(self.after).ok_or(NeedsHost)?.clone();

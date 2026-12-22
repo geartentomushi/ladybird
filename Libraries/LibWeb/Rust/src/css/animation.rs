@@ -328,30 +328,6 @@ pub(crate) struct SampledAnimationEffect {
     pub(crate) accumulated_iterations: f64,
     pub(crate) description: std::sync::Arc<crate::css::style::effect_descriptions::EffectDescription>,
     pub(crate) current_key: f64,
-    pub(crate) motion_path_repeat_index: f64,
-}
-
-impl SampledAnimationEffect {
-    pub(crate) fn new(
-        accumulated_iterations: f64,
-        description: std::sync::Arc<crate::css::style::effect_descriptions::EffectDescription>,
-        current_key: f64,
-        timing: &crate::animations::snapshot::CompactEffectTiming,
-        samples: crate::css::style::animations::AnimationTimelineSamples<'_>,
-        endpoint_inclusive: crate::animations::timing::EndpointInclusiveActiveInterval,
-    ) -> Self {
-        let motion_path_repeat_index = if description.accumulates_motion_path_translation {
-            timing.current_iteration_at(samples, endpoint_inclusive).unwrap_or(0.0)
-        } else {
-            0.0
-        };
-        Self {
-            accumulated_iterations,
-            description,
-            current_key,
-            motion_path_repeat_index,
-        }
-    }
 }
 
 impl SampledAnimationEffect {
@@ -3626,16 +3602,6 @@ fn composite_translate(
             matrix_values: crate::css::style_value::RetainedStyleValueDataList::from_retained_values(Vec::new()),
         },
     )))
-}
-
-fn accumulate_motion_path_translation(
-    value: &StyleValueData,
-    endpoint: &StyleValueData,
-    repeat_index: f64,
-) -> Option<RetainedStyleValueData> {
-    let zero = RetainedStyleValueData::shared_keyword(crate::css::css_enums::keyword::NONE);
-    let offset = interpolate_translate(zero.data(), endpoint, repeat_index).into_value()?;
-    composite_translate(value, offset.data(), FfiCompositeOperation::Add).map(RetainedStyleValueData::from_owned)
 }
 
 fn composite_individual_transform(
@@ -10391,19 +10357,6 @@ pub(crate) fn evaluate_prepared_animations(
             continue;
         }
         if let Some(value) = result.value {
-            let repeat_index = sampled[plan.effect_index].motion_path_repeat_index;
-            let value = if input.property_id == crate::css::property_metadata::property_id::TRANSLATE
-                && repeat_index.is_finite()
-                && repeat_index > 0.0
-            {
-                keyframes
-                    .last()
-                    .and_then(|keyframe| keyframe.value.optional_data())
-                    .and_then(|endpoint| accumulate_motion_path_translation(value.data(), endpoint, repeat_index))
-                    .unwrap_or(value)
-            } else {
-                value
-            };
             previous_values.push((input.property_id, input.custom_name_id, value.clone()));
             let value = snap_animated_border_width(input.property_id, value, *device_pixels_per_css_pixel);
             overlay.set_owned(input.property_id, value, false, input.result_of_transition);

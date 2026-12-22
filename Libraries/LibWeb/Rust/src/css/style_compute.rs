@@ -6493,7 +6493,6 @@ unsafe fn create_document_style_record(
             position: keyword::STATIC,
             float_value: keyword::NONE,
             is_br_element: false,
-            is_legend_element: false,
             is_document_element: false,
             is_mathml_element: false,
             is_mathml_mtable: false,
@@ -7397,16 +7396,13 @@ pub unsafe extern "C" fn rust_sample_animation_effects_for_commit_styles(
             } else {
                 effect.timing.endpoint_inclusive_key(easing)
             }?;
-            Some(crate::css::animation::SampledAnimationEffect::new(
-                effect
+            Some(crate::css::animation::SampledAnimationEffect {
+                accumulated_iterations: effect
                     .timing
                     .accumulated_iterations(effect.description.keyframe_set.as_deref(), Default::default()),
-                effect.description.clone(),
+                description: effect.description.clone(),
                 current_key,
-                &effect.timing,
-                Default::default(),
-                crate::animations::timing::EndpointInclusiveActiveInterval::Yes,
-            ))
+            })
         })
         .collect();
     // SAFETY: Guaranteed by the caller.
@@ -7653,16 +7649,13 @@ fn host_sampled_effects(input: &AnimationSampleInput, engine: &mut crate::css::s
             if !described || effect.description.keyframes().len() < 2 {
                 return None;
             }
-            Some(crate::css::animation::SampledAnimationEffect::new(
-                effect
+            Some(crate::css::animation::SampledAnimationEffect {
+                accumulated_iterations: effect
                     .timing
                     .accumulated_iterations(effect.description.keyframe_set.as_deref(), Default::default()),
-                effect.description.clone(),
-                key?,
-                &effect.timing,
-                Default::default(),
-                crate::animations::timing::EndpointInclusiveActiveInterval::No,
-            ))
+                description: effect.description.clone(),
+                current_key: key?,
+            })
         })
         .collect()
 }

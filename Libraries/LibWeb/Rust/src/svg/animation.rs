@@ -1036,12 +1036,6 @@ fn update_animation(main_thread: &mut MainThread<'_>, element: NodeRef) {
     {
         let mut record = effect.borrow_mut();
         record.set_specified_timing(timing);
-        record.set_accumulates_motion_path_translation(
-            element.class_id() == NodeClassId::SVGAnimateMotionElement
-                && attribute_is(main_thread, element, "accumulate", "sum")
-                && (state.referenced_motion_path_vertices.borrow().is_some()
-                    || attribute_value(main_thread, element, "path").is_some()),
-        );
         if let Some((easing, serialization)) = timing_function.map(|timing_function| timing_function.into_parts()) {
             record.set_timing_function(
                 CompactEasing::of(easing),
