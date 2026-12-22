@@ -655,7 +655,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
         for placement in placements {
             // https://drafts.csswg.org/css-transforms-1/#transform-function-lists
             // NB: With markerUnits="strokeWidth", a zero stroke-width makes the placement transform non-invertible.
-            if crate::painting::paintable_geometry::absolute_rect(self.source, placement.marker).is_empty()
+            if crate::painting::paintable_geometry::svg_marker_viewport(self.source, placement.marker).is_empty()
                 || placement.viewport_to_host.determinant() == 0.0
             {
                 continue;
@@ -683,27 +683,25 @@ impl<O: Observer> PaintRecorder<'_, O> {
         }
 
         let clip_depth = self.recorder.ambient_inline_clip_depth();
+        // NB: The clip keeps the marker viewport's fractional size, so a tiny viewport scaled up by the stroke width
+        //     still clips where it should.
         let viewport_clip =
-            crate::painting::visual_context::node_values::overflow_clip_rect(self.source, marker).map(|rect| {
-                let rect = FloatRect::new(
-                    rect.x.to_float() * device_scale,
-                    rect.y.to_float() * device_scale,
-                    rect.width.to_float() * device_scale,
-                    rect.height.to_float() * device_scale,
-                );
-                // The viewport turns with the marker, and its edges need antialiasing like any other clip path.
-                self.recorder
-                    .push_ambient_inline_clips(&[PendingInlineClip::intersecting_path(
-                        &transformed_rect_path(viewport_to_recorded_space, rect),
-                        libgfx_rust::WindingRule::Nonzero,
-                    )]);
-                let viewport_in_recorded_space = viewport_to_recorded_space.map_rect(rect);
-                self.recorder
-                    .enclosing_group_transform()
-                    .map_or(viewport_in_recorded_space, |to_outer_space| {
-                        to_outer_space.map_rect(viewport_in_recorded_space)
-                    })
-            });
+            crate::painting::visual_context::node_values::svg_marker_clip_rect(self.source, marker, device_scale).map(
+                |rect| {
+                    // The viewport turns with the marker, and its edges need antialiasing like any other clip path.
+                    self.recorder
+                        .push_ambient_inline_clips(&[PendingInlineClip::intersecting_path(
+                            &transformed_rect_path(viewport_to_recorded_space, rect),
+                            libgfx_rust::WindingRule::Nonzero,
+                        )]);
+                    let viewport_in_recorded_space = viewport_to_recorded_space.map_rect(rect);
+                    self.recorder
+                        .enclosing_group_transform()
+                        .map_or(viewport_in_recorded_space, |to_outer_space| {
+                            to_outer_space.map_rect(viewport_in_recorded_space)
+                        })
+                },
+            );
         let consumer_clip = viewport_clip
             .or_else(|| self.svg_resource_walk.map(|walk| walk.consumer_clip_rect))
             .unwrap_or_else(crate::painting::display_list::placement::extent_limit_rect);
@@ -835,6 +833,7 @@ impl<O: Observer> PaintRecorder<'_, O> {
     ) {
         let walk = self
             .svg_resource_walk
+            .as_mut()
             .expect("resource content paints inside a resource walk");
         let (facts, svg_filter_bounds) = BoxFacts::gather_for_resource_content(
             self.source,
@@ -845,6 +844,20 @@ impl<O: Observer> PaintRecorder<'_, O> {
         if facts.is_hidden_by_empty_svg_mask_or_clip() {
             return;
         }
+        let is_resource_root = self
+            .source
+            .node_kind_if_live(svg_box)
+            .is_some_and(crate::layout::node_facts::kind_is_svg_resource_box);
+        if is_resource_root && let Some(clip) = facts.overflow_clip {
+            // NB: The walk bounds effect groups in the recording's space, outside any enclosing filter groups.
+            //     The transformed clip below still clips descendants to the exact shape of the viewport.
+            let transform = self
+                .recorder
+                .accumulated_inline_transform()
+                .expect("the resource walk installed its root transform");
+            walk.consumer_clip_rect = transform.map_rect(clip.rect);
+        }
+        let walk = *walk;
         self.recorder.set_accumulated_visual_context(walk.enclosing_context);
 
         let mut to_enclosing_space = parent_to_enclosing_space;
@@ -894,12 +907,10 @@ impl<O: Observer> PaintRecorder<'_, O> {
                 svg_box,
             )
         {
-            let mut content_units_transform =
+            let content_units_transform =
                 crate::painting::svg_masking::object_bounding_box_content_units_transform(self.source, svg_box);
             let device_scale = self.inputs.device_pixels_per_css_pixel as f32;
-            content_units_transform.values[4] *= device_scale;
-            content_units_transform.values[5] *= device_scale;
-            if let Some(inverse) = content_units_transform.inverse() {
+            if let Some(inverse) = scale_affine_for_device_pixels(content_units_transform, device_scale).inverse() {
                 masks_to_enclosing_space = multiply_affine(masks_to_enclosing_space, inverse);
             }
         }

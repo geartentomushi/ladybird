@@ -66,10 +66,7 @@ impl RetainedState {
             if self.projection.construction_facts(element) & resource_kind != 0 {
                 return true;
             }
-            current = self
-                .projection
-                .parent(element)
-                .map(|parent| self.projection.host_of(parent).unwrap_or(parent));
+            current = self.parent_element_or_host(element);
         }
         false
     }

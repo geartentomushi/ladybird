@@ -6103,17 +6103,14 @@ impl<'pass> GridFormattingContext<'pass> {
             )
         };
         let dominant = baselines(BaselineCoordinate::Dominant);
-        self.derived_baselines_of_root_box = if formatting_context::has_vertical_baselines(self.container_style) {
-            let baselines = dominant.with_alphabetic_baselines(baselines(BaselineCoordinate::Alphabetic));
-            if formatting_context::uses_sideways_vertical_lr(self.container_style) {
-                baselines.with_mirrored_first_baseline(
-                    self.baseline_of_items(BaselineSet::First, BaselineCoordinate::MirroredFirstLine),
-                )
+        self.derived_baselines_of_root_box = DerivedBaselines {
+            first_mirror_shift: self.mirror_shift_of_items_baseline(BaselineSet::First),
+            last_mirror_shift: self.mirror_shift_of_items_baseline(BaselineSet::Last),
+            ..if formatting_context::has_vertical_baselines(self.container_style) {
+                dominant.with_alphabetic_baselines(baselines(BaselineCoordinate::Alphabetic))
             } else {
-                baselines
+                dominant
             }
-        } else {
-            dominant
         };
     }
 
@@ -7014,8 +7011,40 @@ impl<'pass> GridFormattingContext<'pass> {
         if let Some(lanes) = self.lanes
             && !lanes.stacking_axis().is_column()
         {
-            return self.grid_lanes_baseline_of_items(lanes, baseline_set, coordinate);
+            return self
+                .grid_lanes_baseline_item(lanes, baseline_set, coordinate)
+                .map(|(baseline, _, _)| baseline);
         }
+        let (item, source) = self.baseline_item(baseline_set)?;
+        self.baseline_of_placed_item(item, baseline_set, source, coordinate)
+    }
+
+    /// The mirror shift of the baseline of `baseline_set` the items give the container, see
+    /// formatting_context::DerivedBaselines.
+    fn mirror_shift_of_items_baseline(&self, baseline_set: formatting_context::BaselineSet) -> CssPixels {
+        let baseline_item = match self.lanes {
+            Some(lanes) if !lanes.stacking_axis().is_column() => self
+                .grid_lanes_baseline_item(lanes, baseline_set, formatting_context::BaselineCoordinate::Dominant)
+                .map(|(_, item, source)| (item, source)),
+            _ => self.baseline_item(baseline_set),
+        };
+        baseline_item.map_or_else(CssPixels::default, |(item, source)| {
+            formatting_context::mirror_shift_of_child_baseline(
+                &self.run.pass,
+                item.box_,
+                &self.cells_of(item),
+                self.laid_out_item(item).content_baselines,
+                baseline_set,
+                source,
+            )
+        })
+    }
+
+    /// The item whose baseline gives the container its baseline of `baseline_set`, with where that baseline comes from.
+    fn baseline_item(
+        &self,
+        baseline_set: formatting_context::BaselineSet,
+    ) -> Option<(GridItem, formatting_context::ChildBaselineSource)> {
         let row_major_order = |item: &&GridItem| (item.row, item.column);
         // 1. If any of the grid items whose areas intersect the grid container's first row/column participate in
         //    baseline alignment in that axis, the grid container's baseline set is generated from the shared alignment
@@ -7049,7 +7078,7 @@ impl<'pass> GridFormattingContext<'pass> {
         } else {
             formatting_context::ChildBaselineSource::OwnOrSynthesized
         };
-        self.baseline_of_placed_item(*item, baseline_set, source, coordinate)
+        Some((*item, source))
     }
 
     fn used_track_list_data(&self, axis: Axis, subgrid: bool) -> OwnedUsedGridTrackList {

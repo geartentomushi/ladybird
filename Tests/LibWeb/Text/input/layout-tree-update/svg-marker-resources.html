@@ -2,10 +2,12 @@
 <script src="../include.js"></script>
 <svg>
     <defs style="display: none">
-        <marker id="a" markerWidth="7" markerHeight="11"><rect width="2" height="2" /></marker>
+        <marker id="a"><rect width="2" height="2" /></marker>
         <marker id="b"><circle r="1" /></marker>
+        <marker id="c"></marker>
+        <marker id="d"></marker>
     </defs>
-    <g marker-start="url(#a)" marker-mid="url(#a)" marker-end="url(#a)">
+    <g marker-start="url(#a)" marker-mid="url(#c)" marker-end="url(#d)">
         <path id="shape" d="M 5 5 L 10 5 L 15 5" />
     </g>
 </svg>
@@ -17,13 +19,11 @@
                 internals.dumpLayoutTree(shape).matchAll(/SVGMarkerBox <marker#(\w+)>/g),
                 match => match[1]
             );
-            return [...new Set(ids)].sort().join(",") || "none";
+            return ids.sort().join(",") || "none";
         }
         println(`Inherited marker references: ${resources()}`);
-        const [, width, height] = internals
-            .dumpLayoutTree(shape)
-            .match(/SVGMarkerBox <marker#a> at \S+ \[\S+ (\S+) \S+\] \[\S+ (\S+) /);
-        println(`Marker viewport: ${width} × ${height}`);
+        shape.style.markerEnd = "url(#a)";
+        println(`Sharing a marker at both ends: ${resources()}`);
         shape.style.markerMid = "url(#b)";
         println(`Retargeting marker-mid: ${resources()}`);
         const marker = document.getElementById("b");

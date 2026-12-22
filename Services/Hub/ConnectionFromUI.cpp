@@ -20,6 +20,7 @@
 #include <LibWebView/DefaultBrowser.h>
 #include <LibWebView/ExtensionActions.h>
 #include <LibWebView/ExtensionMenus.h>
+#include <LibWebView/ExtensionPlaces.h>
 #include <LibWebView/ExtensionPopup.h>
 #include <LibWebView/ExtensionTabs.h>
 #include <LibWebView/GamepadManager.h>
@@ -45,6 +46,15 @@ ConnectionFromUI::ConnectionFromUI(NonnullOwnPtr<IPC::Transport> transport)
 
     WebView::ExtensionTabs::set_ui_window_request_handler([this](WebView::WindowRequest const& request) {
         async_window_request(request);
+    });
+    WebView::ExtensionPlaces::set_ui_history_search_handler([this](WebView::ExtensionHistorySearch const& search) {
+        async_extension_history_search(search);
+    });
+    WebView::ExtensionPlaces::set_ui_bookmarks_handler([this](u64 request_id) {
+        async_extension_bookmarks_read(request_id);
+    });
+    WebView::ExtensionPlaces::set_ui_sessions_handler([this](u64 request_id, bool restore, Optional<u64> closed_tab_id) {
+        async_extension_sessions_request(request_id, restore, closed_tab_id);
     });
 
     // NB: The UI reads the gamepads.
@@ -76,6 +86,9 @@ ConnectionFromUI::~ConnectionFromUI()
     browser_process.on_new_tab = nullptr;
     browser_process.on_new_window = nullptr;
     WebView::ExtensionTabs::set_ui_window_request_handler({});
+    WebView::ExtensionPlaces::set_ui_history_search_handler({});
+    WebView::ExtensionPlaces::set_ui_bookmarks_handler({});
+    WebView::ExtensionPlaces::set_ui_sessions_handler({});
     s_the = nullptr;
 }
 
@@ -161,6 +174,11 @@ void ConnectionFromUI::release_backing_store(u64 page_id, i32 bitmap_id)
         page->release_presented_bitmap(bitmap_id);
 }
 
+void ConnectionFromUI::did_refresh_display(u64 display_id, MonotonicTime refresh_time, AK::Duration refresh_interval)
+{
+    WebView::Application::the().notify_compositor_display_refreshed(display_id, refresh_time, refresh_interval);
+}
+
 void ConnectionFromUI::view_answer(u64 view_id, u64 answer_id, bool answer)
 {
     if (auto* view = find_view(view_id)) {
@@ -204,6 +222,41 @@ void ConnectionFromUI::window_request_done(u64 request_id, Optional<String> erro
     WebView::ExtensionTabs::window_request_done(request_id, move(error), window_key);
 }
 
+void ConnectionFromUI::extension_history_search_done(u64 search_id, Vector<WebView::ExtensionHistoryPage> pages)
+{
+    WebView::ExtensionPlaces::history_search_done(search_id, pages);
+}
+
+void ConnectionFromUI::extension_closed_tabs_read(u64 request_id, String closed_tabs_json)
+{
+    WebView::ExtensionPlaces::closed_tabs_read(request_id, closed_tabs_json);
+}
+
+void ConnectionFromUI::extension_closed_tab_restored(u64 request_id, Optional<String> error, u64 tab_id)
+{
+    WebView::ExtensionPlaces::closed_tab_restored(request_id, error, tab_id);
+}
+
+void ConnectionFromUI::closed_tabs_changed()
+{
+    WebView::ExtensionPlaces::closed_tabs_changed();
+}
+
+void ConnectionFromUI::history_page_visited(WebView::ExtensionHistoryPage page)
+{
+    WebView::ExtensionPlaces::history_page_visited(page);
+}
+
+void ConnectionFromUI::history_pages_removed(bool all_history, Vector<String> urls)
+{
+    WebView::ExtensionPlaces::history_pages_removed(all_history, urls);
+}
+
+void ConnectionFromUI::extension_bookmarks_read(u64 request_id, String items_json)
+{
+    WebView::ExtensionPlaces::bookmarks_read(request_id, items_json);
+}
+
 void ConnectionFromUI::answer_clipboard_text(u64 request_id, Utf16String text)
 {
     Application::the().did_read_clipboard_text(request_id, move(text));
@@ -231,6 +284,7 @@ static DownloadState state_of_download(WebView::FileDownloader::Download const& 
     state.total_size = download.total_size;
     state.error = download.error;
     state.can_resume = download.can_resume;
+    state.can_retry = download.can_retry;
     state.connection_count = download.connection_count;
     state.bytes_per_second = download.bytes_per_second;
     state.is_waiting_to_retry = download.is_waiting_to_retry;
@@ -275,6 +329,16 @@ void ConnectionFromUI::pause_download(u64 id)
 void ConnectionFromUI::resume_download(u64 id)
 {
     Application::the().file_downloader().resume_download(id);
+}
+
+void ConnectionFromUI::retry_download(u64 id)
+{
+    Application::the().file_downloader().retry_download(id);
+}
+
+void ConnectionFromUI::remove_inactive_download(u64 id)
+{
+    Application::the().file_downloader().remove_inactive_download(id);
 }
 
 void ConnectionFromUI::prune_inactive_downloads(WebView::IsPrivate is_private)
@@ -350,6 +414,11 @@ void ConnectionFromUI::install_extension_from_file(ByteString path)
 void ConnectionFromUI::answer_extension_install(u64 request_id, bool accepted)
 {
     Application::the().answer_extension_install(request_id, accepted);
+}
+
+void ConnectionFromUI::answer_extension_permission_prompt(u64 request_id, bool accepted)
+{
+    Application::the().answer_extension_permission_prompt(request_id, accepted);
 }
 
 void ConnectionFromUI::pip_did_resize(u64 view_id, Gfx::IntSize size)

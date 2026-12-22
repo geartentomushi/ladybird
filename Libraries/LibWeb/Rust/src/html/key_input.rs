@@ -34,7 +34,7 @@ use crate::dom::element_core::{
     INPUT_TYPE_STATE_NUMBER, INPUT_TYPE_STATE_PASSWORD, INPUT_TYPE_STATE_RADIO_BUTTON, INPUT_TYPE_STATE_RANGE,
 };
 use crate::dom::fullscreen::fullscreen_element;
-use crate::dom::hooks::{self, DIRECTIONALITY_LTR, FocusStep, SelectStep};
+use crate::dom::hooks::{self, DIRECTIONALITY_LTR, FocusStep, InputStep, SelectStep};
 use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_core::DOCUMENT_STYLE_EDITING_FOLLOWS_CARET;
@@ -63,7 +63,8 @@ use crate::html::text_control::{self, SELECTION_DIRECTION_NONE, SelectionSource,
 use crate::html::text_control_editing;
 use crate::html::title::body_element;
 use crate::selection::caret_navigation::{
-    SelectionAlteration, SelectionDirection, SelectionGranularity, grapheme_boundary,
+    CharacterArrowStep, SelectionAlteration, SelectionDirection, SelectionGranularity, character_arrow_origin,
+    character_arrow_step, grapheme_boundary, selection_runs_opposite,
 };
 use crate::selection::core::{BoundaryPoint, get_selection};
 use crate::selection::modifier::{collapsed_deletion_target, modify, move_editing_host_cursor, select_all};
@@ -160,6 +161,7 @@ pub enum InputType {
     DeleteContentForward,
     DeleteWordBackward,
     DeleteWordForward,
+    DeleteSoftLineBackward,
     DeleteHardLineForward,
     DeleteByCut,
     InsertCompositionText,
@@ -816,7 +818,10 @@ impl InputEventsTarget {
         //     with inputType "deleteByCut" and the cut forms its own undo unit.
         let granular = matches!(
             input_type,
-            InputType::DeleteWordBackward | InputType::DeleteWordForward | InputType::DeleteHardLineForward
+            InputType::DeleteWordBackward
+                | InputType::DeleteWordForward
+                | InputType::DeleteSoftLineBackward
+                | InputType::DeleteHardLineForward
         );
         let mut range = None;
         if granular {
@@ -885,7 +890,7 @@ impl InputEventsTarget {
 
         let direction = if matches!(
             input_type,
-            InputType::DeleteContentBackward | InputType::DeleteWordBackward
+            InputType::DeleteContentBackward | InputType::DeleteWordBackward | InputType::DeleteSoftLineBackward
         ) {
             SelectionDirection::Backward
         } else {
@@ -893,6 +898,7 @@ impl InputEventsTarget {
         };
         let granularity = match input_type {
             InputType::DeleteWordBackward | InputType::DeleteWordForward => SelectionGranularity::Word,
+            InputType::DeleteSoftLineBackward => SelectionGranularity::LineBoundary,
             InputType::DeleteHardLineForward => SelectionGranularity::ParagraphBoundary,
             _ => SelectionGranularity::Character,
         };
@@ -1006,6 +1012,37 @@ impl InputEventsTarget {
             InputData::none(),
             0,
         );
+    }
+
+    fn character_arrow_step(
+        self,
+        main_thread: &mut MainThread<'_>,
+        rtl: bool,
+        forward: bool,
+    ) -> Option<CharacterArrowStep> {
+        let (start, end, affinity) = if self.is_text_control() {
+            let core = text_control_core(&self.node);
+            let text = text_control::text_node(&self.node)?;
+            (
+                (text, core.selection_start()),
+                (text, core.selection_end()),
+                core.selection_end_affinity.get(),
+            )
+        } else {
+            let selection = get_selection(self.node)?;
+            let (start, end) = selection.points(main_thread)?;
+            if start == end && !is_editable_or_editing_host(main_thread, start.0) {
+                return None;
+            }
+            (start, end, selection.focus_affinity())
+        };
+        if start != end {
+            return selection_runs_opposite(main_thread, start, end, rtl, self.is_text_control())
+                .then_some(CharacterArrowStep::Reverse);
+        }
+        let downstream = affinity == text_control::TEXT_AFFINITY_DOWNSTREAM;
+        let caret = character_arrow_origin(main_thread, (start.0, start.1 as usize, downstream));
+        character_arrow_step(main_thread, caret, rtl, forward)
     }
 
     fn move_cursor(self, main_thread: &mut MainThread<'_>, movement: InputEventsTargetMovement, collapse: bool) {
@@ -1948,18 +1985,31 @@ impl KeyInput<'_, '_> {
             return EventResult::Handled;
         }
 
-        let mut input_type = match command.command_type {
+        let input_type = match command.command_type {
             Type::DeleteForward => InputType::DeleteContentForward,
             Type::DeleteWordBackward => InputType::DeleteWordBackward,
             Type::DeleteWordForward => InputType::DeleteWordForward,
             Type::DeleteToEndOfParagraph => InputType::DeleteHardLineForward,
             _ => InputType::DeleteContentBackward,
         };
+        self.delete_with_input_type(document, target, scope, input_type)
+    }
+
+    fn delete_with_input_type(
+        &mut self,
+        document: NodeRef,
+        target: InputEventsTarget,
+        scope: NodeRef,
+        mut input_type: InputType,
+    ) -> EventResult {
         let Some(range) = target.deletion_target_range(self.main_thread, input_type) else {
             return EventResult::Handled;
         };
         if self.has_selected_content(document) {
-            input_type = if matches!(command.command_type, Type::DeleteBackward | Type::DeleteWordBackward) {
+            input_type = if matches!(
+                input_type,
+                InputType::DeleteContentBackward | InputType::DeleteWordBackward | InputType::DeleteSoftLineBackward
+            ) {
                 InputType::DeleteContentBackward
             } else {
                 InputType::DeleteContentForward
@@ -1985,10 +2035,23 @@ impl KeyInput<'_, '_> {
 
     fn handle_delete_key(&mut self, target: InputEventsTarget, input: &KeyDown) -> Option<EventResult> {
         let key = input.key;
+        let input_type = input_type_for_delete_key(key)?;
+        if cfg!(target_os = "macos") && input.modifiers & (MOD_SUPER | MOD_ALT | MOD_CTRL) == MOD_SUPER {
+            if is_key(key, KeyCode::Key_Delete) {
+                return Some(EventResult::Handled);
+            }
+            let Some(scope) = target.mouse_selection_scope().filter(|scope| scope.is_connected()) else {
+                return Some(EventResult::Handled);
+            };
+            return Some(self.delete_with_input_type(
+                scope.document(),
+                target,
+                scope,
+                InputType::DeleteSoftLineBackward,
+            ));
+        }
         // Backspace and Delete with the platform's word modifier delete a word.
-        if input.modifiers & MOD_PLATFORM_WORD_JUMP != 0
-            && (is_key(key, KeyCode::Key_Backspace) || is_key(key, KeyCode::Key_Delete))
-        {
+        if input.modifiers & MOD_PLATFORM_WORD_JUMP != 0 {
             let command_type = if is_key(key, KeyCode::Key_Backspace) {
                 TextEditingCommandType::DeleteWordBackward
             } else {
@@ -1999,8 +2062,6 @@ impl KeyInput<'_, '_> {
                 extend_selection: false,
             }));
         }
-
-        let input_type = input_type_for_delete_key(key)?;
 
         let beforeinput_result =
             self.fire_beforeinput_event(self.handler, input_type, InputData::code_point(input.code_point), None);
@@ -2500,6 +2561,25 @@ impl KeyInput<'_, '_> {
             }
         }
 
+        if let Some(element) = is_input(focused_area)
+            && Some(element) == focused_area_before_keydown
+        {
+            let step = match modifiers & !MOD_KEYPAD {
+                MOD_ALT if is_key(key, KeyCode::Key_Down) => Some(InputStep::ShowDataListSuggestions),
+                0 if is_key(key, KeyCode::Key_Down) || is_key(key, KeyCode::Key_Up) => {
+                    Some(InputStep::MoveDataListHighlight)
+                }
+                0 if is_key(key, KeyCode::Key_Return) => Some(InputStep::AcceptDataListSuggestion),
+                0 if is_key(key, KeyCode::Key_Escape) => Some(InputStep::CloseDataListSuggestions),
+                _ => None,
+            };
+            if let Some(step) = step
+                && hooks::input_step(self.main_thread, element, step, is_key(key, KeyCode::Key_Down))
+            {
+                return EventResult::Handled;
+            }
+        }
+
         // NB: A focused date or time input edits its fields with the keyboard.
         if let Some(input_element) = is_input(focused_area).filter(|input| has_date_picker(*input)) {
             let field_key = match key {
@@ -2769,13 +2849,35 @@ impl KeyInput<'_, '_> {
         let modifiers = *modifiers;
 
         if is_key(key, KeyCode::Key_Left) || is_key(key, KeyCode::Key_Right) {
-            let movement = match (modifiers & MOD_PLATFORM_WORD_JUMP == 0, is_key(key, KeyCode::Key_Left)) {
-                (true, true) => Movement::PreviousCharacter,
-                (true, false) => Movement::NextCharacter,
-                (false, true) => Movement::PreviousWord,
-                (false, false) => Movement::NextWord,
+            let left = is_key(key, KeyCode::Key_Left);
+            let by_word = modifiers & MOD_PLATFORM_WORD_JUMP != 0;
+            let collapse = collapse_unless_shift(modifiers);
+            let rtl = focused_area.is_some_and(|element| {
+                hooks::resolved_keyword(self.main_thread, element, property_id::DIRECTION) == Some(keyword::RTL)
+            });
+            let mut forward = left == rtl;
+            if collapse
+                && !by_word
+                && let Some(step) = target.character_arrow_step(self.main_thread, rtl, forward)
+            {
+                match step {
+                    CharacterArrowStep::Reverse => forward = !forward,
+                    CharacterArrowStep::Position { node, offset, upstream } => {
+                        target.set_selection_anchor(self.main_thread, node, offset, upstream);
+                        if !target.is_text_control() {
+                            hooks::selection_moved_by_user(self.main_thread, document, false);
+                        }
+                        return EventResult::Handled;
+                    }
+                }
+            }
+            let movement = match (by_word, forward) {
+                (false, false) => Movement::PreviousCharacter,
+                (false, true) => Movement::NextCharacter,
+                (true, false) => Movement::PreviousWord,
+                (true, true) => Movement::NextWord,
             };
-            target.move_cursor(self.main_thread, movement, collapse_unless_shift(modifiers));
+            target.move_cursor(self.main_thread, movement, collapse);
             return EventResult::Handled;
         }
 

@@ -159,6 +159,8 @@ struct RareFlowMemo {
     floats_read: Option<FloatsReadByContents>,
     /// The floats the child's contents placed, relative to the child's content box.
     floats_placed: Vec<block_formatting_context::FloatingBox>,
+    /// The mirror shifts of the first and last baselines, where the lines that give them are mirrored.
+    baseline_mirror_shifts: Option<(CssPixels, CssPixels)>,
 }
 
 impl RareFlowMemo {
@@ -168,7 +170,8 @@ impl RareFlowMemo {
             || self.outgoing_outside_marker_line.is_some()
             || self.contents_margins.is_some()
             || self.floats_read.is_some()
-            || !self.floats_placed.is_empty();
+            || !self.floats_placed.is_empty()
+            || self.baseline_mirror_shifts.is_some();
         is_needed.then(|| std::sync::Arc::new(self))
     }
 }
@@ -302,6 +305,9 @@ impl FlowMemo {
             contents_margins: None,
             floats_read: (!floats_read_by_contents.read_nothing()).then_some(floats_read_by_contents),
             floats_placed: floats_placed_by_contents,
+            baseline_mirror_shifts: (baselines.first_mirror_shift != CssPixels::default()
+                || baselines.last_mirror_shift != CssPixels::default())
+            .then_some((baselines.first_mirror_shift, baselines.last_mirror_shift)),
         };
         match margins_left_by_contents.compact() {
             Some((margins, margin_flags)) => {
@@ -370,12 +376,18 @@ impl FlowMemo {
             return baselines;
         }
         let [first, last, inline_alignment] = self.baselines_from_content_top;
+        let (first_mirror_shift, last_mirror_shift) = self
+            .rare
+            .as_ref()
+            .and_then(|rare| rare.baseline_mirror_shifts)
+            .unwrap_or_default();
         formatting_context::DerivedBaselines::new(
             self.holds(FlowMemoFlags::HAS_FIRST_BASELINE).then_some(first),
             self.holds(FlowMemoFlags::HAS_LAST_BASELINE).then_some(last),
             self.holds(FlowMemoFlags::HAS_INLINE_ALIGNMENT_BASELINE)
                 .then_some(inline_alignment),
         )
+        .with_mirror_shifts(first_mirror_shift, last_mirror_shift)
     }
 
     /// What the contents of `node`, the child, left in their margin state.

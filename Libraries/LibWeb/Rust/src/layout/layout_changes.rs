@@ -10,7 +10,7 @@
 use super::LayoutNodeArena;
 use super::math_formatting_context::MathAttributeFacts;
 use super::node_data::{NodeFlag, NodeSlotId};
-use super::svg_formatting_context::{FfiFloatPoint, FfiSvgAttributeFacts, FfiSvgStyleReferences, FfiSvgTextPosition};
+use super::svg_formatting_context::{FfiFloatPoint, FfiSvgStyleReferences, FfiSvgTextPosition, SvgAttributeFacts};
 use super::tree_mutation::{HostCalls, HostWorkDue, OwedHostWork};
 use super::used_values::FfiCssPixelPoint;
 use crate::css::css_pixels::CssPixelPoint;
@@ -105,7 +105,7 @@ pub(crate) enum LayoutChange {
     /// What the SVG element's presentation attributes parse to, with the points of a `<polyline>` or `<polygon>`.
     SvgAttributeFacts {
         element: StyleNodeID,
-        facts: Box<FfiSvgAttributeFacts>,
+        facts: Box<SvgAttributeFacts>,
         points: Box<[FfiFloatPoint]>,
         text_positions: Box<[FfiSvgTextPosition]>,
         text_rotations: ak::Utf16String,
@@ -116,10 +116,10 @@ pub(crate) enum LayoutChange {
         element: StyleNodeID,
         facts: Box<MathAttributeFacts>,
     },
-    /// The mask, clip path, paint servers and markers an SVG graphics element's style names.
+    /// The resources an SVG graphics element's style names: its mask, clip path, fill, stroke and markers.
     SvgStyleReferences {
         element: StyleNodeID,
-        references: FfiSvgStyleReferences,
+        references: [u32; 7],
     },
     LocalMaskLayers {
         element: StyleNodeID,
@@ -837,7 +837,7 @@ pub(crate) fn set_identity_in_focused_text_control(host: &DocumentHost, node: St
 pub(crate) fn set_svg_attribute_facts(
     host: &DocumentHost,
     element: StyleNodeID,
-    facts: FfiSvgAttributeFacts,
+    facts: SvgAttributeFacts,
     points: Box<[FfiFloatPoint]>,
     text_positions: Box<[FfiSvgTextPosition]>,
     text_rotations: ak::Utf16String,
@@ -866,10 +866,23 @@ pub extern "C" fn render_state_set_svg_style_references(
     let Some(element) = StyleNodeID::from_raw(element) else {
         return;
     };
-    set_svg_style_references(host, element, references);
+    set_svg_style_references(
+        host,
+        element,
+        [
+            references.mask,
+            references.clip_path,
+            references.fill,
+            references.stroke,
+            references.marker_start,
+            references.marker_mid,
+            references.marker_end,
+        ],
+    );
 }
 
-pub(crate) fn set_svg_style_references(host: &DocumentHost, element: StyleNodeID, references: FfiSvgStyleReferences) {
+/// Publishes the resources the style of the element `element` names.
+pub(crate) fn set_svg_style_references(host: &DocumentHost, element: StyleNodeID, references: [u32; 7]) {
     queue(host, LayoutChange::SvgStyleReferences { element, references });
 }
 

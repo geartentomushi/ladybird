@@ -636,6 +636,7 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
 
     auto font_list = Gfx::FontCascadeListBuilder::create();
 
+    using FamilyKind = Gfx::FontCascadeListBuilder::FamilyKind;
     for (auto const& family : font_families) {
         auto other_font_list = with_font_size_adjust([&] {
             if (family.has<GenericFontFamily>())
@@ -644,7 +645,7 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
         });
 
         if (other_font_list)
-            font_list->extend(move(*other_font_list));
+            font_list->extend(move(*other_font_list), family.has<GenericFontFamily>() ? FamilyKind::Generic : FamilyKind::Named);
     }
 
     // NB: @font-feature-values can't apply to the default font since it's not loaded from CSS
@@ -661,7 +662,7 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
     if (font_list->is_empty()) {
         // NB: When no family in the list matches, use the same generic family as the initial value of font-family.
         if (auto fallback_font_list = with_font_size_adjust([&] { return find_generic_font(GenericFontFamily::Serif); }))
-            font_list->extend(move(*fallback_font_list));
+            font_list->extend(move(*fallback_font_list), FamilyKind::Generic);
     }
     if (font_list->is_empty()) {
         // This is needed to make sure we check default font before reaching to emojis.
@@ -689,6 +690,10 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
             .width = static_cast<u16>(font_width_bucket_from_percentage(font_width.value())),
             .slope = static_cast<u8>(slope),
             .shape_features = shape_features_for(key, nullptr).features,
+            .variations = move(variation),
+            .oblique_angle = synthesis_request.oblique_angle,
+            .allows_weight_synthesis = synthesis_request.allows_weight,
+            .allows_style_synthesis = synthesis_request.allows_style,
             .allows_small_caps_synthesis = synthesis_request.allows_small_caps,
         };
         font_list->set_system_fallback_request(move(request));
