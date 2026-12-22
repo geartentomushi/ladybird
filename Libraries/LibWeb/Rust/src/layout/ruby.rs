@@ -769,6 +769,43 @@ fn annotation_half_leading(style: StyleValues<'_>) -> CssPixels {
     ((style.line_height() - annotation_content_height(style)) / 2).max(CssPixels::default())
 }
 
+/// Extends base bounds to the layout bounds a line box would give base text with `line-height: normal`.
+/// NB: Like a base laid out as its own line, a base keeps the leading its fonts' line gaps give it under annotations.
+fn line_layout_bounds(
+    context: &InlineFormattingContext<'_>,
+    share: (bool, bool),
+    fragments: &[line_box_fragment::LineBoxFragmentData],
+    baseline: CssPixels,
+    style: StyleValues<'_>,
+    (mut top, mut bottom): (CssPixels, CssPixels),
+) -> (CssPixels, CssPixels) {
+    let mut extend = |style: StyleValues<'_>, baseline: CssPixels, bounds: line_builder::TextLayoutBounds| {
+        if !style.line_height_is_normal() {
+            return;
+        }
+        if !share.0 {
+            top = top.min(baseline - bounds.ascent);
+        }
+        if !share.1 {
+            bottom = bottom.max(baseline + bounds.descent);
+        }
+    };
+    extend(style, baseline, line_builder::TextLayoutBounds::new(style, None));
+    for fragment in fragments {
+        if fragment.is_atomic_inline || ruby_line_alignment(context, fragment).is_some() {
+            continue;
+        }
+        let Some(glyphs) = &fragment.glyphs else {
+            continue;
+        };
+        let style = context.style(fragment.style_source);
+        let bounds =
+            line_builder::TextLayoutBounds::for_text_run(style, &glyphs.font, glyphs.width, || fragment.text());
+        extend(style, fragment.block_offset + fragment.baseline, bounds);
+    }
+    (top, bottom)
+}
+
 fn bounds(
     context: &InlineFormattingContext<'_>,
     share: (bool, bool),
@@ -953,6 +990,14 @@ impl LineColumn {
             context.style(self.container),
             (false, false),
         );
+        (top, bottom) = line_layout_bounds(
+            context,
+            (share_before, share_after),
+            &[],
+            base_baseline,
+            context.style(self.container),
+            (top, bottom),
+        );
         let atomic_base = self.cells.iter().filter(|cell| !cell.level.annotation).any(|cell| {
             line.fragments[cell.fragments.clone()]
                 .iter()
@@ -995,6 +1040,9 @@ impl LineColumn {
                     style,
                     (!level.annotation, level.annotation),
                 );
+                if !level.annotation {
+                    (first, last) = line_layout_bounds(context, share, fragments, baseline, style, (first, last));
+                }
                 // https://drafts.csswg.org/css-ruby-1/#line-height
                 // An annotation's line-height, not just its glyphs, sets how far it stacks from the base.
                 if level.annotation {

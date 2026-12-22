@@ -3055,7 +3055,7 @@ pub(crate) struct TextLayoutBounds {
 }
 
 impl TextLayoutBounds {
-    fn for_text_run<'text>(
+    pub(crate) fn for_text_run<'text>(
         style: StyleValues,
         font: &libgfx_rust::font::FontHandle,
         width: f32,
