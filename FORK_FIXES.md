@@ -29,6 +29,7 @@ Status tags:
 | `svg-css-image-masks.html` | [#71](https://github.com/geartentomushi/ladybird/pull/71): serve the fixture over HTTP for the same mask-image fetch requirement. |
 | `css-mask-inline.html`, `wpt-import/css/css-masking/mask-image/mask-mode-a.html`, `mask-mode-b.html` | Fetch CSS mask images with anonymous CORS: serve the upstream fixtures over HTTP so CORS-mode mask images can load; the rendering checks are unchanged. |
 | `inline-abspos-before-block-column-break.html` | Upstream expects a leading abspos box before a column break to stay in the first column. The fork places it with the block in the next column (`box at 160,0`), which matches Chrome. |
+| `ruby-display-boxes-lay-out-like-flow-boxes.html` | Takes upstream's legend lines, since standalone legends now follow their display. Keeps the fork's vertical `display: block ruby` line, where the block child is not shifted by ruby leading. |
 | `abspos-sideways-lr-text-fractional-offset.html`, `abspos-vertical-text-fractional-offset.html`, `sideways-text-skip-ink-fractional-offset.html` | [#156](https://github.com/geartentomushi/ladybird/pull/156): snap the containing block's inline origin while preserving fractional advances across split runs. |
 | `mask-image-backdrop-filter-rounded-clip.html` | [#146](https://github.com/geartentomushi/ladybird/pull/146): restored consistent source-over rounding on the unified Skia backdrop layer. |
 | `select-menulist-button-appearance.html` | [#242](https://github.com/geartentomushi/ladybird/pull/242) |
