@@ -126,31 +126,6 @@ pub fn parse_svg_angle(input: ak::Utf16StringUnits<'_>) -> Option<(f32, Option<u
     }
 }
 
-/// # Safety
-///
-/// `input` is the identity of a live AK::Utf16String.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_svg_marker_length(input: usize, initial: f64) -> FfiSvgLengthValue {
-    let input = unsafe { ak::Utf16String::from_raw_borrowed(input) };
-    parse_length(&code_units(input.as_units())).unwrap_or(FfiSvgLengthValue {
-        value: initial,
-        kind: SVG_LENGTH_KIND_NUMBER,
-        unit: 0,
-    })
-}
-
-/// # Safety
-///
-/// `input` is the identity of a live AK::Utf16String.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_svg_marker_angle_radians(input: usize) -> f32 {
-    let input = unsafe { ak::Utf16String::from_raw_borrowed(input) };
-    parse_svg_angle(input.as_units()).map_or(0., |(value, unit)| match unit {
-        Some(unit) => crate::css::table_group_builder::angle_value_to_radians(f64::from(value), unit) as f32,
-        None => value.to_radians(),
-    })
-}
-
 fn length_list_attribute(element: Element<'_>, name: &str) -> Vec<FfiSvgLengthValue> {
     attribute_in_no_namespace(element, name)
         .map_or_else(Vec::new, |value| parse_length_list(&code_units(value.units())))
