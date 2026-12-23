@@ -5135,7 +5135,10 @@ pub unsafe extern "C" fn rust_custom_property_store_animation_overlay_over(
             Arc::from_raw(base)
         }
     });
-    Arc::into_raw(overlay.to_arc().animation_overlay_over(base.as_ref())).cast()
+    let overlay = overlay.to_arc();
+    let animated = overlay.declared_names();
+    let entries = animated.into_iter().map(|name| (name, overlay.own_values[&name].clone()));
+    Arc::into_raw(Arc::new(CustomPropertyStore::animation_overlay(entries, base))).cast()
 }
 
 /// Releases one store reference returned by `rust_custom_property_store_create`.

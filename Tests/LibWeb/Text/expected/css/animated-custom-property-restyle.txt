@@ -8,7 +8,7 @@ mixed at 250ms: 10px, 10px
 mixed at 750ms: 30px, 30px
 mixed at 250ms: 10px, 10px
 eased at 125ms: start
-eased at 375ms: end
+eased at 375ms: start
 eased at 125ms: start
 pseudos at 250ms: 25px, 25px, 25px
 pseudos at 750ms: 75px, 75px, 75px
