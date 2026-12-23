@@ -600,7 +600,7 @@ impl RetainedState {
         for (declared, value, source) in cascaded {
             let name = self.declared_custom_property_name(declared.name)?;
             if !cyclic_properties.contains(&name.raw())
-                && parent.is_some_and(|parent| parent.value_is_identical(name.raw(), value.pointer().cast()))
+                && parent.is_some_and(|parent| parent.value_is_identical(name.raw(), value.pointer().cast(), false))
             {
                 continue;
             }

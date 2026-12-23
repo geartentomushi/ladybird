@@ -41,11 +41,9 @@ public:
         OrderedHashMap<Utf16FlyString, StyleProperty> own_values,
         RefPtr<CustomPropertyData const> parent,
         // Transfers one strong Rust store reference when non-null, which holds the values in place of `own_values`.
-        void const* prebuilt_rust_store = nullptr);
-    // The values an element's animations sample over `base`, the environment it holds beneath them.
-    static NonnullRefPtr<CustomPropertyData> create_animation_overlay(
-        OrderedHashMap<Utf16FlyString, StyleProperty> animated_values,
-        RefPtr<CustomPropertyData const> base);
+        void const* prebuilt_rust_store = nullptr,
+        void const* declaration_source = nullptr);
+    NonnullRefPtr<CustomPropertyData> animation_overlay_over(RefPtr<CustomPropertyData const> const& base) const;
     // The environment whose store is `rust_store`, a live store, taking a reference to it.
     static NonnullRefPtr<CustomPropertyData const> of_store(void const* rust_store);
 
@@ -60,8 +58,6 @@ public:
     // The values this node holds itself: the ones its own cascade declared, in declaration order, then the ones it took
     // in from the chain above it.
     void for_each_own_value(Function<void(Utf16FlyString const&, StyleProperty const&)> const& callback) const;
-    // The values this node's own cascade declared, in declaration order.
-    void for_each_declared_value(Function<void(Utf16FlyString const&, StyleProperty const&)> const& callback) const;
     [[nodiscard]] size_t own_value_count() const;
 
     // How many of the own values this element's own cascade declared. The rest were absorbed from

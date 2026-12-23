@@ -9282,7 +9282,9 @@ impl AnimatedCustomProperties {
                     ..*finalization
                 },
             )
+            .map(|(value, reads)| (value.value, reads))
             .unwrap_or_else(|fallback| {
+                let fallback = fallback.value;
                 // As with cyclic intervals, do not add the unset fallback to an animation above
                 // an invalid transform list in the effect stack.
                 let value = if is_registered_transform_list(fallback.data()) {

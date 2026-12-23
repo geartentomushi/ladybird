@@ -1,0 +1,49 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    @property --registered-source {
+        syntax: "<custom-ident>";
+        inherits: true;
+        initial-value: initial-name;
+    }
+    @keyframes supply-values {
+        from, to { --source: foo; --offset: 12px; --registered-source: foo; }
+    }
+    #parent { animation: supply-values 1s both paused; }
+    #direct, #shadow { animation-name: var(--source); }
+    #fallback { animation-name: var(--source, fallback); transition: var(--source, opacity) 1s; }
+    #derived {
+        --alias: var(--source);
+        --derived: var(--alias);
+        animation: var(--derived, fallback) 1s;
+        left: var(--offset);
+    }
+    #shadow { --source: foo; }
+    #invalid {
+        --wrong-type: 42px;
+        --registered-source: var(--wrong-type);
+        animation-name: var(--registered-source, fallback);
+    }
+    #same { animation: supply-values 1s both paused, var(--source, fallback) 1s; }
+</style>
+<div id="parent">
+    <div id="direct"></div>
+    <div id="fallback"></div>
+    <div id="derived"></div>
+    <div id="shadow"></div>
+    <div id="invalid"></div>
+</div>
+<div id="same"></div>
+<script>
+    promiseTest(async () => {
+        await Promise.all(["parent", "same"].map(id => document.getElementById(id).getAnimations()[0].ready));
+        for (const id of ["direct", "fallback", "derived", "shadow", "same"]) {
+            const style = getComputedStyle(document.getElementById(id));
+            println(`${id}: ${style.getPropertyValue("--source").trim()}, ${style.animationName}`);
+        }
+        println(`transition: ${getComputedStyle(fallback).transitionProperty}`);
+        println(`animatable property: ${getComputedStyle(derived).left}`);
+        const invalidStyle = getComputedStyle(document.getElementById("invalid"));
+        println(`invalid registered declaration: ${invalidStyle.getPropertyValue("--registered-source").trim()}, ${invalidStyle.animationName}`);
+    });
+</script>

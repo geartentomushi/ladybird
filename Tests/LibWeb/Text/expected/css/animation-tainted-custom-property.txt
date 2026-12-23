@@ -1,0 +1,8 @@
+direct: foo, none
+fallback: foo, fallback
+derived: foo, fallback
+shadow: foo, foo
+same: foo, supply-values, fallback
+transition: opacity
+animatable property: 12px
+invalid registered declaration: foo, fallback
