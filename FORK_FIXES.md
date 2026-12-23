@@ -81,7 +81,7 @@ Status tags:
 ### Fork sync follow-up — Blockify legend display before transitions *(Superseded upstream)*
 - **Issue**: A standalone legend started a transition from inline to block display when first rendered.
 - **Fix**: Blockify the legend's starting and normal display through the same style adjustment, keeping starting-style transitions for other elements.
-- **Upstream**: Upstream [`e212002ffb`](https://github.com/LadybirdBrowser/ladybird/commit/e212002ffb) lays out a legend outside a fieldset according to its own display, as the HTML rendering rules and the new `legend-sans-fieldset-display` WPT test expect. Blockifying every legend fails that test, so the fork fix was dropped in the step 4 sync. `css-transitions/starting-style-adjustment.html` fails again, as it does on upstream; Chrome blockifies standalone legends and passes it. On wpt.fyi, Firefox passes the new `legend-sans-fieldset-display-ruby` test and Chrome and Safari fail it, so upstream's behavior is kept.
+- **Upstream**: Upstream [`e212002ffb`](https://github.com/LadybirdBrowser/ladybird/commit/e212002ffb) lays out a legend outside a fieldset according to its own display, as the HTML rendering rules and the new `legend-sans-fieldset-display` WPT test expect. Blockifying every legend fails that test, so the fork fix was dropped in the step 4 sync. `css-transitions/starting-style-adjustment.html` fails again, as it does on upstream; Chrome blockifies standalone legends and passes it; Firefox 162 keeps them inline and passes only because it does not transition `display`. The subtest is in the nightly known failures. On wpt.fyi, Firefox passes the new `legend-sans-fieldset-display-ruby` test and Chrome and Safari fail it, so upstream's behavior is kept.
 
 ### Fork sync follow-up — Select capture devices by group ID *(Active)*
 - **Issue**: Audio and video capture ignored exact and ideal group IDs exposed by device enumeration.
@@ -102,9 +102,14 @@ Status tags:
 - **Fix**: Leave an animation element inactive when its own conditional processing attributes, or an ancestor's, evaluate to false.
 
 ### Fork sync follow-up — Keep scrolling fieldsets out of subgrids *(Active)*
-- **Issue**: A scrolling fieldset with `grid-template: subgrid` showed scrollbar thumbs for content that fit (`css/css-grid/subgrid/scrollbar-gutter-002.html`).
+- **Issue**: A scrolling fieldset with `grid-template: subgrid` showed scrollbar thumbs for content that fit (`css/css-grid/subgrid/scrollbar-gutter-002.html`, and in grid-lanes, `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/row-scrollbar-gutter-002.tentative.html`).
 - **Why it existed**: Upstream's step 4 lets a fieldset's content box share its parent grid's tracks, but does not count that box's scrollbar gutters in the subgrid's extra margins.
-- **Fix**: A fieldset whose content box scrolls keeps its own tracks, as before step 4.
+- **Fix**: A fieldset whose content box scrolls keeps its own tracks, as before step 4, in both its layout and its parent's track sizing.
+
+### Fork sync follow-up — Keep arriving text nodes in order while writes wait *(Active)*
+- **Issue**: sina.com.cn crashed the renderer ("the host mints new text identities in order").
+- **Why it existed**: Upstream's step 4 (`e2781addb3`) gives new text nodes their style identities in a single "text arrivals" write. While a rendering update sets queued writes aside, mints stay queued so they keep their order, but the new arrivals write was not counted as a mint. A batch of arrivals waited behind newer ones, and the engine saw identities out of order. Upstream master still has this.
+- **Fix**: Count text arrivals as mints, so they stay queued in the order the host made them.
 
 ---
 
