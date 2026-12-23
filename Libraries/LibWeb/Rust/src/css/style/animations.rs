@@ -510,6 +510,19 @@ struct SampledEffect {
 }
 
 impl CompactEffectTiming {
+    pub(crate) fn accumulated_iterations(
+        &self,
+        set: Option<&KeyframeSet>,
+        samples: AnimationTimelineSamples<'_>,
+    ) -> f64 {
+        if !set.is_some_and(|set| set.smil_accumulate()) {
+            return 0.0;
+        }
+        self.resolve_at(samples, timing::EndpointInclusiveActiveInterval::No)
+            .and_then(|(effect, resolved)| timing::current_iteration(&effect, &resolved))
+            .unwrap_or(0.0)
+    }
+
     /// The key the effect samples its keyframes at as the host samples it, eased by `easing`: the one its timing gives
     /// at the time the host sampled its timeline, or none for an unresolved progress, which samples nothing.
     #[must_use]
@@ -627,15 +640,6 @@ impl CompactEffectTiming {
     pub(crate) fn has_ended_at(&self, samples: AnimationTimelineSamples<'_>) -> Option<bool> {
         let (_, resolved) = self.resolve_at(samples, timing::EndpointInclusiveActiveInterval::No)?;
         Some(resolved.phase == timing::AnimationEffectPhase::After && !timing::is_in_effect(&resolved))
-    }
-
-    pub(crate) fn current_iteration_at(
-        &self,
-        samples: AnimationTimelineSamples<'_>,
-        endpoint_inclusive: timing::EndpointInclusiveActiveInterval,
-    ) -> Option<f64> {
-        let (effect, resolved) = self.resolve_at(samples, endpoint_inclusive)?;
-        timing::current_iteration(&effect, &resolved)
     }
 
     /// https://drafts.csswg.org/web-animations-1/#commit-computed-styles

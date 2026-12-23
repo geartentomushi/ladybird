@@ -508,6 +508,9 @@ pub const DOCUMENT_EXTRA_CREATED_FOR_APPROPRIATE_TEMPLATE_CONTENTS: u8 = 1 << 3;
 pub const DOCUMENT_EXTRA_NEEDS_REGISTERED_PROPERTIES_CACHE_UPDATE: u8 = 1 << 4;
 /// Whether the counter style registries of the document's style scopes need to be settled again.
 pub const DOCUMENT_EXTRA_COUNTER_STYLE_SCOPES_NEED_UPDATE: u8 = 1 << 5;
+/// Whether a form or fieldset element has ever connected to the document. Its insertion steps set this
+/// before those of the controls inside it. Disconnecting the element leaves the bit set.
+pub const DOCUMENT_EXTRA_HAS_FORM_OR_FIELDSET_ELEMENT: u8 = 1 << 7;
 
 // The flags of a document's core that concern its style engine, a bit each in its style flags byte, which C++ keeps but
 // where noted.
@@ -560,6 +563,7 @@ pub enum DocumentLoadingFlag {
     NavigationParserIsPending = 1 << 5,
     /// https://dom.spec.whatwg.org/#document-allow-declarative-shadow-roots
     AllowDeclarativeShadowRoots = 1 << 6,
+    XmlParserActive = 1 << 7,
 }
 
 /// https://html.spec.whatwg.org/multipage/dom.html#documentreadystate
@@ -612,9 +616,6 @@ pub struct DocumentCore {
     /// The stamps the last changes to the attributes of the elements whose node document is the document that the
     /// filters of collections read took, one for each HTMLCollection::AttributeInvalidationType but None.
     collection_attribute_versions: [Cell<u64>; COLLECTION_ATTRIBUTE_TYPE_COUNT],
-    /// The DOM tree version of the document that the tree positions of its elements, which sorting its animations
-    /// reads, were taken at. An attribute change moves no element, so it keeps them, see attributes.rs.
-    element_tree_positions_dom_tree_version: Cell<u64>,
     /// The version counters of the trees whose root is an element whose node document is the document, see
     /// tree_version.rs.
     element_rooted_tree_versions: TreeVersions,
@@ -710,7 +711,6 @@ impl DocumentCore {
             node_tree_version: Cell::new(0),
             element_tree_version: Cell::new(0),
             collection_attribute_versions: Default::default(),
-            element_tree_positions_dom_tree_version: Cell::new(0),
             element_rooted_tree_versions: TreeVersions::new(),
             ids: IdMapField::empty(),
             style_engine_host: StyleEngineHostField::null(),
@@ -961,6 +961,12 @@ impl DocumentCore {
         self.style_flags.get() & DOCUMENT_STYLE_HAS_HAD_POINTER_BOUNDARY_TARGET != 0
     }
 
+    /// Whether the document's top layer contains an element.
+    #[inline(always)]
+    pub(super) fn has_top_layer_elements(&self) -> bool {
+        self.style_flags.get() & DOCUMENT_STYLE_HAS_TOP_LAYER_ELEMENTS != 0
+    }
+
     /// Sets whether the document's top layer contains an element, see DOCUMENT_STYLE_HAS_TOP_LAYER_ELEMENTS.
     #[inline(always)]
     pub(super) fn set_has_top_layer_elements(&self, value: bool) {
@@ -1077,6 +1083,15 @@ impl DocumentCore {
     pub(crate) fn set_counter_style_scopes_need_update(&self) {
         self.extra_flags
             .set(self.extra_flags.get() | DOCUMENT_EXTRA_COUNTER_STYLE_SCOPES_NEED_UPDATE);
+    }
+
+    pub(super) fn has_form_or_fieldset_element(&self) -> bool {
+        self.extra_flags.get() & DOCUMENT_EXTRA_HAS_FORM_OR_FIELDSET_ELEMENT != 0
+    }
+
+    pub(crate) fn set_has_form_or_fieldset_element(&self) {
+        self.extra_flags
+            .set(self.extra_flags.get() | DOCUMENT_EXTRA_HAS_FORM_OR_FIELDSET_ELEMENT);
     }
 
     /// Whether the document is to publish the areas of the image maps of its images again, which it then no longer is.
@@ -1204,11 +1219,6 @@ impl DocumentCore {
     #[inline(always)]
     pub(super) fn set_collection_attribute_version(&self, attribute_type: usize, stamp: u64) {
         self.collection_attribute_versions[attribute_type].set(stamp);
-    }
-
-    #[inline(always)]
-    pub(super) fn element_tree_positions_dom_tree_version(&self) -> &Cell<u64> {
-        &self.element_tree_positions_dom_tree_version
     }
 
     #[inline(always)]

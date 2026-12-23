@@ -25,7 +25,8 @@ mod main_thread_entries;
 pub(crate) use main_thread_entries::{
     MainThreadFfiEntry, all_point_hits, caret_at_point, hit_caret_position, layout_row_paintable_maximum_scroll_offset,
     layout_row_paintable_minimum_scroll_offset, layout_row_paintable_wheel_scrollable_axes, main_visual_context_tree,
-    render_state_is_scroll_snap_container, render_state_sticky_device_offset, take_recording_traces, topmost_point_hit,
+    render_state_is_scroll_snap_container, render_state_sticky_device_offset, select_resnap_destination,
+    select_snap_destination, take_recording_traces, topmost_point_hit,
 };
 
 crate::render_state::held_node_entries!();
@@ -42,33 +43,14 @@ pub(crate) fn read_arena<A, R>(
     host.ask(wait, |state| answer(state.arena_mut(), args))
 }
 
-/// Clears the committed box of `layout_node` and tells the document's chrome state, at once or
-/// once the change that clears it is over.
-pub(crate) fn paintable_cleared_from_node(
-    host_calls: crate::layout::tree_mutation::HostCalls<'_>,
-    arena: &mut LayoutNodeArena,
-    layout_node: NodeSlotId,
-) {
+/// Clears the committed box of `layout_node` and invalidates the ancestors that held it.
+pub(crate) fn paintable_cleared_from_node(arena: &mut LayoutNodeArena, layout_node: NodeSlotId) {
     // NB: A box can stay in the tree after it gives up its committed box, until its parent's rebuild frees it, and a
     //     layout before that keeps the fragments of its ancestors that hold it.
     if arena.slot_is_live(layout_node) {
         arena.invalidate_committed_geometry_of_ancestors(layout_node);
     }
-    paintable_cleared_from_node_leaving_ancestors(host_calls, arena, layout_node);
-}
-
-/// As [`paintable_cleared_from_node`], for a box whose ancestors the build that takes it out of the tree invalidates as
-/// far as its leaving changes them.
-pub(crate) fn paintable_cleared_from_node_leaving_ancestors(
-    host_calls: crate::layout::tree_mutation::HostCalls<'_>,
-    arena: &mut LayoutNodeArena,
-    layout_node: NodeSlotId,
-) {
-    arena.clear_committed_fragment_link(layout_node);
-    if let Some(reset) = arena.prepare_paintable_row_cleared_reset(layout_node) {
-        host_calls.paintable_row_reset(reset);
-        arena.paintable_row_cleared(reset);
-    }
+    arena.clear_committed_box(layout_node);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -505,44 +487,6 @@ pub extern "C" fn render_state_inline_paintable_first_piece_position(
             result
         })
     };
-}
-
-/// The DOM offsets a line renders of a DOM text.
-#[repr(C)]
-pub struct FfiVisualLine {
-    pub start_offset: usize,
-    pub end_offset: usize,
-}
-
-/// Pushes the lines that hold rendered text of the DOM text whose layout node is `primary`, in DOM order.
-///
-/// # Safety
-///
-/// `host` must be a live document host, on its document's thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn render_state_text_visual_lines(
-    host: &DocumentHost,
-    primary: NodeSlotId,
-    context: *mut c_void,
-    push: unsafe extern "C" fn(*mut c_void, FfiVisualLine),
-) {
-    let lines = {
-        read_arena(host, node_read(), primary, |arena, primary| {
-            InlineCursor::new(&arena.paintable_rows()).lines_of_text(primary)
-        })
-    };
-    for line in lines.into_iter().filter(|line| line.has_fragments) {
-        // SAFETY: The consumer copies the POD line synchronously.
-        unsafe {
-            push(
-                context,
-                FfiVisualLine {
-                    start_offset: line.start_offset,
-                    end_offset: line.end_offset,
-                },
-            );
-        }
-    }
 }
 
 /// Whether a line holds rendered text of the DOM text whose layout node is `primary`.

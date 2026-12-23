@@ -66,6 +66,7 @@ static constexpr auto VERTICAL_TABS_ENABLED_KEY = "verticalTabsEnabled"sv;
 static constexpr auto VERTICAL_TABS_EXPANDED_KEY = "verticalTabsExpanded"sv;
 static constexpr auto VERTICAL_TABS_EXPAND_ON_HOVER_KEY = "verticalTabsExpandOnHover"sv;
 static constexpr auto VERTICAL_TABS_POSITION_KEY = "verticalTabsPosition"sv;
+static constexpr auto EXTENSION_SIDE_PANEL_WIDTH_KEY = "extensionSidePanelWidth"sv;
 static constexpr auto VERTICAL_TABS_EXPANDED_WIDTH_KEY = "verticalTabsExpandedWidth"sv;
 static constexpr auto EVERYTHING_IN_SIDEBAR_KEY = "everythingInSidebar"sv;
 static constexpr auto DISCARD_HIDDEN_TABS_AFTER_MINUTES_KEY = "discardHiddenTabsAfterMinutes"sv;
@@ -221,6 +222,14 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
         .array_element_type = {},
     },
     {
+        .id = ConfigVariableID::AllowUnsignedExtensions,
+        .name = "extensions.allow_unsigned"sv,
+        .title = "Allow unsigned extensions"sv,
+        .description = "You’ll need to confirm each installation. Turn this off and restart Ladybird to block unsigned extensions."sv,
+        .default_value = false,
+        .array_element_type = {},
+    },
+    {
         .id = ConfigVariableID::OfferToTrustSelfSignedCertificates,
         .name = "security.certificates.offer_to_trust_self_signed"sv,
         .title = "Offer to trust self-signed certificates"sv,
@@ -237,6 +246,16 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
         .array_element_type = {},
         .depends_on = ConfigVariableID::OfferToTrustSelfSignedCertificates,
     },
+#if defined(AK_OS_MACOS)
+    {
+        .id = ConfigVariableID::IgnorePointerInBackgroundWindows,
+        .name = "ui.window.ignore_pointer_in_background_windows"sv,
+        .title = "Ignore the pointer in background windows"sv,
+        .description = "Stops background windows showing changes to hovered elements when the cursor moves, and prevents clicks that bring the window forward from activating anything. Disable this to allow interaction with windows in the background."sv,
+        .default_value = true,
+        .array_element_type = {},
+    },
+#endif
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
     {
         .id = ConfigVariableID::UpdateCheckInterval,
@@ -939,6 +958,8 @@ JsonValue Settings::serialize_json() const
     tab_settings.set(VERTICAL_TABS_POSITION_KEY, vertical_tabs_position_to_string(m_tab_settings.vertical_tabs_position));
     if (m_tab_settings.vertical_tabs_expanded_width.has_value())
         tab_settings.set(VERTICAL_TABS_EXPANDED_WIDTH_KEY, *m_tab_settings.vertical_tabs_expanded_width);
+    if (m_tab_settings.extension_side_panel_width.has_value())
+        tab_settings.set(EXTENSION_SIDE_PANEL_WIDTH_KEY, *m_tab_settings.extension_side_panel_width);
     tab_settings.set(EVERYTHING_IN_SIDEBAR_KEY, m_tab_settings.everything_in_sidebar);
     tab_settings.set(DISCARD_HIDDEN_TABS_AFTER_MINUTES_KEY, m_tab_settings.discard_hidden_tabs_after_minutes);
     tab_settings.set(TAB_PROCESSES_KEY, tab_processes_to_string(m_tab_settings.tab_processes));
@@ -1482,6 +1503,7 @@ TabSettings Settings::parse_tab_settings(JsonValue const& settings)
     }
     if (auto vertical_tabs_expanded_width = settings.as_object().get_integer<u16>(VERTICAL_TABS_EXPANDED_WIDTH_KEY); vertical_tabs_expanded_width.has_value())
         tab_settings.vertical_tabs_expanded_width = *vertical_tabs_expanded_width;
+    tab_settings.extension_side_panel_width = settings.as_object().get_integer<u16>(EXTENSION_SIDE_PANEL_WIDTH_KEY);
     if (auto everything_in_sidebar = settings.as_object().get_bool(EVERYTHING_IN_SIDEBAR_KEY); everything_in_sidebar.has_value())
         tab_settings.everything_in_sidebar = *everything_in_sidebar;
     if (auto minutes = settings.as_object().get_integer<u32>(DISCARD_HIDDEN_TABS_AFTER_MINUTES_KEY); minutes.has_value())

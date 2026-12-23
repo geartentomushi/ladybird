@@ -230,7 +230,11 @@ bool CanonicalNavigable::is_navigation_refused_by_extension_popup(URL::URL const
     if (!is_top_level_traversable())
         return false;
     auto view = top_level_traversable().view();
-    return view.has_value() && view->is_extension_popup() && !Application::the().extension_popup_may_show(view->view_id(), url);
+    if (!view.has_value())
+        return false;
+    if (view->extension_sidebar_window().has_value())
+        return !Application::the().extension_sidebar_may_show(view->view_id(), url);
+    return view->is_extension_popup() && !Application::the().extension_popup_may_show(view->view_id(), url);
 }
 
 void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescriptor navigation, RefPtr<WebContentPage> source_page, Optional<WebContentPage::SourceOfNavigation> held_source, StartedInBrowserUI started_in_browser_ui)
@@ -722,11 +726,18 @@ CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initializ
     return { move(document), move(initialization) };
 }
 
+static void extension_document_did_go_away(CanonicalDocument const& document)
+{
+    if (auto const& host = document.host())
+        host->forget_extension_click(document.id());
+    ExtensionPorts::document_did_go_away(document.id());
+}
+
 CanonicalNavigable::~CanonicalNavigable()
 {
     if (m_active_session_history_entry) {
         if (auto const& document = m_active_session_history_entry->document_state->document) {
-            ExtensionPorts::document_did_go_away(document->id());
+            extension_document_did_go_away(*document);
             ExtensionWebNavigation::document_did_go_away(document->id());
         }
         m_active_session_history_entry->document_state->document = nullptr;
@@ -1462,7 +1473,7 @@ void CanonicalNavigable::abandon_populated_document(NonnullRefPtr<CanonicalDocum
     auto document = document_state->populated_document.release_nonnull();
     // NB: The scripts of a document that was about to be committed may have opened ports already.
     if (!m_active_session_history_entry || m_active_session_history_entry->document_state->document != document.ptr())
-        ExtensionPorts::document_did_go_away(document->id());
+        extension_document_did_go_away(*document);
     RefPtr<WebContentPage> host = document->host();
     if (!host || top_level_traversable().hosts(*this, *host) || pending_host_matches(*host))
         return;
@@ -1773,7 +1784,7 @@ bool CanonicalNavigable::is_script_closable() const
     if (auto view = traversable.view(); view.has_value() && view->is_extension_background_page())
         return false;
     // AD-HOC: Script of an extension's popup can close it, however far the popup navigated.
-    if (auto view = traversable.view(); view.has_value() && view->is_extension_popup())
+    if (auto view = traversable.view(); view.has_value() && (view->is_extension_popup() || view->extension_sidebar_window().has_value()))
         return true;
     return traversable.is_created_by_web_content()
         || traversable.session_history().size() == 1;
@@ -1990,7 +2001,7 @@ void CanonicalNavigable::did_commit_navigation(CanonicalSessionHistoryEntry& ent
     // The displaced document is gone, and its child navigables with it. When another page hosts the activated
     // document, the page that hosted the displaced one holds the navigable remotely from now on.
     if (document != previous_document) {
-        ExtensionPorts::document_did_go_away(previous_document->id());
+        extension_document_did_go_away(*previous_document);
         ExtensionWebNavigation::document_did_go_away(previous_document->id());
         ExtensionWebRequests::documents_may_have_gone_away();
         auto& traversable = top_level_traversable();

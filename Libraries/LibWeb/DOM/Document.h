@@ -30,6 +30,7 @@
 #include <LibGC/Weak.h>
 #include <LibGC/WeakHashMap.h>
 #include <LibGC/WeakHashSet.h>
+#include <LibGfx/Bitmap.h>
 #include <LibGfx/Point.h>
 #include <LibHTTP/Cache/CacheMode.h>
 #include <LibURL/Origin.h>
@@ -71,11 +72,13 @@
 #include <LibWeb/SVG/SVGPatternElement.h>
 #include <LibWeb/SVG/SVGUseElement.h>
 #include <LibWeb/TrustedTypes/TrustedHTML.h>
+#include <LibWeb/ValueParserRustFFI.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
 #include <LibWebCommon/CSS/PreferredColorScheme.h>
 #include <LibWebCommon/Fullscreen/FullscreenRequestType.h>
 #include <LibWebCommon/HTML/CrossOrigin/OpenerPolicy.h>
 #include <LibWebCommon/HTML/CrossProcessId.h>
+#include <LibWebCommon/HTML/FaviconChangeCause.h>
 #include <LibWebCommon/HTML/FocusTrigger.h>
 #include <LibWebCommon/HTML/RegistrableDomainSuffix.h>
 #include <LibWebCommon/HTML/SandboxingFlagSet.h>
@@ -410,9 +413,6 @@ public:
     void remove_find_in_page_highlighted_matches_whose_text_changed();
     void note_find_in_page_dim_changed();
 
-    Translation::DocumentTranslator& document_translator();
-    Translation::DocumentTranslator* document_translator_if_exists() { return m_document_translator.ptr(); }
-    void forget_document_translator();
     bool has_spelling_markers() const { return m_document_core.style_flags & RustFFI::DOCUMENT_STYLE_HAS_SPELLING_MARKERS; }
     bool editing_follows_caret() const { return m_document_core.style_flags & RustFFI::DOCUMENT_STYLE_EDITING_FOLLOWS_CARET; }
     void recompute_search_text_paint_states(Layout::BegunRead const&);
@@ -755,8 +755,7 @@ public:
     // held one can skip the removal-time bookkeeping that only such an element makes necessary.
     // NB: The flag is in the document's core, where libweb_rust reads it.
     bool has_element_with_auto_directionality() const { return m_document_core.style_flags & RustFFI::DOCUMENT_STYLE_HAS_ELEMENT_WITH_AUTO_DIRECTIONALITY; }
-    bool has_form_or_fieldset_element() const { return m_has_form_or_fieldset_element; }
-    void set_has_form_or_fieldset_element() { m_has_form_or_fieldset_element = true; }
+    bool has_form_or_fieldset_element() const { return m_document_core.extra_flags & RustFFI::DOCUMENT_EXTRA_HAS_FORM_OR_FIELDSET_ELEMENT; }
 
     SubtreeInsertionScope* subtree_insertion_scope() const { return m_subtree_insertion_scope; }
     void set_subtree_insertion_scope(Badge<SubtreeInsertionScope>, SubtreeInsertionScope* scope) { m_subtree_insertion_scope = scope; }
@@ -991,6 +990,12 @@ public:
     bool hidden() const;
     HTML::VisibilityState visibility_state() const { return m_visibility_state; }
 
+    // Whether the document has painted anything other than the default background, and whether it has painted content.
+    // https://w3c.github.io/paint-timing/#first-paint
+    // https://w3c.github.io/paint-timing/#first-contentful-paint
+    bool has_reported_first_paint() const;
+    bool has_reported_first_contentful_paint() const;
+
     // Whether a media element of this document is producing audible output (see HTMLMediaElement::update_audio_play_state()).
     bool is_playing_audio() const;
     void media_element_audio_play_state_changed(Badge<HTML::HTMLMediaElement>);
@@ -999,6 +1004,7 @@ public:
     void update_the_visibility_state(HTML::VisibilityState);
 
     void run_the_resize_steps();
+    bool has_resize_steps_to_run();
     void run_the_scroll_steps(double frame_timestamp);
     void schedule_scroll_anchor_adjustments();
     void flush_scroll_anchor_adjustments(Optional<CSS::StyleNodeID> scroller = {});
@@ -1021,6 +1027,9 @@ public:
         m_needs_media_query_list_evaluation = true;
         m_needs_media_rule_evaluation = true;
     }
+    void set_needs_media_query_evaluation_for_viewport_change();
+    CSS::Parser::ValueParserFFI::FfiSteadyViewport& steady_viewport_for_media_query_lists() const { return m_steady_viewport_for_media_query_lists; }
+    CSS::Parser::ValueParserFFI::FfiSteadyViewport& steady_viewport_for_media_rules() const { return m_steady_viewport_for_media_rules; }
     bool has_matching_dark_color_scheme_query() const;
     void note_matching_dark_color_scheme_query();
     void invalidate_dark_color_scheme_query_cache();
@@ -1127,11 +1136,11 @@ public:
     // root set; the layout node arena keeps the escape bit next to those roots.
     void record_partial_relayout_escape(PartialRelayoutEscapeReason);
 
+    GC::Ptr<Node> active_favicon() const { return m_active_favicon; }
     bool has_active_favicon() const { return !!m_active_favicon; }
-    void check_favicon_after_loading_link_resource();
-    void set_fallback_svg_favicon(HTML::DecodedImageData&, URL::URL icon_url, CSS::PreferredColorScheme);
+    void update_favicon(HTML::FaviconChangeCause);
+    void set_fallback_svg_favicon(HTML::DecodedImageData&, NonnullRefPtr<Gfx::Bitmap const>, URL::URL icon_url, CSS::PreferredColorScheme);
     void clear_fallback_svg_favicon() { m_fallback_svg_favicon.clear(); }
-    void update_svg_favicon_for_color_scheme();
 
     // https://html.spec.whatwg.org/multipage/dom.html#is-initial-about:blank
     bool is_initial_about_blank() const { return has_loading_flag(RustFFI::DocumentLoadingFlag::IsInitialAboutBlank); }
@@ -1672,24 +1681,15 @@ public:
     };
     StepsToFireBeforeunloadResult steps_to_fire_beforeunload(bool unload_prompt_shown);
 
-    // https://drafts.csswg.org/css-view-transitions-1/#dom-document-startviewtransition
-    GC::Ptr<ViewTransition::ViewTransition> start_view_transition(GC::Ptr<WebIDL::CallbackType> update_callback, GC::Ref<WebIDL::Promise> ready_promise, GC::Ref<WebIDL::Promise> update_callback_done_promise, GC::Ref<WebIDL::Promise> finished_promise);
-    // https://drafts.csswg.org/css-view-transitions-1/#perform-pending-transition-operations
+    GC::Ptr<GC::ForeignCell> view_transitions() const { return m_view_transitions; }
+    void set_view_transitions(GC::Ref<GC::ForeignCell> view_transitions) { m_view_transitions = view_transitions; }
+    bool has_active_view_transition() const;
     void perform_pending_transition_operations();
-    // https://drafts.csswg.org/css-view-transitions-1/#flush-the-update-callback-queue
-    void flush_the_update_callback_queue();
-    // https://drafts.csswg.org/css-view-transitions-1/#view-transition-page-visibility-change-steps
-    void view_transition_page_visibility_change_steps();
-
-    GC::Ptr<ViewTransition::ViewTransition> active_view_transition() const { return m_active_view_transition; }
-    bool has_active_view_transition() const { return !!m_active_view_transition; }
-    void set_active_view_transition(GC::Ptr<ViewTransition::ViewTransition> view_transition) { m_active_view_transition = view_transition; }
-    static constexpr size_t active_view_transition_offset() { return offsetof(Document, m_active_view_transition); }
+    void update_view_transition_pseudo_element_styles();
     bool rendering_suppression_for_view_transitions() const { return m_rendering_suppression_for_view_transitions; }
     void set_rendering_suppression_for_view_transitions(bool);
     CSS::StyleSheetState* dynamic_view_transition_style_sheet() const;
-    void set_show_view_transition_tree(bool value) { m_show_view_transition_tree = value; }
-    Vector<GC::Ptr<ViewTransition::ViewTransition>>& update_callback_queue() { return m_update_callback_queue; }
+    void ensure_dynamic_view_transition_style_sheet();
 
     void reset_cursor_blink_cycle();
 
@@ -1956,6 +1956,7 @@ private:
     GC::Ptr<Node> m_active_favicon;
     struct FallbackSVGFavicon {
         GC::Ref<HTML::DecodedImageData> image;
+        NonnullRefPtr<Gfx::Bitmap const> bitmap;
         URL::URL url;
         CSS::PreferredColorScheme color_scheme;
     };
@@ -2029,7 +2030,6 @@ private:
     bool m_decoded_svg_holds_foreign_content { false };
 
     bool m_needs_mathml_and_svg_user_agent_style_sheets { false };
-    bool m_has_form_or_fieldset_element { false };
     SubtreeInsertionScope* m_subtree_insertion_scope { nullptr };
 
     bool m_parser_cannot_change_the_mode { false };
@@ -2114,6 +2114,7 @@ private:
 
         bool operator==(VisualViewportState const& other) const = default;
     };
+    VisualViewportState visual_viewport_state();
     Optional<VisualViewportState> m_last_visual_viewport_state;
 
     HashTable<ViewportClient*> m_viewport_clients;
@@ -2124,6 +2125,11 @@ private:
     // Used by evaluate_media_queries_and_report_changes().
     bool m_needs_media_query_list_evaluation { false };
     bool m_needs_media_rule_evaluation { false };
+
+    // The viewport sizes over which what was evaluated last answers the same. Evaluating in the environments lent to
+    // libweb_rust narrows them, and nothing is evaluated yet where they hold no size.
+    mutable CSS::Parser::ValueParserFFI::FfiSteadyViewport m_steady_viewport_for_media_query_lists {};
+    mutable CSS::Parser::ValueParserFFI::FfiSteadyViewport m_steady_viewport_for_media_rules {};
 
     // Viewport axes whose readers have been marked since the last style update.
     StyleEnvironmentChange m_invalidated_viewport_axes {};
@@ -2171,9 +2177,7 @@ private:
     // It's responsibility of object that requires DocumentObserver to keep it alive.
     GC::WeakHashSet<DocumentObserver> m_document_observers;
 
-    // Every SVG use element connected to this document's node tree, maintained by SVGUseElement on insertion and
-    // removal. This lets SVG elements notify interested use elements about mutations without traversing the entire
-    // document. Not visited: registered elements are connected and thus kept alive by the tree.
+    // Not visited: registered elements are connected and thus kept alive by the tree.
     SVG::SVGUseElement::DocumentUseElementList m_svg_use_elements;
     HashMap<Utf16FlyString, GC::WeakHashSet<Element>> m_svg_marker_referrers;
 
@@ -2258,7 +2262,6 @@ private:
     u64 m_custom_highlight_states_row_generation { 0 };
     Utf16String m_find_in_page_active_match_text;
     Vector<GC::Ref<Range>> m_find_in_page_highlighted_matches;
-    OwnPtr<Translation::DocumentTranslator> m_document_translator;
     Vector<Utf16String> m_find_in_page_highlighted_match_texts;
     u64 m_find_in_page_highlighted_matches_dom_tree_version { 0 };
     u64 m_find_in_page_highlighted_matches_character_data_version { 0 };
@@ -2469,19 +2472,11 @@ private:
     HashTable<GC::Ref<Element>> m_render_blocking_elements;
     bool m_has_been_rendered { false };
 
-    // https://drafts.csswg.org/css-view-transitions-1/#document-active-view-transition
-    GC::Ptr<ViewTransition::ViewTransition> m_active_view_transition;
+    // The DocumentViewTransitions of Bindings/Rust/src/view_transition/document_view_transitions.rs.
+    GC::Ptr<GC::ForeignCell> m_view_transitions;
 
     // https://drafts.csswg.org/css-view-transitions-1/#document-rendering-suppression-for-view-transitions
     bool m_rendering_suppression_for_view_transitions { false };
-
-    // https://drafts.csswg.org/css-view-transitions-1/#document-dynamic-view-transition-style-sheet
-
-    // https://drafts.csswg.org/css-view-transitions-1/#document-show-view-transition-tree
-    bool m_show_view_transition_tree { false };
-
-    // https://drafts.csswg.org/css-view-transitions-1/#document-update-callback-queue
-    Vector<GC::Ptr<ViewTransition::ViewTransition>> m_update_callback_queue = {};
 
     // https://www.w3.org/TR/css-properties-values-api-1/#dom-window-registeredpropertyset-slot
     HashMap<Utf16FlyString, CSS::CustomPropertyRegistration> m_registered_property_set;

@@ -21,15 +21,17 @@ use crate::dom::attributes::RepeatedAttributes;
 use crate::dom::attributes::append_attributes_to_new_element;
 use crate::dom::attributes::release_qualified_name;
 use crate::dom::element_factory::ElementRegistry;
-use crate::dom::element_factory::create_an_element;
 use crate::dom::element_factory::create_an_uncustomized_html_element;
 use crate::dom::element_factory::create_element_in_html_namespace;
 use crate::dom::element_interface::html_element_interface;
+use crate::dom::insert::insert;
 use crate::dom::insert::parser_insert;
 use crate::dom::links::append_new_child_for_parser;
 use crate::dom::links::append_new_text_for_parser;
+use crate::dom::links::finish_element_for_parser;
 use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
+use crate::dom::node_core::DOCUMENT_HAS_MUTATION_LISTENER;
 use crate::dom::node_core::DOCUMENT_IS_HTML_DOCUMENT;
 use crate::dom::node_objects::create_document_fragment;
 use crate::dom::node_objects::create_text;
@@ -41,11 +43,12 @@ use crate::dom::rooted_nodes::RootedNodes;
 use crate::dom::rooted_nodes::with_rooted_nodes;
 use crate::dom::strings::FlyStringField;
 use crate::dom::strings::units_contain_ascii;
-use crate::html::form_controls::is_resettable;
+use crate::html::form_controls::is_resettable_html_element_class;
 use crate::html::form_controls::run_reset_algorithm_of_new_element;
-use crate::html::form_owner::is_form_associated_element;
 use crate::html::parser::insert_node_for_parser;
 use crate::html::parser::utf16_view_from_ffi;
+use crate::html::text_control::INPUT_PARSER_IS_APPENDING_ATTRIBUTES;
+use crate::html::text_control::text_control_core;
 use crate::html::the_end::run_the_end_without_an_html_parser;
 use crate::namespace;
 use crate::stage::MainThread;
@@ -57,7 +60,6 @@ unsafe extern "C" {
     fn web_html_fragment_fast_path_shared_element_data_cache(document: &NodeCell) -> *mut c_void;
     /// Sets the encoding of `document` to UTF-8, its source to `source`, and its mode to "quirks".
     fn web_html_fragment_fast_path_begin_document(document: &NodeCell, source: RustFfiHtmlUtf16View);
-    fn web_html_fragment_fast_path_set_parser_is_appending_attributes(input: &NodeCell, is_appending: bool);
 }
 
 /// The interned string with the code units of `input` in `start..start + length`, which are lowercase ASCII letters,
@@ -199,8 +201,8 @@ fn make_string(input: Utf16View<'_>, start: u32, length: u32, is_ascii: bool) ->
 /// What making the elements of a tag name of the fragment takes.
 struct TagInterface {
     qualified_name: NonNull<QualifiedNameImpl>,
-    /// The element interface for the name, or none for a name that can have a custom element definition.
-    interface: Option<NodeClassId>,
+    interface: NodeClassId,
+    resettable: bool,
     repeated_attributes: Option<RepeatedAttributes>,
 }
 
@@ -215,27 +217,27 @@ struct KnownAttributeName {
 const MAX_KNOWN_ATTRIBUTE_NAMES: usize = 16;
 
 /// Builds the nodes of `fragment`, scanned from `input`, with the node document `document` and the custom element
-/// registry `registry`, and pushes each node without a parent to `top_level_nodes`.
+/// registry `registry`. The top-level nodes are collected in `top_level_nodes` or appended to the
+/// detached `initial_parent` that `top_level_nodes` already holds.
 fn build(
     main_thread: &mut MainThread<'_>,
     fragment: &ScannedFragment,
     input: Utf16View<'_>,
     document: NodeRef,
     registry: ElementRegistry,
+    initial_parent: Option<NodeRef>,
     top_level_nodes: &mut RootedNodes<'_>,
 ) {
     // OPTIMIZATION: Elements with the same attributes share one attribute list, which the document keeps for them.
     // SAFETY: The document is live, and this runs on the main thread.
     let shared_lists = unsafe { web_html_fragment_fast_path_shared_element_data_cache(document.cell()) };
 
-    // OPTIMIZATION: Each parent is an element made here, which takes any child and is not connected, and each node is
-    //               new and has no parent or children yet, so the node is linked without checking those, and without
-    //               the steps of linking it that can do nothing for a tree no one has seen. Inserting the top-level
-    //               nodes runs the insertion steps for every node.
-    // NB: Each parent was appended to a top-level node that the list keeps alive, or to one of its descendants.
-    // The parent links we set as we go are also the stack of open elements.
-    // The top-level nodes have no parent until after the fragment has been built.
-    let mut parent = None;
+    // OPTIMIZATION: The nodes and their parents are new and detached. Link them without the checks or
+    //               insertion steps that can do nothing for a tree no one has seen. Inserting the roots
+    //               runs the insertion steps for every node.
+    // NB: The list keeps every open element alive, directly or through an ancestor. The parent links
+    //     we set as we go are also the stack of open elements.
+    let mut parent = initial_parent;
 
     let mut recent_long_strings = RecentLongStrings::default();
     let mut find_or_make_string = |start: u32, length: u32, is_ascii: bool| match input {
@@ -264,37 +266,33 @@ fn build(
             unsafe { qualified_name::ensure(main_thread, tag_name, 0, namespace::HTML.raw_identity()) };
         // SAFETY: The name is held.
         let local_name = unsafe { qualified_name.as_ref() }.local_name();
-        // NB: The scanner takes no custom element names, which all hold a hyphen. One that it took
-        //     regardless would get its definition looked up.
-        let interface = (!units_contain_ascii(local_name.units(), b'-')).then(|| html_element_interface(local_name));
+        // The scanner only accepts built-in tags without an is attribute. No custom element
+        // definition can apply, so the interface alone tells whether to run the reset algorithm.
+        assert!(!units_contain_ascii(local_name.units(), b'-'));
+        let interface = html_element_interface(local_name);
         tag_interfaces.push(TagInterface {
             qualified_name,
             interface,
+            resettable: is_resettable_html_element_class(interface),
             repeated_attributes: None,
         });
     }
     let attributes = fragment.attributes();
     for operation in fragment.operations() {
+        let mut close_count = usize::from(operation.close_count);
         match operation.kind {
             RustFfiHtmlFragmentOperationKind::AppendElement { tag_slot, is_void } => {
                 let tag_interface = &mut tag_interfaces[usize::from(tag_slot)];
                 // SAFETY: The name is held.
                 let name = unsafe { tag_interface.qualified_name.as_ref() };
-                let element = match tag_interface.interface {
-                    Some(interface) => {
-                        create_an_uncustomized_html_element(main_thread, document, interface, name, registry)
-                    }
-                    None => create_an_element(main_thread, document, name, None, false, registry),
-                };
+                let element =
+                    create_an_uncustomized_html_element(main_thread, document, tag_interface.interface, name, registry);
                 if operation.length > 0 {
                     // OPTIMIZATION: An input element leaves the steps for its checked and value attributes to the reset
                     //               algorithm, which runs below. The scanner only takes the Text and Checkbox states.
-                    let is_input = element.class_id() == NodeClassId::HTMLInputElement;
+                    let is_input = tag_interface.interface == NodeClassId::HTMLInputElement;
                     if is_input {
-                        // SAFETY: The element is live.
-                        unsafe {
-                            web_html_fragment_fast_path_set_parser_is_appending_attributes(element.cell(), true);
-                        }
+                        text_control_core(&element).set(INPUT_PARSER_IS_APPENDING_ATTRIBUTES, true);
                     }
                     // OPTIMIZATION: The scanner only reuses a nonempty run on the tape for identical attributes.
                     //               If we kept the shared list for that run, skip making the names and values again.
@@ -369,24 +367,20 @@ fn build(
                         }
                     }
                     if is_input {
-                        // SAFETY: The element is live.
-                        unsafe {
-                            web_html_fragment_fast_path_set_parser_is_appending_attributes(element.cell(), false);
-                        }
+                        text_control_core(&element).set(INPUT_PARSER_IS_APPENDING_ATTRIBUTES, false);
                     }
                 }
                 // OPTIMIZATION: The element is new, not connected and not styled, so the reset skips the steps that can
                 //               do nothing for it.
-                if is_form_associated_element(element) && is_resettable(element) {
+                if tag_interface.resettable {
                     run_reset_algorithm_of_new_element(main_thread, element);
                 }
                 match parent {
                     None => top_level_nodes.push(element),
                     Some(parent) => append_new_child_for_parser(parent, element),
                 }
-                if !is_void {
-                    parent = Some(element);
-                }
+                parent = Some(element);
+                close_count += usize::from(is_void);
             }
             RustFfiHtmlFragmentOperationKind::AppendText {
                 is_ascii,
@@ -408,10 +402,11 @@ fn build(
                 }
             }
         }
-        for _ in 0..operation.close_count {
-            parent = parent.expect("the scanner matched every end tag").parent();
+        for _ in 0..close_count {
+            parent = finish_element_for_parser(parent.expect("the scanner matched every end tag"));
         }
     }
+    debug_assert!(parent == initial_parent);
     for tag_interface in tag_interfaces {
         release_qualified_name(main_thread, tag_interface.qualified_name);
         if let Some(run) = tag_interface.repeated_attributes {
@@ -470,7 +465,7 @@ fn try_parse_into_detached_nodes(
     };
     let document = context.document();
     let registry = ElementRegistry::look_up(document, context);
-    build(main_thread, &fragment, input, document, registry, top_level_nodes);
+    build(main_thread, &fragment, input, document, registry, None, top_level_nodes);
     true
 }
 
@@ -525,12 +520,17 @@ fn try_parse_document(main_thread: &mut MainThread<'_>, document: NodeRef, input
     // OPTIMIZATION: Markup without a doctype whose content is in the fragment fast path's subset of in-body markup,
     //               such as a template given to DOMParser, gets the same document as from the tree builder: the
     //               document is in quirks mode, leading whitespace is dropped, and an html element holds an empty head
-    //               and a body with the content. Like innerHTML's fast path, the nodes below each top-level node of the
-    //               content are linked without the insertion steps, which inserting that node into the body then runs
-    //               for its whole subtree. No parser is created, so the input is not copied into a tokenizer that
-    //               would keep it for as long as the document keeps its parser.
+    //               and a body with the content. Build the whole body from the scanner's tape while detached, then
+    //               connect it once. Inserting the body runs the insertion steps of all those nodes in tree order.
+    //               No parser is created, so the input is not copied into a tokenizer that would keep it for as
+    //               long as the document keeps its parser.
     //               Nothing can observe the difference, since no script runs while the document is parsed.
     if document.first_child().is_some() || document.document_core().flags() & DOCUMENT_IS_HTML_DOCUMENT == 0 {
+        return false;
+    }
+
+    // NB: Keep individual insertion records for DevTools, translation and accessibility.
+    if document.document_core().flags() & DOCUMENT_HAS_MUTATION_LISTENER != 0 {
         return false;
     }
 
@@ -553,16 +553,17 @@ fn try_parse_document(main_thread: &mut MainThread<'_>, document: NodeRef, input
     };
     let html = insert_html_element(main_thread, document, "html");
     insert_html_element(main_thread, html, "head");
-    let body = insert_html_element(main_thread, html, "body");
+    let body = create_element_in_html_namespace(main_thread, document, &ak::Utf16FlyString::from_utf8("body"));
     assert!(can_parse_in_context(body));
 
-    // NB: The content is parsed in the context of the body.
+    // NB: The scanner accepts no scripts or custom elements that could see the body being built.
     let registry = ElementRegistry::look_up(document, body);
-    with_rooted_nodes(main_thread, |main_thread, body_children| {
-        build(main_thread, &fragment, content, document, registry, body_children);
-        for &child in body_children.as_slice() {
-            insert_node_for_parser(main_thread, body, child, None);
-        }
+    with_rooted_nodes(main_thread, |main_thread, nodes| {
+        nodes.push(body);
+        build(main_thread, &fragment, content, document, registry, Some(body), nodes);
+        // OPTIMIZATION: Use the DOM insertion path to share the checks for the whole connecting
+        //               subtree. The html element needs no parser-specific handling of its children.
+        insert(main_thread, body, &[body], html, None, false);
     });
 
     run_the_end_without_an_html_parser(document.cell());

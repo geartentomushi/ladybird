@@ -84,12 +84,7 @@ public:
     void set_palette_impl(Gfx::PaletteImpl&);
     void set_viewport(Web::DevicePixelSize const&, double device_pixel_ratio);
     void set_hosted_root_viewport(Web::HTML::CrossProcessId, Web::DevicePixelSize const&, Web::DevicePixelRect const& viewport_intersection, double device_pixel_ratio);
-    void set_screen_rects(Vector<Web::DevicePixelRect> const& rects, Vector<Web::DevicePixelRect> const& available_rects, size_t main_screen_index)
-    {
-        m_all_screen_rects = rects;
-        m_all_available_screen_rects = available_rects;
-        m_main_screen_index = main_screen_index;
-    }
+    void set_screen_rects(Vector<Web::DevicePixelRect> const& rects, Vector<Web::DevicePixelRect> const& available_rects, size_t main_screen_index);
     void set_zoom_level(double zoom_level);
     void set_maximum_frames_per_second(double maximum_frames_per_second);
     void set_frame_rate_capped(bool capped) { m_frame_rate_capped = capped; }
@@ -266,6 +261,7 @@ private:
     virtual bool has_rendering_opportunity() const override;
     virtual void did_finish_rendering_update() override;
     void report_preferred_size_if_changed();
+    void report_first_paints();
     virtual void set_manual_rendering_opportunities(bool enabled) override;
     virtual void inject_rendering_opportunity(double frame_time, Optional<double> cadence, bool is_display_tick) override;
     virtual void page_did_change_title(Utf16String const&) override;
@@ -306,7 +302,7 @@ private:
     virtual void page_did_request_set_prompt_text(Utf16String const&) override;
     virtual void page_did_request_accept_dialog() override;
     virtual void page_did_request_dismiss_dialog() override;
-    virtual void page_did_change_favicon(Web::HTML::CrossProcessId document_id, Optional<URL::URL> const& icon_url, Gfx::Bitmap const&, Web::HTML::FaviconChangeCause) override;
+    virtual void page_did_change_favicon(Web::HTML::CrossProcessId document_id, Optional<URL::URL> const& icon_url, Optional<Gfx::Bitmap const&>, Web::HTML::FaviconChangeCause) override;
     virtual Optional<Core::SharedVersion> page_did_request_document_cookie_version(Core::SharedVersionIndex document_index) override;
     virtual void page_did_receive_document_cookie_version_buffer(Core::AnonymousBuffer document_cookie_version_buffer) override;
     virtual void page_did_request_document_cookie_version_index(Web::HTML::EnvironmentSettingsObject const&, Web::UniqueNodeID document_id, String const& domain) override;
@@ -371,7 +367,7 @@ private:
     virtual bool page_did_request_record_reported_session_history_for_testing() override;
     virtual String page_did_request_reported_session_history_for_testing() override;
     virtual void request_file(Web::FileRequest) override;
-    virtual void request_extension_resource(URL::URL const&, StringView method, Optional<Web::HTML::CrossProcessId> client_document_id, Optional<URL::URL> const& document_url, Optional<URL::URL> const& url_that_redirected, StringView web_request_type, ExtensionResourceCallback) override;
+    virtual void request_extension_resource(URL::URL const&, StringView method, Optional<Web::HTML::CrossProcessId> client_document_id, bool has_origin_of_url_unlike_client, Optional<URL::URL> const& document_url, Optional<URL::URL> const& url_that_redirected, StringView web_request_type, ExtensionResourceCallback) override;
     virtual void page_did_send_extension_api_request(Web::HTML::CrossProcessId document_id, Optional<String> content_script_extension_uuid, u64 request_id, String namespace_name, String function_name, String arguments_json) override;
     virtual void page_did_control_extension_response_filter(Web::HTML::CrossProcessId document_id, u64 filter_id, u8 command, u64 argument, ReadonlyBytes data) override;
     virtual void page_did_reply_to_extension_event(Web::HTML::CrossProcessId document_id, Optional<String> content_script_extension_uuid, u64 token, bool has_listeners, bool has_response, Optional<String> response_json, Optional<String> error) override;
@@ -551,6 +547,8 @@ private:
     bool m_rendering_opportunity_for_current_update { false };
     bool m_manual_rendering_opportunities { false };
     Optional<Gfx::IntSize> m_last_reported_preferred_size;
+    bool m_has_reported_first_paint { false };
+    bool m_has_reported_first_contentful_paint { false };
     Optional<double> m_granted_rendering_opportunity_time;
     // Cadence in milliseconds. Zero means uncapped. An absent value means the cadence is unknown.
     Optional<double> m_granted_rendering_opportunity_cadence;
@@ -561,6 +559,7 @@ private:
     Optional<Web::HTML::CrossProcessId> m_pending_root_navigable_id;
 
     RefPtr<Core::Timer> m_accessibility_update_timer;
+    bool m_accessibility_publish_is_queued { false };
     AK::Duration m_last_accessibility_publish_duration;
     Web::UniqueNodeID m_last_accessibility_publish_document_id { 0 };
     // What the UI process was last sent of the accessibility tree, and the number of the last tree sent: Each change

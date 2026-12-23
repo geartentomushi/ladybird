@@ -30,7 +30,46 @@ WPT_KNOWN_FLAKY_FILE_TIMEOUTS = {
     "/web-based-payment-handler/untrusted-event.https.html",
     "/webrtc/RTCPeerConnection-explicit-rollback-iceGatheringState.html",
 }
+WPT_KNOWN_FILE_TIMEOUTS = {
+    # Upstream ff166bbf05 skips the load event when window.stop() runs after parsing, as Chrome does (Firefox still
+    # fires it). The page then navigates to about:blank, so the harness never sees the crash test's own load.
+    json.dumps(["", "/html/semantics/document-metadata/the-link-element/link-error-handler-triggers-abort-crash.html"]),
+}
 WPT_KNOWN_SUBTEST_FAILURES = {
+    # Upstream e212002ffb lays out a legend outside a fieldset according to its own display, as the HTML rendering rules
+    # expect, so a standalone legend's @starting-style display: inline now starts a display transition. Chrome blockifies
+    # every legend; Firefox keeps standalone legends inline but passes only because it does not transition display.
+    json.dumps(
+        [
+            "",
+            "/css/css-transitions/starting-style-adjustment.html",
+            "The display property in <legend> @starting-style should be blockified so no transition should start",
+        ]
+    ),
+    # Upstream now supports ident() and random-item(), which exposes a fork master bug: animation-tainted custom
+    # properties are not ignored by animation properties (animation-name: var(--animated) also uses the value, unlike
+    # Chrome). Master's old pass was vacuous: it parsed neither function, so animation-name fell back to none.
+    json.dumps(
+        [
+            "",
+            "/css/css-values/ident-function-taint-animation.html",
+            "ident() preserves animation taint so animation-name uses its fallback",
+        ]
+    ),
+    json.dumps(
+        [
+            "",
+            "/css/css-values/random-item-taint-animation.html",
+            "animation taint from the selected item makes animation-name use its fallback",
+        ]
+    ),
+    json.dumps(
+        [
+            "",
+            "/css/css-values/random-item-taint-animation.html",
+            "animation taint from the <random-key> makes animation-name use its fallback",
+        ]
+    ),
     # Upstream 1b1e4481f90 makes clients.get() wait for the client to be execution ready, as the spec says.
     # The test's worker awaits get() before it answers the navigation, so the frame never loads; Chrome fails too.
     # The old pass was vacuous: no message ever arrived, so messageData stayed undefined.
@@ -532,6 +571,7 @@ def wpt_candidates(
         entry
         for entry in [*regressions("wpt", previous, current), *unchecked, *attempted]
         if not (entry["test"] in WPT_KNOWN_SUBTEST_FAILURES and entry["after"] == "FAIL")
+        and not (entry["test"] in WPT_KNOWN_FILE_TIMEOUTS and entry["after"] == "TIMEOUT")
     ]
     if not seed:
         return candidates, True

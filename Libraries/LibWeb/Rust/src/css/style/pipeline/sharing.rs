@@ -10,16 +10,15 @@
 //!
 //! Two elements agree when their parents are the same element or shared a style through this cache, which by
 //! induction makes their ancestor chains indistinguishable to selectors, and they themselves have
-//! the same tag, namespace, type attribute, relevant classes and states, no id a selector tests for,
-//! and no declarations of their own. Rules that read anything beyond that, such as other attributes or siblings,
-//! revalidate: they are evaluated for the element and must match exactly as they matched the
-//! candidate.
+//! the same tag, namespace, relevant attributes, classes and states, no id a selector tests for,
+//! and no declarations of their own. Rules that read anything beyond that, such as siblings or
+//! attributes in any namespace, revalidate: they must match exactly as they matched the candidate.
 //!
 //! The children of two shadow roots can also agree. Selectors in a shadow tree see a featureless
 //! host except through selectors such as `:host()`, which revalidate. Start the same induction
 //! at roots with the same sheets and layers when their children inherit the same style.
 
-use super::super::index::StateSet;
+use super::super::index::{AttributeFact, StateSet};
 use super::super::pointer_key::PointerKey;
 use super::super::*;
 use super::invalidation::Trigger;
@@ -28,10 +27,11 @@ use super::projection::ElementFacts;
 use super::records::{Record, Records};
 use super::rules::{RuleIndex, ScopeGroupID};
 use smallvec::SmallVec;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-/// How many recently styled elements each thread keeps to share with.
-const CAPACITY: usize = 16;
+/// One bit per candidate in a bucket.
+const CAPACITY: usize = u64::BITS as usize;
+const BUCKETS: usize = 32;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Parents {
@@ -51,7 +51,32 @@ enum Parents {
     },
 }
 
-/// What two elements must agree on, besides the class prefix, custom states and parts, to share.
+/// Whether any selector tests an ID or class depends on the rule index alone.
+/// Remember recent answers within this pass so repeated elements do not have
+/// to search the segments of every sheet again for the same names.
+#[derive(Default)]
+pub(super) struct TestedNames {
+    entries: [Option<(Trigger, bool)>; 32],
+}
+
+impl TestedNames {
+    fn contains(&mut self, index: &RuleIndex, name: Trigger) -> bool {
+        let (Trigger::Class(atom) | Trigger::Id(atom)) = name else {
+            unreachable!("only IDs and classes enter the sharing key");
+        };
+        let slot = &mut self.entries[atom.0 as usize % self.entries.len()];
+        if let Some((held, answer)) = *slot
+            && held == name
+        {
+            return answer;
+        }
+        let answer = index.tests_name(name);
+        *slot = Some((name, answer));
+        answer
+    }
+}
+
+/// What two elements must agree on, besides their lists, to share.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct SharingKey {
     parents: Parents,
@@ -135,13 +160,14 @@ fn parents_of(
 pub(super) fn key_of(
     state: &RetainedState,
     index: &RuleIndex,
+    tested: &mut TestedNames,
     records: &Records<'_>,
     node: StyleNodeID,
     facts: &ElementFacts,
 ) -> Option<SharingKey> {
     let id = facts.id();
     if state.is_quirks_table(node)
-        || (id != StyleAtomID::NONE && index.tests_name(Trigger::Id(id)))
+        || (id != StyleAtomID::NONE && tested.contains(index, Trigger::Id(id)))
         || state.element_declarations.has_declarations(node)
         || state.projection.shadow_root_of(node).is_some()
         || !state.projection.part_hosts_of(node).is_empty()
@@ -165,7 +191,7 @@ pub(super) fn key_of(
     let classes = facts.classes();
     let (last_class, class_prefix_len) = classes
         .iter()
-        .rposition(|&class| index.tests_name(Trigger::Class(class)))
+        .rposition(|&class| tested.contains(index, Trigger::Class(class)))
         .map_or((StyleAtomID::NONE, 0), |i| (classes[i], i));
     Some(SharingKey {
         parents,
@@ -202,21 +228,56 @@ struct Candidate {
     revalidation: Revalidation,
 }
 
+/// The first candidates of each bucket in a parallel traversal are available to all its tasks.
+/// A worker can give an element the identity of a sibling another worker styled, so their children
+/// can agree on their parent too. Once published a candidate stays put until all the tasks finish.
 #[derive(Default)]
-pub(super) struct SharingCache {
-    /// Most recently styled last.
-    candidates: std::collections::VecDeque<Candidate>,
+pub(super) struct ParallelCandidates {
+    buckets: [[OnceLock<Candidate>; 4]; BUCKETS],
 }
 
-fn same_type_attribute(left: &ElementFacts, right: &ElementFacts) -> bool {
-    if left.attributes().is_empty() && right.attributes().is_empty() {
-        return true;
+impl ParallelCandidates {
+    /// Elements that differ only in which selectors revalidate can fill a bucket on their own.
+    /// Let a full bucket spill into its neighbor. Readers stop at the first unpublished slot,
+    /// so they still search just one bucket in the usual case.
+    fn slots(&self, bucket: usize) -> impl Iterator<Item = &OnceLock<Candidate>> {
+        self.buckets[bucket].iter().chain(&self.buckets[(bucket + 1) % BUCKETS])
     }
-    let name = selector_analysis::type_attribute_name();
+}
+
+#[derive(Default)]
+pub(super) struct SharingCache {
+    pub(super) parallel: Option<Arc<ParallelCandidates>>,
+    candidates: Vec<Candidate>,
+    buckets: [u64; BUCKETS],
+    next: usize,
+}
+
+impl SharingKey {
+    /// Avoid looking through all the candidates with other parents, tags or classes.
+    /// A collision just makes us check more keys.
+    fn bucket(&self) -> usize {
+        // A repeated subtree can give its parents a fixed stride in the identity space.
+        let parent = match &self.parents {
+            Parents::Elements { parent, .. } => parent.raw() ^ (parent.raw() >> BUCKETS.ilog2()),
+            Parents::ShadowRoot { .. } => 0,
+        };
+        (parent ^ self.tag.0 ^ self.last_class.0) as usize % BUCKETS
+    }
+}
+
+/// Compare attributes a selector could test once instead of matching all the rules
+/// testing them again. Selectors with a namespace prefix, a mixed-case name
+/// or the raw spelling of the id or class attribute still revalidate.
+fn same_attributes(state: &RetainedState, left: &ElementFacts, right: &ElementFacts) -> bool {
+    let revalidated = selector_analysis::revalidated_attributes();
+    let tested = |attribute: &&AttributeFact| {
+        !revalidated.contains(&attribute.name) && state.selector_tested_attribute_names().contains(&attribute.name)
+    };
     left.attributes()
         .iter()
-        .filter(|attr| attr.name == name)
-        .eq(right.attributes().iter().filter(|attr| attr.name == name))
+        .filter(tested)
+        .eq(right.attributes().iter().filter(tested))
 }
 
 impl SharingCache {
@@ -225,17 +286,32 @@ impl SharingCache {
     /// everything else.
     pub(super) fn find(
         &mut self,
-        projection: &super::projection::Projection,
+        state: &RetainedState,
         records: &Records<'_>,
         node: StyleNodeID,
         key: &SharingKey,
         facts: &ElementFacts,
         mut revalidate: impl FnMut() -> Option<Revalidation>,
     ) -> Option<(Arc<Record>, StyleNodeID)> {
+        let projection = &state.projection;
         let mut revalidation = None;
-        let position = self.candidates.iter().rposition(|candidate| {
+        let bucket = key.bucket();
+        let mut local = self.buckets[bucket];
+        let recent = std::iter::from_fn(|| {
+            if local == 0 {
+                return None;
+            }
+            let index = local.trailing_zeros() as usize;
+            local &= local - 1;
+            Some(&self.candidates[index])
+        });
+        let parallel = self
+            .parallel
+            .iter()
+            .flat_map(|table| table.slots(bucket).map_while(OnceLock::get));
+        for candidate in recent.chain(parallel) {
             if candidate.key != *key {
-                return false;
+                continue;
             }
             // An animation name or a position fallback can refer to the tree the declaration
             // came from. A shared record, including one of a pseudo-element, would keep it.
@@ -246,27 +322,28 @@ impl SharingCache {
                         .iter()
                         .any(|(_, record)| record.rare().declaration_scopes.name_shadow_tree()))
             {
-                return false;
+                continue;
             }
             let Some(held) = projection.facts(candidate.identity) else {
-                return false;
+                continue;
             };
-            if held.classes()[..key.class_prefix_len] != facts.classes()[..key.class_prefix_len]
-                || !same_type_attribute(held, facts)
-                || held.custom_states() != facts.custom_states()
-                || held.parts() != facts.parts()
+            if held.lists_identity() != facts.lists_identity()
+                && (held.classes()[..key.class_prefix_len] != facts.classes()[..key.class_prefix_len]
+                    || !same_attributes(state, held, facts)
+                    || held.custom_states() != facts.custom_states()
+                    || held.parts() != facts.parts())
             {
-                return false;
+                continue;
             }
-            revalidation
+            if revalidation
                 .get_or_insert_with(&mut revalidate)
                 .as_ref()
                 .is_some_and(|revalidation| *revalidation == candidate.revalidation)
-        })?;
-        let candidate = self.candidates.remove(position)?;
-        let found = (candidate.record.clone(), candidate.identity);
-        self.candidates.push_back(candidate);
-        Some(found)
+            {
+                return Some((candidate.record.clone(), candidate.identity));
+            }
+        }
+        None
     }
 
     pub(super) fn insert(
@@ -276,14 +353,34 @@ impl SharingCache {
         identity: StyleNodeID,
         revalidation: Revalidation,
     ) {
-        if self.candidates.len() == CAPACITY {
-            self.candidates.pop_front();
-        }
-        self.candidates.push_back(Candidate {
+        let mut candidate = Candidate {
             key,
             record,
             identity,
             revalidation,
-        });
+        };
+        // The traversal has installed the element's record, matches and pseudo-elements before
+        // publishing the candidate here. A reader of the slot can now read them all by identity.
+        if let Some(table) = &self.parallel {
+            for slot in table.slots(candidate.key.bucket()) {
+                if slot.get().is_none() {
+                    match slot.set(candidate) {
+                        Ok(()) => return,
+                        Err(ours) => candidate = ours,
+                    }
+                }
+            }
+        }
+        // Keep the most recent insertions in a ring. No candidate moves on a hit.
+        let slot = self.next;
+        self.next = (slot + 1) % CAPACITY;
+        let bit = 1 << slot;
+        if self.candidates.len() == CAPACITY {
+            self.buckets[self.candidates[slot].key.bucket()] &= !bit;
+            self.candidates[slot] = candidate;
+        } else {
+            self.candidates.push(candidate);
+        }
+        self.buckets[self.candidates[slot].key.bucket()] |= bit;
     }
 }

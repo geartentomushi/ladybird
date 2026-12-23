@@ -14,7 +14,7 @@ use super::super::index::subtree_key_bits;
 use super::super::input_types::TransactionFactSide;
 use super::super::input_types::{
     STYLE_REACTION_FONT_INPUTS_CHANGED, STYLE_REACTION_PUBLISHED_STYLE, STYLE_REACTION_RECOMPUTE_DESCENDANT_STYLES,
-    StyleEnvironment, StyleUpdate,
+    STYLE_REACTION_VIEWPORT_MOVED, StyleEnvironment, StyleUpdate,
 };
 use super::super::selector_evaluation::StructuralRead;
 use super::super::*;
@@ -41,7 +41,7 @@ use crate::css::style::custom_property_cascade::{
 use crate::css::style::memory_report::{MemoryOwner, MemoryReport};
 use crate::fork::ForkReset;
 use smallvec::SmallVec;
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -624,7 +624,7 @@ impl Live {
             .note_moved(transaction.style_inputs.iter().map(|&(node, _)| node));
         self.kept_hidden_records
             .note_left(changes.iter().filter_map(|&(node, change)| match change {
-                ElementChange::Relations(_, None) => Some(node),
+                ElementChange::Relations { new: None, .. } => Some(node),
                 _ => None,
             }));
         if transaction.has_no_element_inputs() && changes.is_empty() && transaction.rule_changes.is_empty() {
@@ -634,7 +634,10 @@ impl Live {
             .extend(transaction.style_inputs.iter().map(|&(node, _)| node));
         self.kept_hidden
             .extend(changes.iter().filter_map(|&(node, change)| match change {
-                ElementChange::ArrivingFacts | ElementChange::Id(..) => Some(node),
+                ElementChange::Relations {
+                    arriving_facts: true, ..
+                }
+                | ElementChange::Id(..) => Some(node),
                 _ => None,
             }));
         self.note_rule_changes(state, &transaction.rule_changes);
@@ -1211,7 +1214,7 @@ impl Live {
         };
         for &(node, change) in element_changes {
             match change {
-                ElementChange::Relations(old, new) => {
+                ElementChange::Relations { old, new, .. } => {
                     let old_parent = old.and_then(|relations| relations.parent);
                     let new_parent = new.and_then(|relations| relations.parent);
                     match (old, new) {
@@ -1225,9 +1228,30 @@ impl Live {
                         }
                         (None, None) => self.records.forget(node),
                         (old, Some(new)) if old.is_none_or(|old| old.parent != new.parent) => {
-                            self.hints.add(node, RESTYLE_SELF | RESTYLE_DESCENDANTS);
+                            // A parent arriving in the same transaction already rematches its
+                            // entire subtree. Slotted children can inherit from a different tree,
+                            // and a shadow root holds no relations of its own.
+                            let arrives_with_parent = old.is_none()
+                                && new.assigned_slot.is_none()
+                                && new_parent.is_some_and(|parent| {
+                                    !projection.is_connected_on(TransactionFactSide::Before, parent)
+                                        && projection.is_connected_on(TransactionFactSide::After, parent)
+                                });
+                            if !arrives_with_parent {
+                                self.hints.add(node, RESTYLE_SELF | RESTYLE_DESCENDANTS);
+                            }
                             // NB: The element and its children are matched again, which notes anew what they read.
                             projection.forget_structural_flags(node);
+                            // An arrival is restyled in full. If no style read the parent's emptiness
+                            // or the positions or siblings of its children, it has no sibling work
+                            // to queue either. Relative selectors still see every change of relations.
+                            if old.is_none()
+                                && new_parent.is_some_and(|parent| {
+                                    projection.structural_flags(parent) == StructuralFlags::default()
+                                })
+                            {
+                                continue;
+                            }
                             moves.push((node, false, new.next_element_sibling));
                             new_previous_siblings.extend(
                                 new.next_element_sibling
@@ -1269,7 +1293,6 @@ impl Live {
                     }
                 }
                 // An element arriving is restyled with its descendants.
-                ElementChange::ArrivingFacts => self.hints.add(node, RESTYLE_SELF | RESTYLE_DESCENDANTS),
                 ElementChange::State(fact) => add_trigger(by_element, node, Trigger::State(fact)),
                 ElementChange::Feature(feature) => {
                     match feature {
@@ -1294,7 +1317,12 @@ impl Live {
                             add_trigger(by_element, node, Trigger::CustomState(state));
                         }
                         LocalFeatureKey::Emptiness => add_trigger(by_element, node, Trigger::Emptiness),
-                        LocalFeatureKey::Language => add_trigger(by_element, node, Trigger::Language),
+                        LocalFeatureKey::Language => {
+                            if cfg!(target_os = "macos") {
+                                self.hints.add(node, RESTYLE_SELF);
+                            }
+                            add_trigger(by_element, node, Trigger::Language);
+                        }
                         LocalFeatureKey::Directionality => {
                             add_trigger(by_element, node, Trigger::Directionality);
                         }
@@ -1326,9 +1354,12 @@ impl Live {
             self.hints.mark(node, RESTYLE_SELF | RECOMPUTE_SELF);
         }
         for &(node, input) in &transaction.style_inputs {
-            // No selector reads a font: an element whose font environment moved, and nothing else
-            // it owes, is computed again from the matches it holds.
-            if input.reaction & !(STYLE_REACTION_PUBLISHED_STYLE | STYLE_REACTION_FONT_INPUTS_CHANGED) == 0 {
+            // No selector reads a font or the viewport: an element whose font environment or viewport
+            // moved, and nothing else it owes, is computed again from the matches it holds.
+            if input.reaction
+                & !(STYLE_REACTION_PUBLISHED_STYLE | STYLE_REACTION_FONT_INPUTS_CHANGED | STYLE_REACTION_VIEWPORT_MOVED)
+                == 0
+            {
                 self.hints.mark(node, RESTYLE_SELF | RECOMPUTE_SELF);
                 continue;
             }
@@ -1967,7 +1998,8 @@ impl Live {
                 self.hints.add_for(node, bits, entry);
             }
             recycle(&mut memo.added);
-            // The path and its keys are valid only for this transaction.
+            // The filters and the path are valid only for this transaction.
+            memo.levels.clear();
             if let Some(path) = &mut memo.ancestors {
                 path.recycle();
             }
@@ -1998,7 +2030,7 @@ impl Live {
                 .into_iter()
                 .all(|id| id.is_none() || untested(Trigger::Id(id))),
             ElementChange::State(fact) => untested(Trigger::State(fact)),
-            ElementChange::Relations(..) | ElementChange::ArrivingFacts => false,
+            ElementChange::Relations { .. } => false,
             ElementChange::Feature(feature) => match feature {
                 LocalFeatureKey::Class(class) => untested(Trigger::Class(class)),
                 LocalFeatureKey::Attribute(name) => {
@@ -2012,7 +2044,7 @@ impl Live {
                 }
                 LocalFeatureKey::CustomState(custom_state) => untested(Trigger::CustomState(custom_state)),
                 LocalFeatureKey::Emptiness => untested(Trigger::Emptiness),
-                LocalFeatureKey::Language => untested(Trigger::Language),
+                LocalFeatureKey::Language => !cfg!(target_os = "macos") && untested(Trigger::Language),
                 LocalFeatureKey::Directionality => untested(Trigger::Directionality),
                 LocalFeatureKey::HeadingLevel => untested(Trigger::Heading),
                 LocalFeatureKey::Part(part) => untested(Trigger::Part(part)),
@@ -2322,7 +2354,7 @@ impl Live {
             self.kept_hidden_records
                 .note_rule_index_update(state, &self.index, &self.records, &changes);
             if hinted && !changes.is_empty() {
-                let roots = rule_change_roots(state, root, &changes.scopes);
+                let roots = rule_change_roots(state, root, &changes.scopes, &self.records);
                 let hints = &mut self.hints;
                 // NB: Entries numbered anew leave no entry to rematch an element for alone.
                 let renumbers_entries = self.index.wants_compaction() || changes.user_agent_moved;
@@ -2524,15 +2556,25 @@ impl Live {
             &self.uninstalled[changed_start..],
             state.live_counters.is_tracing(),
         );
-        // NB: A record holding what the one it replaces does gives way to it where that one is
-        //     installed, which it is not for an element that arrived in the place of another. Nor
-        //     is it for one whose style the host cleared below an undisplayed element, and which a
-        //     move in the flat tree, such as to another slot, displays again with that record.
-        self.uninstalled
-            .extend(statistics.styled.iter().copied().filter(|&node| {
-                state.computed_group_sets.assigned_style_record(node).is_none()
-                    || !state.held_style_records.contains(node)
-            }));
+        // absorb queued changed records in the order it saw them, starting with the styled
+        // elements. Only check for a missing installation where it did not queue the element.
+        let mut next_changed = changed_start;
+        let changed_end = self.uninstalled.len();
+        for &node in &statistics.styled {
+            if next_changed < changed_end && self.uninstalled[next_changed] == node {
+                next_changed += 1;
+                continue;
+            }
+            // NB: A record holding what the one it replaces does gives way to it where that one is
+            //     installed, which it is not for an element that arrived in the place of another. Nor
+            //     is it for one whose style the host cleared below an undisplayed element, and which a
+            //     move in the flat tree, such as to another slot, displays again with that record.
+            if state.computed_group_sets.assigned_style_record(node).is_none()
+                || !state.held_style_records.contains(node)
+            {
+                self.uninstalled.push(node);
+            }
+        }
         // NB: An element moved out from below an undisplayed one may hold what it held before it moved there.
         if !self.installed_as_undisplayed.is_empty() {
             for node in &statistics.styled {
@@ -2654,7 +2696,12 @@ enum RestyleScope {
 /// The roots of the flat subtrees holding every element the rules of `scopes` can match: the
 /// document under `root`, or the hosts of the shadow trees. A shadow tree's rules reach out of it
 /// only through `:host`, `::slotted()` and `::part()`, to the host and the elements slotted into it.
-fn rule_change_roots(state: &RetainedState, root: StyleNodeID, scopes: &[TreeScopeID]) -> Vec<StyleNodeID> {
+fn rule_change_roots(
+    state: &RetainedState,
+    root: StyleNodeID,
+    scopes: &[TreeScopeID],
+    records: &RetainedRecords,
+) -> Vec<StyleNodeID> {
     if scopes.contains(&TreeScopeID::DOCUMENT) {
         return vec![root];
     }
@@ -2665,7 +2712,20 @@ fn rule_change_roots(state: &RetainedState, root: StyleNodeID, scopes: &[TreeSco
         .iter()
         .filter_map(|&scope| state.scope_root(scope).and_then(|scope_root| tree.host_of(scope_root)))
         .filter(|&host| tree.is_live(host))
+        // A newly connected shadow tree can adopt sheets with many others.
+        // Only retained styles can need a rematch. Check descendants too, as
+        // a new host can have an already styled node slotted into it.
+        .filter(|&host| {
+            records.get(host).is_some()
+                || tree
+                    .style_preorder(host)
+                    .skip(1)
+                    .any(|node| records.get(node).is_some())
+        })
         .collect();
+    if hosts.len() < 2 {
+        return hosts;
+    }
     hosts
         .iter()
         .copied()
@@ -2814,6 +2874,8 @@ struct RelativeAnchors {
 /// What a thread following changes keeps between the changes it follows in a transaction.
 #[derive(Default)]
 struct FollowScratch {
+    /// The filters this thread has used most recently in this transaction.
+    levels: SmallVec<[Box<Level>; 4]>,
     memo: CompoundMemo,
     /// Where siblings stand, now and before the transaction.
     after: MatchScratch,
@@ -2883,6 +2945,7 @@ impl FollowScratch {
         self.memo.heap_size()
             + self.after.heap_size()
             + self.before.heap_size()
+            + crate::heap_size::small_vec_bytes(&self.levels)
             + crate::heap_size::vec_bytes(&self.added)
             + self.ancestors.as_ref().map_or(0, AncestorPath::heap_size)
             + crate::heap_size::map_bytes(&self.past_arrived)
@@ -3281,6 +3344,7 @@ struct Follower<'a> {
     subtrees_left: bool,
     /// Whether every entry decides in the document's tree, which is the group answers are shared in.
     all_in_the_document: bool,
+    levels: &'a mut SmallVec<[Box<Level>; 4]>,
     memo: &'a mut CompoundMemo,
     /// The hints the elements followed to get, with the rule index entry each is for, or
     /// `u32::MAX` for every entry.
@@ -3297,6 +3361,8 @@ type Links = SmallVec<[Dependency; 8]>;
 struct Level {
     links: Links,
     filter: LinkFilter,
+    /// This level without its child combinators, where it has any.
+    descendants: OnceCell<Box<Level>>,
     /// Whether every link is a descendant combinator's, which reaches the children's descendants
     /// too.
     all_descendant: bool,
@@ -3321,6 +3387,7 @@ impl Level {
         subtree_keys.sort_unstable();
         subtree_keys.dedup();
         Self {
+            descendants: OnceCell::new(),
             filter: LinkFilter::of(map, &links),
             all_descendant: links
                 .iter()
@@ -3329,6 +3396,23 @@ impl Level {
             subtree_keys,
             reaches_every_subtree,
         }
+    }
+
+    /// The links that reach below every child, which are the level's own
+    /// when all its links are descendant combinators.
+    fn continuing(&self, map: &InvalidationMap) -> &Level {
+        if self.all_descendant {
+            return self;
+        }
+        self.descendants.get_or_init(|| {
+            let links = self
+                .links
+                .iter()
+                .copied()
+                .filter(|&link| map.step(link).combinator == ReachCombinator::Descendant)
+                .collect();
+            Box::new(Level::of(map, links))
+        })
     }
 
     /// Whether a link may reach an element of a subtree whose keys `summary` summarizes: an element is tested only
@@ -3348,6 +3432,7 @@ impl<'a> Follower<'a> {
         let projection = &state.projection;
         let FollowScratch {
             memo,
+            levels,
             after: after_workspace,
             before: before_workspace,
             added,
@@ -3372,6 +3457,7 @@ impl<'a> Follower<'a> {
             subtrees_left: false,
             all_in_the_document: index.decides_only_in_the_document(),
             memo,
+            levels,
             added,
             ancestors,
             visits: 0,
@@ -3897,11 +3983,12 @@ impl<'a> Follower<'a> {
             links.dedup();
         }
         if !down.is_empty() {
-            self.descend(node, &down);
+            self.descend(node, down);
         }
-        if !across.is_empty() {
-            let first = self.projection.next_element_sibling(node);
-            self.walk_siblings(first, &Level::of(self.map, Links::new()), across);
+        if !across.is_empty()
+            && let Some(first) = self.projection.next_element_sibling(node)
+        {
+            self.with_level(Links::new(), |this, level| this.walk_siblings(first, level, across));
         }
     }
 
@@ -3909,7 +3996,7 @@ impl<'a> Follower<'a> {
     /// the sibling before it.
     fn follow_across(&mut self, first: StyleNodeID, links: &[Dependency]) {
         let across: Links = links.iter().copied().collect();
-        self.walk_siblings(Some(first), &Level::of(self.map, Links::new()), across);
+        self.with_level(Links::new(), |this, level| this.walk_siblings(first, level, across));
     }
 
     /// File a link followed from `node` with the ones reaching its children and descendants or
@@ -4046,13 +4133,12 @@ impl<'a> Follower<'a> {
         }
     }
 
-    /// Test the children of `parent` against the links in `down`, and their descendants against
+    /// Test the children of `parent` against `links`, and their descendants against
     /// the descendant combinators' among them.
-    fn descend(&mut self, parent: StyleNodeID, down: &[Dependency]) {
+    fn descend(&mut self, parent: StyleNodeID, mut links: Links) {
         // NB: A link whose key no element below the parent carries is tested against none of them.
         let summary = self.projection.subtree_keys(parent);
         let (map, mut dropped) = (self.map, Links::new());
-        let mut links: Links = down.iter().copied().collect();
         links.retain(|link| {
             let reaches = map
                 .step(*link)
@@ -4068,28 +4154,42 @@ impl<'a> Follower<'a> {
             dropped.is_empty() || self.no_element_below_carries_a_key(parent, &Level::of(map, dropped)),
             "the summary of the keys below an element lacks a key one of them carries"
         );
-        if links.is_empty() {
-            return;
+        if !links.is_empty()
+            && let Some(first) = self.projection.first_element_child(parent)
+        {
+            self.with_level(links, |this, level| this.walk_siblings(first, level, Links::new()));
         }
-        let level = Level::of(map, links);
-        let first = self.projection.first_element_child(parent);
-        self.walk_siblings(first, &level, Links::new());
+    }
+
+    /// Siblings and cousins often carry the same links to their children.
+    /// The invalidation map and the projection stay fixed for this transaction,
+    /// so equal link lists can share a filter even across separate descents.
+    fn with_level(&mut self, links: Links, walk: impl FnOnce(&mut Self, &Level)) {
+        const CAPACITY: usize = 16;
+        // Take the filter out while walking. Descending can reuse any other
+        // filter, including ones left by earlier walks on this thread.
+        let level = match self.levels.iter().rposition(|level| level.links == links) {
+            Some(slot) => self.levels.remove(slot),
+            None => Box::new(Level::of(self.map, links)),
+        };
+        walk(self, &level);
+        if self.levels.len() == CAPACITY {
+            self.levels.remove(0);
+        }
+        self.levels.push(level);
     }
 
     /// Test `first` and its later siblings against the links of `level`, which reach every child
     /// of their parent, and those in `across`, which reach the siblings after the one they were
     /// followed from.
-    fn walk_siblings(&mut self, first: Option<StyleNodeID>, level: &Level, across: Links) {
+    fn walk_siblings(&mut self, first: StyleNodeID, level: &Level, across: Links) {
         let (tree, map) = (self.projection, self.map);
-        // The links the descendants of every sibling are tested against: the level's own, where
-        // they all are a descendant combinator's.
-        let mut built: Option<Level> = None;
         let mut candidates: SmallVec<[Dependency; 8]> = SmallVec::new();
         // NB: The links reaching later siblings are tested against each sibling of the run, so
         //     their steps are looked up once, as they join it.
         let mut across: SmallVec<[(Dependency, Step); 4]> =
             across.into_iter().map(|link| (link, map.step(link))).collect();
-        let mut sibling = first;
+        let mut sibling = Some(first);
         while let Some(current) = sibling {
             // NB: With no link left to test or to descend with, no later sibling can be reached.
             if level.links.is_empty() && across.is_empty() {
@@ -4102,24 +4202,11 @@ impl<'a> Follower<'a> {
             self.visits += 1;
             candidates.clear();
             level.filter.candidates(row, &mut candidates);
-            let continuing = match level.all_descendant {
-                true => level,
-                false => &*built.get_or_insert_with(|| {
-                    Level::of(
-                        map,
-                        level
-                            .links
-                            .iter()
-                            .copied()
-                            .filter(|&link| map.step(link).combinator == ReachCombinator::Descendant)
-                            .collect(),
-                    )
-                }),
-            };
+            let continuing = level.continuing(map);
             // NB: Most elements of a walk are tested against no link, and only pass the level's on to their children.
             if candidates.is_empty() && across.is_empty() {
                 if !continuing.links.is_empty()
-                    && let first_child @ Some(_) = tree.first_element_child(current)
+                    && let Some(first_child) = tree.first_element_child(current)
                     && self.reaches_below(current, continuing)
                 {
                     self.walk_siblings(first_child, continuing, Links::new());
@@ -4157,10 +4244,9 @@ impl<'a> Follower<'a> {
                     across.push((link, map.step(link)));
                 }
             }
-            let first_child = tree.first_element_child(current);
-            if first_child.is_none() {
+            let Some(first_child) = tree.first_element_child(current) else {
                 continue;
-            }
+            };
             if added.is_empty() {
                 if !continuing.links.is_empty() && self.reaches_below(current, continuing) {
                     self.walk_siblings(first_child, continuing, Links::new());
@@ -4170,10 +4256,11 @@ impl<'a> Follower<'a> {
                 links.extend(added);
                 links.sort_unstable();
                 links.dedup();
-                let level = Level::of(map, links);
-                if self.reaches_below(current, &level) {
-                    self.walk_siblings(first_child, &level, Links::new());
-                }
+                self.with_level(links, |this, level| {
+                    if this.reaches_below(current, level) {
+                        this.walk_siblings(first_child, level, Links::new());
+                    }
+                });
             }
         }
     }

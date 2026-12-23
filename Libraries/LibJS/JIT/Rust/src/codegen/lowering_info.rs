@@ -450,6 +450,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             ..plain
         },
         // The tag of an operand, with a bit that tells two of the tags apart set.
+        Op::CheckNoAlias => plain,
         Op::CheckIdentityComparable => plain.with_temps(1),
         Op::CheckObject | Op::CheckObjectOrNull => plain,
         // The function object.
@@ -531,10 +532,9 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::Uint32ShiftRight => plain.with_shift_amount(1),
         Op::Uint32ToFloat64 | Op::StringAddress | Op::StringLength | Op::LoadStringCodeUnit => plain,
         Op::SingleCharacterString => plain,
+        Op::SameValue | Op::StrictlyEquals { .. } => plain.saving_registers(),
         // Both string addresses, then their storage words.
-        Op::StringsEqual => plain.with_temps(2),
-        Op::SameValue => plain.saving_registers(),
-        Op::StringEqualsValue => plain.with_temps(2).saving_registers(),
+        Op::StringsEqual { .. } | Op::StringEqualsValue { .. } => plain.with_temps(2).saving_registers(),
         // The new rope string, its length and a temp.
         Op::ConcatenateStrings { .. } => plain.with_temps(3).saving_registers(),
         Op::IntegerToString => plain,
@@ -548,7 +548,6 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         }
         Op::LoadArrayIteratorArray | Op::LoadArrayIteratorIndex => plain,
         Op::StoreArrayIteratorIndex | Op::FinishArrayIterator => plain,
-        Op::LoadGeneratorCompletionType | Op::LoadGeneratorCompletionValue => plain,
         Op::LoadPropertyIteratorKeyCount | Op::LoadPropertyIteratorKey => plain,
         // NB: The output comes from where the slow path call left it.
         Op::SlowPathOutput { .. } => LoweringInfo {
@@ -592,7 +591,6 @@ fn branch_lowering_info(condition: BranchCondition, plain: LoweringInfo) -> Lowe
         | BranchCondition::MagicalLength
         | BranchCondition::Extensible
         | BranchCondition::ArrayIterator
-        | BranchCondition::GeneratorObject
         | BranchCondition::ProxyObject
         | BranchCondition::HoldsValidWatchpointSet
         | BranchCondition::Shape(_)

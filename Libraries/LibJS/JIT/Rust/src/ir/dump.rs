@@ -121,7 +121,6 @@ impl fmt::Display for ConditionText {
             BranchCondition::HtmlDdaObject => "HtmlDdaObject",
             BranchCondition::HoleFillableArray => "HoleFillableArray",
             BranchCondition::ArrayIterator => "ArrayIterator",
-            BranchCondition::GeneratorObject => "GeneratorObject",
             BranchCondition::ProxyObject => "ProxyObject",
             BranchCondition::PlainArrayPrototypeChain => "PlainArrayPrototypeChain",
             BranchCondition::ArrayWithRealmArrayPrototypeAndNoNamedProperties => {
@@ -225,10 +224,7 @@ fn write_op(f: &mut fmt::Formatter<'_>, layout: &FrameLayout, op: &Op, inputs: &
                 SuspendKind::YieldIteratorResult => " iterator-result",
                 SuspendKind::Await => " await",
             };
-            match continuation {
-                Some(pc) => inputs.after(f, format_args!("Suspend pc {pc}{kind}")),
-                None => inputs.after(f, format_args!("Suspend completed{kind}")),
-            }
+            inputs.after(f, format_args!("Suspend pc {continuation}{kind}"))
         }
         Op::BoxCell => inputs.after(f, format_args!("BoxCell")),
         Op::LoadOuterEnvironment => inputs.after(f, format_args!("LoadOuterEnvironment")),
@@ -254,6 +250,12 @@ fn write_op(f: &mut fmt::Formatter<'_>, layout: &FrameLayout, op: &Op, inputs: &
         Op::CheckElements { kind } => inputs.after(f, format_args!("CheckElements {kind:?}")),
         Op::LoadElementAt { kind } | Op::StoreElementAt { kind } => inputs.after(f, format_args!("{name} {kind:?}")),
         Op::SameValue => inputs.after(f, format_args!("SameValue")),
+        Op::StrictlyEquals { equal: true } => inputs.after(f, format_args!("StrictlyEquals")),
+        Op::StrictlyEquals { equal: false } => inputs.after(f, format_args!("StrictlyInequals")),
+        Op::StringsEqual { equal: true } => inputs.after(f, format_args!("StringsEqual")),
+        Op::StringsEqual { equal: false } => inputs.after(f, format_args!("StringsNotEqual")),
+        Op::StringEqualsValue { equal: true } => inputs.after(f, format_args!("StringEqualsValue")),
+        Op::StringEqualsValue { equal: false } => inputs.after(f, format_args!("StringNotEqualsValue")),
         Op::TaggedEquals { equal: true } => inputs.after(f, format_args!("TaggedEquals")),
         Op::TaggedEquals { equal: false } => inputs.after(f, format_args!("TaggedNotEquals")),
         Op::ToBoolean => inputs.after(f, format_args!("ToBoolean")),
@@ -462,9 +464,8 @@ fn write_op(f: &mut fmt::Formatter<'_>, layout: &FrameLayout, op: &Op, inputs: &
         | Op::CheckFloat64Int32
         | Op::Uint32ShiftRight
         | Op::Uint32ToFloat64
-        | Op::StringsEqual
-        | Op::StringEqualsValue
         | Op::IntegerToString
+        | Op::CheckNoAlias
         | Op::CheckAppendableArray
         | Op::LoadElementsLength
         | Op::LoadElementsCapacity
@@ -478,8 +479,6 @@ fn write_op(f: &mut fmt::Formatter<'_>, layout: &FrameLayout, op: &Op, inputs: &
         | Op::LoadArrayIteratorIndex
         | Op::StoreArrayIteratorIndex
         | Op::FinishArrayIterator
-        | Op::LoadGeneratorCompletionType
-        | Op::LoadGeneratorCompletionValue
         | Op::LoadPropertyIteratorKeyCount
         | Op::LoadPropertyIteratorKey => inputs.after(f, format_args!("{name}")),
         Op::CheckBounds

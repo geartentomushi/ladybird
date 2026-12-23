@@ -1641,6 +1641,17 @@ static bool may_synthesize_input(WebContentPage const& page)
     return view.has_value() && view->is_running_webdriver_input_command_in(page);
 }
 
+void WebContentPage::note_extension_click(Web::HTML::CrossProcessId document_id, u64 token, MonotonicTime now)
+{
+    m_extension_clicks.set(document_id, ExtensionClick { token, now + AK::Duration::from_seconds(30) });
+}
+
+bool WebContentPage::has_extension_user_activation(Web::HTML::CrossProcessId document_id) const
+{
+    auto click = m_extension_clicks.get(document_id);
+    return (click.has_value() && MonotonicTime::now() < click->expires) || has_transient_user_activation();
+}
+
 bool WebContentPage::has_transient_user_activation() const
 {
     // NB: Automation lets a renderer synthesize the input that gives it activation.
@@ -1871,65 +1882,6 @@ void WebContentPage::did_request_file(ByteString path, i32 request_id)
         async_handle_file_return(0, file.release_value(), request_id);
 }
 
-// A process that hosts an extension's pages may load each of its files, and any other only the web-accessible files of
-// extensions. The response does not tell a file the process may not load from one that does not exist.
-void WebContentPage::did_request_extension_resource(URL::URL url, ByteString method, Optional<Web::HTML::CrossProcessId> client_document_id, Optional<URL::URL> document_url, Optional<URL::URL> url_that_redirected, ByteString web_request_type, i32 request_id)
-{
-    auto extension = Application::extension_registry().extension_for_url(url);
-    // FIXME: Let extensions run in private sessions once the user can allow them to.
-    if (!extension || !HTTP::is_method(method) || client().is_private() == IsPrivate::Yes) {
-        async_handle_extension_resource_return(request_id, {}, {});
-        return;
-    }
-    auto access = client().hosted_extension() == extension ? ExtensionResourceAccess::All : ExtensionResourceAccess::WebAccessibleOnly;
-
-    // NB: The requester is the document that the process names, if this page hosts it or one was populated for this
-    //     page to host, with the origin that the Hub knows it by. A request that names no such document comes from no
-    //     one the Hub knows. A process can name any document that it hosts, which site isolation keeps to documents of
-    //     one site, so it can claim to be another document of that site, but never one of another site.
-    ExtensionResourceRequester requester;
-    ExtensionWebRequest web_request { .id = 0, .url = url, .method = move(method), .resource_type = move(web_request_type), .document_url = {}, .request_headers = {}, .status_code = {}, .response_headers = {}, .from_cache = false, .tab_id = ExtensionTabs::tab_of_page(*this), .redirect_url = {}, .error = {}, .frame_id = 0, .parent_frame_id = -1, .is_of_background_page = false };
-    if (client_document_id.has_value()) {
-        if (auto document = hosted_document_with_id(*client_document_id)) {
-            requester.origin = document->origin();
-            // NB: The document's URL may have changed since it was created, by pushState(), which the Hub may not have
-            //     heard of yet. The process can name only a URL of the document's origin, as pushState() can. What it
-            //     names is the fallback base URL, which for an about:srcdoc or about:blank document is its parent's, so
-            //     such a document keeps its own.
-            if (document_url.has_value() && document->creation_url().scheme() != "about"sv && document_url->origin().is_same_origin(document->origin()))
-                web_request.document_url = move(document_url);
-            else
-                web_request.document_url = document->creation_url();
-            auto frame = ExtensionWebRequests::frame_of_document(*this, *client_document_id);
-            web_request.frame_id = frame.frame_id;
-            web_request.parent_frame_id = frame.parent_frame_id;
-        }
-    }
-    // NB: The process can only narrow what it loads by naming the URL that redirected: the extension's own process may
-    //     load every file of the extension anyway.
-    if (url_that_redirected.has_value() && !extension->narrow_access_after_redirect(url.serialize_path(), *url_that_redirected, access, requester)) {
-        async_handle_extension_resource_return(request_id, {}, {});
-        return;
-    }
-    ExtensionWebRequests::will_load_extension_resource(move(web_request), m_resource_requester_id, [page = NonnullRefPtr { *this }, extension = extension.release_nonnull(), path = url.serialize_path(), access, requester, request_id](bool may_load) {
-        if (!page->is_open())
-            return;
-        if (!may_load) {
-            page->async_handle_extension_resource_return(request_id, {}, {});
-            return;
-        }
-        extension->read_resource_in_background(path, access, requester, [page, request_id](Optional<ExtensionResource> resource) {
-            if (!page->is_open())
-                return;
-            if (!resource.has_value()) {
-                page->async_handle_extension_resource_return(request_id, {}, {});
-                return;
-            }
-            page->async_handle_extension_resource_return(request_id, move(resource->data), move(resource->response_headers));
-        });
-    });
-}
-
 namespace {
 
 // The document that sent a request of the API of an extension, with its navigable and its URL.
@@ -1962,6 +1914,73 @@ static Optional<ExtensionRequestSender> extension_request_sender(WebContentPage 
         return IterationDecision::Break;
     });
     return sender;
+}
+
+// A process that hosts an extension's pages may load each of its files, and any other only the web-accessible files of
+// extensions. The response does not tell a file the process may not load from one that does not exist.
+void WebContentPage::did_request_extension_resource(URL::URL url, ByteString method, Optional<Web::HTML::CrossProcessId> client_document_id, bool has_origin_of_url_unlike_client, Optional<URL::URL> document_url, Optional<URL::URL> url_that_redirected, ByteString web_request_type, i32 request_id)
+{
+    auto extension = Application::extension_registry().extension_for_url(url);
+    // NB: A page of a private session loads only the files of extensions that run in private sessions.
+    if (!extension || !HTTP::is_method(method) || !extension->may_run_in(client().is_private())) {
+        async_handle_extension_resource_return(request_id, {}, {});
+        return;
+    }
+    auto access = client().hosted_extension() == extension ? ExtensionResourceAccess::All : ExtensionResourceAccess::WebAccessibleOnly;
+    // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Content_scripts#xhr_and_fetch
+    // NB: In Manifest V2, the content scripts of an extension load each of its files, with its origin, in a document in
+    //     which they run. The process can claim this for its own scripts too, so it can read the files of an extension
+    //     whose content scripts, which it has already, run in one of its documents.
+    if (access == ExtensionResourceAccess::WebAccessibleOnly && has_origin_of_url_unlike_client && client_document_id.has_value() && extension->manifest_version() == 2
+        && extension_request_sender(*this, *client_document_id, [&](CanonicalNavigable const& navigable, CanonicalDocument const& document) { return ExtensionContentScripts::run_in(*extension, *this, navigable, document); }).has_value())
+        access = ExtensionResourceAccess::All;
+
+    // NB: The requester is the document that the process names, if this page hosts it or one was populated for this
+    //     page to host, with the origin that the Hub knows it by. A request that names no such document comes from no
+    //     one the Hub knows. A process can name any document that it hosts, which site isolation keeps to documents of
+    //     one site, so it can claim to be another document of that site, but never one of another site.
+    ExtensionResourceRequester requester;
+    ExtensionWebRequest web_request { .id = 0, .url = url, .method = move(method), .resource_type = move(web_request_type), .document_url = {}, .request_headers = {}, .status_code = {}, .response_headers = {}, .from_cache = false, .tab_id = ExtensionTabs::tab_of_page(*this), .redirect_url = {}, .error = {}, .frame_id = 0, .parent_frame_id = -1, .is_of_background_page = false };
+    if (client_document_id.has_value()) {
+        if (auto document = hosted_document_with_id(*client_document_id)) {
+            requester.origin = document->origin();
+            // NB: The document's URL may have changed since it was created, by pushState(), which the Hub may not have
+            //     heard of yet. The process can name only a URL of the document's origin, as pushState() can. What it
+            //     names is the fallback base URL, which for an about:srcdoc or about:blank document is its parent's, so
+            //     such a document keeps its own.
+            if (document_url.has_value() && document->creation_url().scheme() != "about"sv && document_url->origin().is_same_origin(document->origin()))
+                web_request.document_url = move(document_url);
+            else
+                web_request.document_url = document->creation_url();
+            auto frame = ExtensionWebRequests::frame_of_document(*this, *client_document_id);
+            web_request.frame_id = frame.frame_id;
+            web_request.parent_frame_id = frame.parent_frame_id;
+        }
+    }
+    // NB: The process can only narrow what it loads by naming the URL that redirected: the extension's own process may
+    //     load every file of the extension anyway.
+    if (url_that_redirected.has_value() && !extension->narrow_access_after_redirect(url.serialize_path(), *url_that_redirected, access, requester)) {
+        async_handle_extension_resource_return(request_id, {}, {});
+        return;
+    }
+    web_request.is_private = client().is_private() == IsPrivate::Yes;
+    ExtensionWebRequests::will_load_extension_resource(move(web_request), m_resource_requester_id, [page = NonnullRefPtr { *this }, extension = extension.release_nonnull(), path = url.serialize_path(), access, requester, request_id](bool may_load) {
+        if (!page->is_open())
+            return;
+        if (!may_load) {
+            page->async_handle_extension_resource_return(request_id, {}, {});
+            return;
+        }
+        extension->read_resource_in_background(path, access, requester, [page, request_id](Optional<ExtensionResource> resource) {
+            if (!page->is_open())
+                return;
+            if (!resource.has_value()) {
+                page->async_handle_extension_resource_return(request_id, {}, {});
+                return;
+            }
+            page->async_handle_extension_resource_return(request_id, move(resource->data), move(resource->response_headers));
+        });
+    });
 }
 
 // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/MessageSender
@@ -2033,9 +2052,10 @@ void WebContentPage::did_send_extension_api_request(Web::HTML::CrossProcessId do
         return;
     }
 
-    // NB: Extensions keep nothing from private sessions.
-    if (client().is_private() == IsPrivate::Yes && namespace_name.starts_with_bytes("storage."sv)) {
-        async_deliver_extension_api_response(document_id, {}, request_id, "Storage is not available in private browsing"_string, {});
+    // NB: The process of a page of an extension in a private session is private only for one that runs there. A page
+    //     that claims otherwise speaks for no such extension.
+    if (!extension->may_run_in(client().is_private())) {
+        async_deliver_extension_api_response(document_id, {}, request_id, "The extension does not run in private browsing"_string, {});
         return;
     }
 
@@ -2046,54 +2066,56 @@ void WebContentPage::did_send_extension_api_request(Web::HTML::CrossProcessId do
         return;
     }
 
-    // NB: Extensions keep nothing from private sessions, and the scripts that a page registers would outlive it or go
-    //     into the documents of sessions that are not private, so a page in a private session registers none.
-    if (client().is_private() == IsPrivate::Yes
-        && ((namespace_name == "scripting"sv && function_name.is_one_of("registerContentScripts"sv, "updateContentScripts"sv, "unregisterContentScripts"sv))
-            || namespace_name == "contentScripts"sv)) {
-        async_deliver_extension_api_response(document_id, {}, request_id, "Content scripts cannot be registered in private browsing"_string, {});
-        return;
-    }
-
-    // NB: These events tell of tabs and windows, and extensions see no tab of a private session, so the Hub sends none
-    //     of them to a page in a private session.
-    if (client().is_private() == IsPrivate::Yes && function_name == "addListener"sv && namespace_name.is_one_of("webNavigation"sv, "webRequest"sv, "tabs"sv, "windows"sv)) {
-        async_deliver_extension_api_response(document_id, {}, request_id, "The pages of extensions in private windows get no such events"_string, {});
-        return;
-    }
-
-    // NB: As other browsers do for an extension that may not run in private windows, the default store of a private
-    //     page is the private one, which the extension may not use.
     if (namespace_name == "cookies"sv) {
-        if (client().is_private() == IsPrivate::Yes)
-            async_deliver_extension_api_response(document_id, {}, request_id, "Extension disallowed access to the private cookies storeId."_string, {});
-        else
-            ExtensionCookies::handle_request(*this, *extension, document_id, request_id, function_name, arguments_json);
+        ExtensionCookies::handle_request(*this, *extension, document_id, request_id, function_name, arguments_json);
         return;
     }
 
-    // NB: The downloads of extensions go to the downloads list of the session that is not private, which a page in a
-    //     private session does not add to.
     if (namespace_name == "downloads"sv) {
-        if (client().is_private() == IsPrivate::Yes)
-            async_deliver_extension_api_response(document_id, {}, request_id, "downloads is not available in private browsing"_string, {});
-        else
-            ExtensionDownloads::handle_request(*this, *extension, document_id, request_id, function_name, arguments_json);
+        ExtensionDownloads::handle_request(*this, *extension, document_id, request_id, function_name, arguments_json);
         return;
     }
 
-    // NB: Private sessions keep no history, and a page in one never reads the history of the others. The bookmarks are
-    //     read only outside them too, as they are what the user keeps, and so are the tabs closed outside them.
+    // NB: Private sessions keep no history, and the closed tabs that are kept are those outside them.
     if (namespace_name.is_one_of("history"sv, "bookmarks"sv, "sessions"sv)) {
-        if (client().is_private() == IsPrivate::Yes)
-            async_deliver_extension_api_response(document_id, {}, request_id, MUST(String::formatted("{} is not available in private browsing", namespace_name)), {});
-        else
-            ExtensionPlaces::handle_request(*this, *extension, document_id, request_id, namespace_name, function_name, arguments_json);
+        ExtensionPlaces::handle_request(*this, *extension, document_id, request_id, namespace_name, function_name, arguments_json);
         return;
     }
 
     if (namespace_name == "webNavigation"sv && function_name.is_one_of("getFrame"sv, "getAllFrames"sv)) {
         ExtensionWebNavigation::handle_frames_request(*this, *extension, document_id, request_id, function_name, arguments_json);
+        return;
+    }
+
+    if (namespace_name.is_one_of("sidebarAction"sv, "sidePanel"sv)) {
+        auto run = [extension, document_id, request_id, namespace_name, function_name, arguments_json, activated = has_extension_user_activation(document_id)](WebContentPage& page, CanonicalNavigable const& source) {
+            auto view = source.top_level_traversable().view();
+            auto result = ExtensionActions::handle_sidebar_request(*extension, view.has_value() ? ExtensionTabs::window_id_of(*view) : Optional<u64> {}, activated, namespace_name, function_name, arguments_json);
+            if (result.is_error())
+                page.async_deliver_extension_api_response(document_id, {}, request_id, result.release_error(), {});
+            else
+                page.async_deliver_extension_api_response(document_id, {}, request_id, {}, result.release_value());
+        };
+        Optional<u64> tab_id;
+        if (auto arguments = JsonValue::from_string(arguments_json); !arguments.is_error() && arguments.value().is_array()) {
+            auto const& array = arguments.value().as_array();
+            if (array.size() == 1 && array[0].is_object())
+                tab_id = array[0].as_object().get_u64("tabId"sv);
+        }
+        if (tab_id.has_value()) {
+            auto after_placement = [page = NonnullRefPtr { *this }, document_id, request_id, run, source = sender->navigable.make_weak_ptr()] {
+                if (!page->is_open())
+                    return;
+                if (!source || !page->hosted_document_with_id(document_id)) {
+                    page->async_deliver_extension_api_response(document_id, {}, request_id, "The document cannot use the API of the extension"_string, {});
+                    return;
+                }
+                run(*page, *source);
+            };
+            if (ExtensionTabs::when_placed(*this, { &*tab_id, 1 }, move(after_placement)))
+                return;
+        }
+        run(*this, sender->navigable);
         return;
     }
 
@@ -2180,7 +2202,7 @@ void WebContentPage::did_send_extension_api_request(Web::HTML::CrossProcessId do
         break;
     }
     case ExtensionAPIAnswer::Kind::StorageChanged:
-        fire_storage_changed(*extension, client().is_private(), answer.value);
+        fire_storage_changed(*extension, answer.value);
         async_deliver_extension_api_response(document_id, {}, request_id, {}, {});
         break;
     case ExtensionAPIAnswer::Kind::Connect: {
@@ -2297,7 +2319,7 @@ void WebContentPage::did_send_content_script_api_request(Web::HTML::CrossProcess
         break;
     }
     case ExtensionAPIAnswer::Kind::StorageChanged:
-        fire_storage_changed(*extension, IsPrivate::No, answer.value);
+        fire_storage_changed(*extension, answer.value);
         respond({}, {});
         break;
     case ExtensionAPIAnswer::Kind::PostPortMessage:
@@ -2318,15 +2340,13 @@ void WebContentPage::did_send_content_script_api_request(Web::HTML::CrossProcess
 // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/storage/onChanged
 // NB: The event fires in every page of the extension, the one that made the change too, and for the content scripts of
 //     the extension, before the call resolves. Nothing answers it.
-void WebContentPage::fire_storage_changed(Extension const& extension, IsPrivate is_private, String const& changes_json)
+void WebContentPage::fire_storage_changed(Extension const& extension, String const& changes_json)
 {
     if (changes_json.is_empty())
         return;
-    for_each_extension_document(extension, is_private, [&](WebContentPage& page, Web::HTML::CrossProcessId id) {
+    for_each_extension_document(extension, [&](WebContentPage& page, Web::HTML::CrossProcessId id) {
         page.async_deliver_extension_event(id, {}, 0, "storage.onChanged"_string, changes_json);
     });
-    if (is_private == IsPrivate::Yes)
-        return;
     // NB: The arguments are the changes and the name of the storage area, which the Hub made. Content scripts hear only
     //     of the areas that the extension opens to them.
     auto arguments = JsonValue::from_string(changes_json);
@@ -2343,17 +2363,15 @@ void WebContentPage::fire_storage_changed(Extension const& extension, IsPrivate 
 // NB: The alarms belong to the extension, not to a page or a session, so the event fires in all its pages.
 void WebContentPage::fire_alarm(Extension const& extension, String const& arguments_json)
 {
-    for (auto is_private : { IsPrivate::No, IsPrivate::Yes }) {
-        for_each_extension_document(extension, is_private, [&](WebContentPage& page, Web::HTML::CrossProcessId id) {
-            page.async_deliver_extension_event(id, {}, 0, "alarms.onAlarm"_string, arguments_json);
-        });
-    }
+    for_each_extension_document(extension, [&](WebContentPage& page, Web::HTML::CrossProcessId id) {
+        page.async_deliver_extension_event(id, {}, 0, "alarms.onAlarm"_string, arguments_json);
+    });
 }
 
-void WebContentPage::for_each_extension_document(Extension const& extension, IsPrivate is_private, Function<void(WebContentPage&, Web::HTML::CrossProcessId)> const& callback, IncludeDocumentsToCommit include_documents_to_commit)
+void WebContentPage::for_each_extension_document(Extension const& extension, Function<void(WebContentPage&, Web::HTML::CrossProcessId)> const& callback, IncludeDocumentsToCommit include_documents_to_commit)
 {
     WebContentClient::for_each_client([&](WebContentClient& client) {
-        if (!client.is_open() || client.is_private() != is_private || client.hosted_extension().ptr() != &extension)
+        if (!client.is_open() || !extension.may_run_in(client.is_private()) || client.hosted_extension().ptr() != &extension)
             return IterationDecision::Continue;
         client.for_each_page([&](WebContentPage& page) {
             // NB: A page that is not open never answers.
@@ -2506,7 +2524,7 @@ void WebContentPage::send_extension_message(Extension const& extension, Web::HTM
     auto arguments_json = MUST(String::formatted("[{},{}]", message_json, sender.serialized()));
 
     PendingExtensionMessage message { extension.uuid(), this, sender_document_id, sender_content_script_extension_uuid, request_id, {}, {}, false };
-    for_each_extension_document(extension, client().is_private(), [&](WebContentPage& page, Web::HTML::CrossProcessId document_id) {
+    for_each_extension_document(extension, [&](WebContentPage& page, Web::HTML::CrossProcessId document_id) {
         if (document_id == sender_document_id && !sender_content_script_extension_uuid.has_value())
             return;
         message.awaited_documents.set(document_id, page);
@@ -2566,6 +2584,11 @@ void WebContentPage::did_reply_to_extension_event(Web::HTML::CrossProcessId docu
         return;
     if (ExtensionPorts::did_reply_to_connect(*this, document_id, content_script_extension_uuid, token, has_listeners))
         return;
+    if (!content_script_extension_uuid.has_value()) {
+        auto click = m_extension_clicks.find(document_id);
+        if (click != m_extension_clicks.end() && click->value.token == token)
+            m_extension_clicks.remove(click);
+    }
     if (!content_script_extension_uuid.has_value() && ExtensionActions::did_reply_to_click(*this, document_id, token, has_listeners))
         return;
     auto it = pending_extension_messages().find(token);
@@ -4351,12 +4374,13 @@ void WebContentPage::release_held_source_of_navigation(Utf16String const& naviga
     held_sources_of_navigation().remove(navigation_id);
 }
 
-static NonnullRefPtr<NetworkLoader> create_network_loader_for(WebContentPage& page, MayReadLocalFile may_read_local_file, Optional<NavigationFrame> frame, WeakPtr<CanonicalDocument> top_level_document = {})
+static NonnullRefPtr<NetworkLoader> create_network_loader_for(WebContentPage& page, MayReadLocalFile may_read_local_file, Optional<NavigationFrame> frame, RefPtr<PartitionedRequestServerClient> previous_client = {}, WeakPtr<CanonicalDocument> top_level_document = {})
 {
     auto content_blocking = Application::the().content_blocking_enabled() ? NetworkLoader::ContentBlocking::Enabled : NetworkLoader::ContentBlocking::Disabled;
     auto* performance_view = page.view_if_exists();
     auto performance_owner = performance_view ? performance_view->owner_view_id().value_or(performance_view->view_id()) : Optional<u64> {};
-    auto network_loader = NetworkLoader::create(NetworkLoader::client_provider_for(page.client().session(), performance_owner, frame, move(top_level_document)), content_blocking, may_read_local_file);
+    auto client_provider = NetworkLoader::client_provider_for(page.client().session(), performance_owner, frame, move(previous_client), move(top_level_document));
+    auto network_loader = NetworkLoader::create(move(client_provider), content_blocking, may_read_local_file);
     if (Application::web_content_options().proxy_autoconfig_url.has_value())
         network_loader->set_uses_proxy_autoconfig();
     if (auto* view = page.view_if_exists(); view && view->disk_cache_enabled_for_navigations_for_testing())
@@ -4384,21 +4408,20 @@ NonnullRefPtr<NetworkLoader> WebContentPage::create_network_loader(MayReadLocalF
 static ExtensionNavigationAccess extension_navigation_access(WebContentClient const& requesting_client, StartedInBrowserUI started_in_browser_ui, Optional<WebContentPage::SourceOfNavigation> const& source, Optional<String> const& held_extension_uuid)
 {
     using Scope = ExtensionNavigationAccess::Scope;
-    // FIXME: Let extensions run in private sessions once the user can allow them to.
-    if (requesting_client.is_private() == IsPrivate::Yes)
-        return { Scope::None, {}, {}, {}, {} };
+    // NB: A navigation in a private session loads the files only of the extensions that run in private sessions.
+    auto is_private = requesting_client.is_private();
     if (started_in_browser_ui == StartedInBrowserUI::Yes)
-        return { Scope::EveryExtension, {}, {}, {}, {} };
+        return { Scope::EveryExtension, {}, {}, {}, {}, is_private };
     ExtensionResourceRequester requester;
     if (source.has_value())
         requester.origin = source->client_context->origin;
     if (held_extension_uuid.has_value())
-        return { Scope::OneExtension, *held_extension_uuid, move(requester), {}, {} };
+        return { Scope::OneExtension, *held_extension_uuid, move(requester), {}, {}, is_private };
     if (source.has_value()) {
         if (auto extension = source->page->client().hosted_extension())
-            return { Scope::OneExtension, extension->uuid(), move(requester), {}, {} };
+            return { Scope::OneExtension, extension->uuid(), move(requester), {}, {}, is_private };
     }
-    return { Scope::WebAccessibleResources, {}, move(requester), {}, {} };
+    return { Scope::WebAccessibleResources, {}, move(requester), {}, {}, is_private };
 }
 
 RefPtr<NavigationParamsCreation> WebContentPage::start_creating_navigation_params(CanonicalNavigable& navigable, Web::HTML::NavigationPopulationRequest const& request, OngoingNavigation expected_ongoing_navigation, Optional<SourceOfNavigation> const& given_source, AllowPOST allow_POST, MayReadLocalFile may_read_local_file, StartedInBrowserUI started_in_browser_ui, Optional<String> const& held_extension_uuid, NavigationParamsCreation::CompletionSteps completion_steps)
@@ -4411,7 +4434,7 @@ RefPtr<NavigationParamsCreation> WebContentPage::start_creating_navigation_param
     if (!navigable.is_top_level_traversable())
         top_level_document = navigable.top_level_traversable().active_document().make_weak_ptr();
     // NB: The requests of the navigation are for the navigable, which the Hub names to extensions by its frame ID.
-    auto network_loader = create_network_loader_for(*this, may_read_local_file, navigable.navigation_frame(), move(top_level_document));
+    auto network_loader = create_network_loader_for(*this, may_read_local_file, navigable.navigation_frame(), navigable.active_document().navigation_client(), move(top_level_document));
     auto extension_access = extension_navigation_access(client(), started_in_browser_ui, source, held_extension_uuid);
     extension_access.tab_id = ExtensionTabs::tab_of_page(*this);
     extension_access.frame = navigable.navigation_frame();
@@ -4882,7 +4905,10 @@ void WebContentPage::handle_navigation_response_as_a_download(NavigationLoader& 
 
     //       2. Let targetAllowsDownloading be false if navigationParams's final sandboxing flag set has the sandboxed
     //          downloads browsing context flag set; otherwise true.
-    auto target_allows_downloading = !has_flag(navigation_params.final_sandboxing_flag_set, Web::HTML::SandboxingFlagSet::SandboxedDownloads);
+    // INTEROP: The final sandboxing flag set includes the flags from the response's own Content Security Policy. Chrome
+    //          and Firefox download a response whose policy has a sandbox directive without allow-downloads, so only
+    //          consider targetSnapshotParams's sandboxing flags. See https://github.com/whatwg/html/issues/13468.
+    auto target_allows_downloading = !has_flag(loader.request().target_snapshot_params.sandboxing_flags, Web::HTML::SandboxingFlagSet::SandboxedDownloads);
 
     //       3. Let uaAllowsDownloading be true.
     //       4. Optionally, the user agent may set uaAllowsDownloading to false, if it believes doing so would safeguard
@@ -4990,17 +5016,27 @@ void WebContentPage::did_finish_loading(Web::HTML::CrossProcessId navigable_id, 
     }
 }
 
+// Whether this is the page that shows the popup of an extension, while it shows a page of the extension.
+static bool is_page_of_extension_popup(WebContentPage const& page, ViewImplementation const* view)
+{
+    return view && view->is_extension_popup() && &view->page() == &page
+        && Application::the().extension_popup_may_show(view->view_id(), view->traversable().active_document_url());
+}
+
+// Only the popup of an extension has a size to ask for.
 void WebContentPage::did_change_preferred_size(Gfx::IntSize size)
 {
-    // NB: Only the page that shows the popup of an extension has a size to ask for, while it shows a page of the
-    //     extension.
     auto* view = view_if_exists();
-    if (!view || !view->is_extension_popup() || &view->page() != this)
-        return;
-    if (!Application::the().extension_popup_may_show(view->view_id(), view->traversable().active_document_url()))
-        return;
-    if (view->on_preferred_size_change)
+    if (is_page_of_extension_popup(*this, view) && view->on_preferred_size_change)
         view->on_preferred_size_change(size);
+}
+
+// Only the popup of an extension waits for its page to paint.
+void WebContentPage::did_first_paint(Web::HTML::CrossProcessId document_id, bool is_contentful)
+{
+    auto* view = view_if_exists();
+    if (is_page_of_extension_popup(*this, view) && view->on_first_paint)
+        view->on_first_paint(document_id, is_contentful);
 }
 
 void WebContentPage::did_change_title(Utf16String title)
@@ -5294,9 +5330,9 @@ void WebContentPage::did_request_prompt(Utf16String message, Utf16String default
         view().on_request_prompt(message, default_);
 }
 
-void WebContentPage::did_change_favicon(Web::HTML::CrossProcessId document_id, Optional<URL::URL> icon_url, Gfx::ShareableBitmap favicon, Web::HTML::FaviconChangeCause cause)
+void WebContentPage::did_change_favicon(Web::HTML::CrossProcessId document_id, Optional<URL::URL> icon_url, Optional<Gfx::ShareableBitmap> favicon, Web::HTML::FaviconChangeCause cause)
 {
-    if (!favicon.is_valid()) {
+    if (favicon.has_value() && !favicon->is_valid()) {
         dbgln("DidChangeFavicon: Received invalid favicon");
         return;
     }
@@ -5304,7 +5340,8 @@ void WebContentPage::did_change_favicon(Web::HTML::CrossProcessId document_id, O
     if (displays_tab() && hosts_active_document_of(traversable()) && traversable().active_document().id() == document_id) {
         if (cause == Web::HTML::FaviconChangeCause::Page)
             maybe_record_history_visit_for_current_load(view().url(), history_title(view().title(), view().url()), "favicon change"sv);
-        view().set_favicon({}, *favicon.bitmap(), icon_url, cause);
+        auto bitmap = favicon.map([](auto const& icon) -> Gfx::Bitmap const& { return *icon.bitmap(); });
+        view().set_favicon({}, bitmap, icon_url, cause);
     }
 }
 

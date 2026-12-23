@@ -33,6 +33,7 @@ mod elements;
 mod environments;
 mod globals;
 mod handling;
+mod imports;
 mod inlining;
 mod intrinsics;
 mod keyed;
@@ -1089,7 +1090,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
     }
 
     fn add_phi(&mut self, inputs: &[NodeId]) -> NodeId {
-        let phi = self.graph.add(Op::Phi, inputs, Some(Repr::Tagged), self.function.pc);
+        let phi = self.graph.add(Op::Phi, inputs, Some(Repr::Tagged));
         self.graph.blocks[self.block.index()].phis.push(phi);
         phi
     }
@@ -1102,8 +1103,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         inputs: &[NodeId],
         repr: Option<Repr>,
     ) -> NodeId {
-        let pc = self.graph.control(block).pc;
-        let node = self.graph.add(op, inputs, repr, pc);
+        let node = self.graph.add(op, inputs, repr);
         self.graph.blocks[block.index()].body.push(node);
         node
     }
@@ -1310,7 +1310,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
 
     fn emit(&mut self, op: Op<'z>, inputs: &[NodeId], repr: Option<Repr>) -> NodeId {
         debug_assert!(!op.is_control());
-        let node = self.graph.add(op, inputs, repr, self.function.pc);
+        let node = self.graph.add(op, inputs, repr);
         self.graph.blocks[self.block.index()].body.push(node);
         self.note_shape_changes(node);
         node
@@ -1356,7 +1356,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
 
     fn set_control(&mut self, op: Op<'z>, inputs: &[NodeId]) -> NodeId {
         debug_assert!(op.is_control());
-        let node = self.graph.add(op, inputs, None, self.function.pc);
+        let node = self.graph.add(op, inputs, None);
         let block = &mut self.graph.blocks[self.block.index()];
         assert!(block.control.is_none(), "a block has one control node");
         block.control = Some(node);
@@ -1603,16 +1603,6 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
                 self.end_with_jump(target)?;
                 return Ok(Some(Flow::Ended));
             }
-            Instruction::JumpIf {
-                condition,
-                true_target,
-                false_target,
-            } => {
-                let if_true = self.block_for_label(true_target)?;
-                let if_false = self.block_for_label(false_target)?;
-                self.build_truthiness_branch(condition, if_true, if_false)?;
-                return Ok(Some(Flow::Ended));
-            }
             Instruction::JumpTrue { condition, target } | Instruction::JumpTrueLoop { condition, target } => {
                 let if_true = self.block_for_label(target)?;
                 let if_false = self.fallthrough_block()?;
@@ -1643,6 +1633,20 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             }
             Instruction::Not { dst, src } => self.build_truthiness_value(dst, src, true)?,
             Instruction::ToBoolean { dst, value } => self.build_truthiness_value(dst, value, false)?,
+            Instruction::StrictlyEquals { .. }
+            | Instruction::StrictlyInequals { .. }
+            | Instruction::StrictlyEqualsRhsInt32 { .. }
+            | Instruction::StrictlyInequalsRhsInt32 { .. }
+            | Instruction::JumpStrictlyEquals { .. }
+            | Instruction::JumpStrictlyInequals { .. }
+            | Instruction::JumpStrictlyEqualsRhsInt32 { .. }
+            | Instruction::JumpStrictlyInequalsRhsInt32 { .. }
+            | Instruction::JumpStrictlyEqualsLoop { .. }
+            | Instruction::JumpStrictlyInequalsLoop { .. }
+            | Instruction::JumpStrictlyEqualsLoopRhsInt32 { .. }
+            | Instruction::JumpStrictlyInequalsLoopRhsInt32 { .. } => {
+                return self.build_strict_equality(instruction).map(Some);
+            }
             Instruction::Return { value } => {
                 let value = self.read(value)?;
                 self.check_not_returning_virtual_arguments(value)?;
@@ -1672,30 +1676,11 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
                 self.set_control(Op::Return, &[value]);
                 return Ok(Some(Flow::Ended));
             }
-            Instruction::Yield {
-                continuation_label,
-                value,
-            } => {
-                return self
-                    .build_suspend(continuation_label, value, SuspendKind::Yield)
-                    .map(Some);
+            Instruction::Yield { value } => return self.build_suspend(value, SuspendKind::Yield).map(Some),
+            Instruction::YieldIteratorResult { value } => {
+                return self.build_suspend(value, SuspendKind::YieldIteratorResult).map(Some);
             }
-            Instruction::YieldIteratorResult {
-                continuation_label,
-                value,
-            } => {
-                return self
-                    .build_suspend(Some(continuation_label), value, SuspendKind::YieldIteratorResult)
-                    .map(Some);
-            }
-            Instruction::Await {
-                continuation_label,
-                argument,
-            } => {
-                return self
-                    .build_suspend(Some(continuation_label), argument, SuspendKind::Await)
-                    .map(Some);
-            }
+            Instruction::Await { argument } => return self.build_suspend(argument, SuspendKind::Await).map(Some),
             Instruction::GetInitializedBinding { dst, cache, .. } => {
                 return self.build_get_binding(dst, cache, BindingRead::Initialized).map(Some);
             }
@@ -1954,7 +1939,20 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
                     return Ok(None);
                 }
             }
-            Instruction::GetById { dst, base, cache, .. } => {
+            Instruction::GetImport { dst, import_index, .. } => {
+                if !self.try_build_get_import(dst, import_index)? {
+                    return Ok(None);
+                }
+            }
+            Instruction::GetById {
+                dst,
+                base,
+                property,
+                cache,
+            } => {
+                if self.try_build_get_namespace_export(dst, base, property)? {
+                    return Ok(Some(Flow::Continue));
+                }
                 if self.try_build_primitive_method(dst, base, cache)? {
                     return Ok(Some(Flow::Continue));
                 }
@@ -2043,12 +2041,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
     /// continuation in frame memory, where the resume entry of the
     /// continuation (see `osr`) finds them, and records the continuation in
     /// the frame like the interpreter's instruction.
-    fn build_suspend(
-        &mut self,
-        continuation: Option<Label>,
-        value: Operand,
-        kind: SuspendKind,
-    ) -> Result<Flow, CompileFailure> {
+    fn build_suspend(&mut self, value: Operand, kind: SuspendKind) -> Result<Flow, CompileFailure> {
         if self.function.is_virtual() {
             return Err(CompileFailure::InvalidBytecode {
                 pc: self.function.pc,
@@ -2057,15 +2050,12 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         }
         let value = self.read(value)?;
         self.check_not_returning_virtual_arguments(value)?;
-        if let Some(continuation) = continuation {
-            let block = self.block_for_label(continuation)?;
-            let start = self.function.cfg.blocks[block].instructions.start;
-            let live = self.live_in(start);
-            for slot in live.iter() {
-                self.sync_slot(slot);
-            }
-            self.release_slot_set(live);
+        let continuation = self.function.instructions[self.function.instruction_index].next_pc();
+        let live = self.live_in(self.function.instruction_index + 1);
+        for slot in live.iter() {
+            self.sync_slot(slot);
         }
+        self.release_slot_set(live);
         // NB: Like the interpreter's Yield and Await, an empty value yields
         //     `undefined`.
         let layout = self.function.layout;
@@ -2075,41 +2065,9 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         } else {
             self.emit(Op::EmptyToUndefined, &[value], Some(Repr::Tagged))
         };
-        self.emit(
-            Op::Suspend {
-                continuation: continuation.map(|label| label.0),
-                kind,
-            },
-            &[],
-            None,
-        );
+        self.emit(Op::Suspend { continuation, kind }, &[], None);
         self.set_control(Op::Return, &[value]);
         Ok(Flow::Ended)
-    }
-
-    /// Builds `GetCompletionFields` (`Handling::Expanded`), which a
-    /// resumed generator or async function starts with: the type and the
-    /// value of the completion it resumed with, which the generator object
-    /// it finds in its accumulator holds, and the slow path for other
-    /// completion sources (async generators).
-    pub(super) fn build_get_completion_fields(
-        &mut self,
-        type_dst: Operand,
-        value_dst: Operand,
-        completion: Operand,
-    ) -> Result<Flow, CompileFailure> {
-        let source = self.read(completion)?;
-        let mut slow_paths = self.start_slow_paths(Some(Repr::Tagged))?;
-        let object = self.branch_to_slow_path(&mut slow_paths, BranchCondition::Object, &[source], true);
-        let object = self.cell_address(object);
-        let generator = self.branch_to_slow_path(&mut slow_paths, BranchCondition::GeneratorObject, &[object], true);
-        let completion_type = self.emit(Op::LoadGeneratorCompletionType, &[generator], Some(Repr::Int32));
-        let completion_type = self.emit(Op::BoxInt32, &[completion_type], Some(Repr::Tagged));
-        let value = self.emit(Op::LoadGeneratorCompletionValue, &[generator], Some(Repr::Tagged));
-        let outputs = self.join_paths(slow_paths, &[completion_type, value], |_, _| {});
-        self.write(type_dst, outputs[0])?;
-        self.write(value_dst, outputs[1])?;
-        Ok(Flow::Continue)
     }
 
     /// Builds an instruction as its handling table entry says.

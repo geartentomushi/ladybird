@@ -59,12 +59,7 @@ mod strings;
 mod values;
 
 pub use slow_path::SlowPathCall;
-pub use slow_path::SlowPathSymbol;
-pub use slow_path::ValueSource;
-pub use slow_path::binary_operands;
-pub use slow_path::jump_operands;
 pub use slow_path::slow_path_call;
-pub use slow_path::slow_path_symbol;
 
 use crate::CompileFailure;
 use crate::artifact::Artifact;
@@ -85,10 +80,10 @@ use crate::asm::disassembler;
 use crate::bytecode::DecodedInstruction;
 use crate::bytecode::EXCEPTION_REGISTER;
 use crate::bytecode::Instruction;
-use crate::bytecode::NO_YIELD_CONTINUATION;
 use crate::bytecode::OpCode;
 use crate::bytecode::OperandRole;
 use crate::bytecode::SlowPathAbi;
+use crate::bytecode::ValueSource;
 use crate::bytecode::decode_instruction;
 use crate::bytecode::slow_path_layout;
 use crate::code::CALLEE_SLOT;
@@ -270,7 +265,6 @@ impl<T: Copy + Default> FromIterator<T> for RegisterList<T> {
 pub struct GeneratedCode<'a> {
     /// Where the instructions end and the constants they load begin.
     pub data_offset: u32,
-    pub entry_offset: u32,
     /// What the code from each offset on was generated for, in emission
     /// order. Only `dump-asm` reads it.
     pub annotations: ZoneVec<'a, (u32, CodeAnnotation)>,
@@ -282,7 +276,6 @@ pub struct GeneratedCode<'a> {
     /// Where the code holds the cells it embeds, and how (see `PortableMacroAssembler::finish()`), for
     /// `relocations()`.
     pub cell_places: ZoneVec<'a, (u32, RelocationKind)>,
-    pub cell_encoding: CellEncoding,
     /// See `CompiledCode::site_index_frame_offset`.
     pub site_index_frame_offset: i32,
     /// See `CompiledCode::register_dump_frame_offset`.
@@ -380,7 +373,7 @@ struct Codegen<'a, 'c, M: PortableMacroAssembler> {
     deferred_direct_calls: ZoneVec<'a, call::DeferredDirectCall<'a>>,
     deferred_allocations: ZoneVec<'a, allocation::DeferredAllocation<'a>>,
     deferred_storage_growths: ZoneVec<'a, named_storage::DeferredStorageGrowth>,
-    deferred_same_value_calls: ZoneVec<'a, (NodeId, Label, Label)>,
+    deferred_equality_calls: ZoneVec<'a, (NodeId, Label, Label)>,
     /// `InitializeNamed` nodes whose constant the allocation of their object
     /// stored already.
     absorbed_initializations: ZoneVec<'a, NodeId>,
@@ -548,7 +541,7 @@ pub fn generate<'a, M: PortableMacroAssembler>(
         deferred_direct_calls: ZoneVec::new_in(work),
         deferred_allocations: ZoneVec::new_in(work),
         deferred_storage_growths: ZoneVec::new_in(work),
-        deferred_same_value_calls: ZoneVec::new_in(work),
+        deferred_equality_calls: ZoneVec::new_in(work),
         absorbed_initializations: ZoneVec::new_in(work),
         inline_initializations: ZoneSet::new_in(work),
         leave_arguments: ZoneVec::new_in(work),
@@ -611,12 +604,10 @@ pub fn generate<'a, M: PortableMacroAssembler>(
     let data_offset = u32::try_from(data_offset).expect("code fits in 4 GiB");
     Ok(GeneratedCode {
         data_offset,
-        entry_offset: 0,
         annotations,
         osr_entries,
         invalidation_patches,
         cell_places,
-        cell_encoding,
         site_index_frame_offset,
         register_dump_frame_offset,
     })
@@ -678,8 +669,7 @@ pub struct CodeDump<'a> {
 
 /// What a constant in code is, if the dump of the code names it.
 enum ConstantName {
-    Helper(&'static str),
-    SlowPath(SlowPathSymbol),
+    Function(&'static str),
     /// An address in the bytecode of the executable, at this offset.
     Bytecode(u64),
     Value(value::Description),
@@ -688,8 +678,7 @@ enum ConstantName {
 impl core::fmt::Display for ConstantName {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Helper(symbol) => f.write_str(symbol),
-            Self::SlowPath(symbol) => write!(f, "{symbol}"),
+            Self::Function(symbol) => f.write_str(symbol),
             Self::Bytecode(offset) => write!(f, "bytecode @{offset}"),
             Self::Value(description) => write!(f, "{description}"),
         }
@@ -705,24 +694,19 @@ impl CodeDump<'_> {
                 (runtime.jit_exit, "libjs_jit_exit"),
                 (runtime.finish_direct_call, "libjs_jit_finish_direct_call"),
                 (runtime.to_boolean, "asm_helper_to_boolean"),
+                (runtime.strictly_equals, "asm_helper_strictly_equals"),
                 (runtime.heap_region_base, "js_heap_region_base"),
             ];
             if let Some((_, symbol)) = helpers.iter().find(|(address, _)| *address == bits) {
-                return Some(ConstantName::Helper(symbol));
+                return Some(ConstantName::Function(symbol));
             }
             let slow_path = runtime
                 .slow_paths
                 .iter()
-                .enumerate()
-                .filter(|(_, address)| **address == bits)
-                .find_map(|(index, _)| {
-                    u8::try_from(index)
-                        .ok()
-                        .and_then(OpCode::from_u8)
-                        .and_then(slow_path_symbol)
-                });
-            if let Some(symbol) = slow_path {
-                return Some(ConstantName::SlowPath(symbol));
+                .flatten()
+                .find(|slow_path| slow_path.address == bits);
+            if let Some(slow_path) = slow_path {
+                return Some(ConstantName::Function(slow_path.symbol));
             }
         }
         let bytecode_end = executable.bytecode_address + executable.bytecode.len() as u64;
@@ -1685,12 +1669,11 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             }
             Op::Suspend { continuation, kind } => {
                 let offsets = self.runtime.offsets;
-                let continuation = continuation.unwrap_or(NO_YIELD_CONTINUATION);
                 let mut fields = [
                     (
                         offsets.execution_context_yield_continuation,
                         4,
-                        Field::Bits(u64::from(continuation)),
+                        Field::Bits(u64::from(*continuation)),
                     ),
                     (
                         offsets.execution_context_yield_is_await,
@@ -1767,6 +1750,11 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::CheckInt32 => self.emit_check_int32(node_id),
             Op::CheckFloat64Int32 => self.emit_check_float64_int32(node_id),
             Op::CheckNumber => self.emit_check_number(node_id),
+            Op::CheckNoAlias => {
+                let exit = self.exit_site(node_id);
+                self.masm
+                    .branch64(Condition::Equal, self.input(node_id, 0), self.input(node_id, 1), exit);
+            }
             Op::CheckIdentityComparable => self.emit_check_identity_comparable(node_id),
             Op::BoxInt32 => {
                 let (output, input) = (self.output(node_id), self.input(node_id, 0));
@@ -1828,6 +1816,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::StoreElementAt { kind } => self.emit_store_element_at(node_id, *kind),
             Op::CheckNotHole => self.emit_check_not_hole(node_id),
             Op::SameValue => self.emit_same_value(node_id),
+            Op::StrictlyEquals { equal } => self.emit_strictly_equals(node_id, *equal),
             Op::TaggedEquals { equal } => {
                 let (lhs, output) = (self.input(node_id, 0), self.output(node_id));
                 let condition = if *equal { Condition::Equal } else { Condition::NotEqual };
@@ -2108,10 +2097,11 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::ProbeGlobalStore { cache } => self.emit_probe_global_store(node_id, *cache)?,
             Op::ProbePropertyStore {
                 executable,
+                pc,
                 cache,
                 property,
             } => {
-                self.emit_probe_property_store(node_id, *executable, *cache, *property)?;
+                self.emit_probe_property_store(node_id, *executable, *pc, *cache, *property)?;
             }
             Op::CallSlowPath {
                 opcode,
@@ -2176,8 +2166,8 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::Float64ToUint8Clamped => self.emit_float64_to_uint8_clamped(node_id),
             Op::Uint32ShiftRight => self.emit_uint32_shift_right(node_id),
             Op::Uint32ToFloat64 => self.emit_uint32_to_float64(node_id),
-            Op::StringsEqual => self.emit_strings_equal(node_id, false),
-            Op::StringEqualsValue => self.emit_strings_equal(node_id, true),
+            Op::StringsEqual { equal } => self.emit_strings_equal(node_id, *equal, false),
+            Op::StringEqualsValue { equal } => self.emit_strings_equal(node_id, *equal, true),
             Op::ConcatenateStrings { key } => self.emit_concatenate_strings(node_id, *key)?,
             Op::IntegerToString => self.emit_integer_to_string(node_id),
             Op::StringAddress => {
@@ -2202,16 +2192,6 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::OpenPropertyIteration => self.emit_open_iteration(node_id, self.runtime.open_property_iteration),
             Op::LoadArrayIteratorArray => self.emit_load_array_iterator_array(node_id),
             Op::LoadArrayIteratorIndex => self.emit_load_array_iterator_index(node_id),
-            Op::LoadGeneratorCompletionType => {
-                let (generator, output) = (self.input(node_id, 0), self.output(node_id));
-                let offset = self.runtime.layout.generator_object_pending_completion_type;
-                self.masm.load32(output, &Address::new(generator, offset as i32));
-            }
-            Op::LoadGeneratorCompletionValue => {
-                let (generator, output) = (self.input(node_id, 0), self.output(node_id));
-                let offset = self.runtime.layout.generator_object_pending_completion_value;
-                self.masm.load64(output, &Address::new(generator, offset as i32));
-            }
             Op::StoreArrayIteratorIndex => self.emit_store_array_iterator_index(node_id),
             Op::FinishArrayIterator => self.emit_finish_array_iterator(node_id),
             Op::SlowPathOutput { index } => self.emit_slow_path_output(node_id, *index)?,
@@ -2796,12 +2776,9 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             BranchCondition::Shape(_) => unreachable!("only refinements of shape switch cases test one shape"),
             BranchCondition::Float64(_) => unreachable!("float64 comparisons branch above"),
             BranchCondition::ArrayIterator => self.emit_branch_on_array_iterator(input, target, invert),
-            BranchCondition::GeneratorObject | BranchCondition::ProxyObject => {
+            BranchCondition::ProxyObject => {
                 self.emit_load_class(scratch, input);
-                let class = match condition {
-                    BranchCondition::GeneratorObject => self.runtime.layout.generator_object_class,
-                    _ => self.runtime.layout.proxy_object_class,
-                };
+                let class = self.runtime.layout.proxy_object_class;
                 self.masm
                     .branch64_imm(when(Condition::Equal), scratch, class as i64, target);
             }
@@ -2976,7 +2953,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         let call = slow_path_call(opcode).expect("generic nodes have a slow path");
         let address = match call {
             SlowPathCall::JitCall => self.runtime.jit_call,
-            _ => self.runtime.slow_paths.get(opcode as usize).copied().unwrap_or(0),
+            _ => self.slow_path_address(opcode),
         };
         if address == 0 {
             return Err(CompileFailure::MissingRuntimeHelper { opcode: Some(opcode) });
@@ -2992,7 +2969,10 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.emit_continuation_check(next_pc, &[]);
             }
             SlowPathCall::BinaryValues => {
-                let (dst, lhs, rhs) = binary_operands(&decoded.instruction).expect("binary slow path operands");
+                let (dst, lhs, rhs) = decoded
+                    .instruction
+                    .binary_operands()
+                    .expect("binary slow path operands");
                 let into_record = self.slow_path_values.is_some() && self.slow_path_ssa_outputs.contains(&dst.raw());
                 let destination = if into_record {
                     ssa_output = Some(OutputSource::Record(self.locals.record));
@@ -3011,7 +2991,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             }
             SlowPathCall::JumpValues => {
                 let (lhs, rhs, true_target, false_target) =
-                    jump_operands(&decoded.instruction).expect("jump slow path operands");
+                    decoded.instruction.jump_operands().expect("jump slow path operands");
                 self.load_value(arguments[2], lhs)?;
                 self.load_value(arguments[3], rhs)?;
                 self.masm.move_imm32(arguments[4], true_target);
@@ -3026,6 +3006,11 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             }
         }
         Ok(ssa_output)
+    }
+
+    fn slow_path_address(&self, opcode: OpCode) -> u64 {
+        let slow_path = self.runtime.slow_paths.get(opcode as usize).copied().flatten();
+        slow_path.map_or(0, |slow_path| slow_path.address)
     }
 
     /// Makes `operands` the operands a slow path call of the instruction at
@@ -3247,7 +3232,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             return source;
         }
         let decoded = self.decoded(executable, pc)?;
-        let address = self.runtime.slow_paths.get(opcode as usize).copied().unwrap_or(0);
+        let address = self.slow_path_address(opcode);
         if address == 0 {
             return Err(CompileFailure::MissingRuntimeHelper { opcode: Some(opcode) });
         }
@@ -3312,8 +3297,8 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         }
     }
 
-    /// Calls a slow path that takes the instruction's `Op` record, passing
-    /// operands as `slow_path_layout()` describes.
+    /// Calls a slow path that takes its operands as `slow_path_layout()`
+    /// describes.
     /// With `inputs` (a `CallSlowPath` node and the registers saved around
     /// it), the operands it reads are the node's inputs in layout order, and
     /// its outputs stay where the slow path left them, which this returns.

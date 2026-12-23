@@ -4,58 +4,20 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::display_list::commands::{ClipMode, DisplayListCommandType, ReplayClip, ReplayLayer};
-use crate::display_list::replay::{PaintRaster, ReplayPainter};
+use crate::display_list::commands::{
+    ClipMode, DisplayListCommandType, DisplayListGlyph, DisplayListGradientSpreadMethod, FontResourceId,
+    ImageFrameResourceId, OptionalAffineTransform, OptionalColor, OptionalFloatRect, Repeat, ReplayClip, ReplayLayer,
+};
+use crate::display_list::replay::{Paint, PaintRaster, PaintSource, ReplayPainter, Shape};
+use ak::Span;
 use libgfx_rust::path::Path;
 use libgfx_rust::path::ffi::PathGeometryData;
 use libgfx_rust::{
-    AffineTransform, Color, CompositingAndBlendingOperator, CornerRadii, FloatMatrix4x4, FloatRect, FloatVector3,
-    IntRect, IntSize, ScalingMode, WindingRule,
+    AffineTransform, CapStyle, Color, CompositingAndBlendingOperator, FloatMatrix4x4, FloatPoint, FloatRect, FloatSize,
+    FloatVector3, GradientInterpolationMethod, IntRect, IntSize, JoinStyle, ScalingMode, WindingRule,
 };
 use std::ffi::c_void;
-
-/// A rect fill whose color the replay resolved for the frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[repr(C)]
-pub struct ResolvedFillRect {
-    pub rect: IntRect,
-    pub color: Color,
-    pub compositing_and_blending_operator: CompositingAndBlendingOperator,
-}
-
-/// A rounded rect fill whose color the replay resolved for the frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[repr(C)]
-pub struct ResolvedFillRectWithRoundedCorners {
-    pub rect: IntRect,
-    pub color: Color,
-    pub corner_radii: CornerRadii,
-}
-
-/// A scrollbar as it is painted, somewhere between its thin and its expanded geometry.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[repr(C)]
-pub struct PresentedScrollbar {
-    pub gutter_rect: FloatRect,
-    pub thumb_rect: FloatRect,
-    pub thumb_color: Color,
-    pub thumb_outline_color: Color,
-    pub track_color: Color,
-    pub opacity: f32,
-}
-
-impl Default for PresentedScrollbar {
-    fn default() -> Self {
-        Self {
-            gutter_rect: Default::default(),
-            thumb_rect: Default::default(),
-            thumb_color: Default::default(),
-            thumb_outline_color: Default::default(),
-            track_color: Default::default(),
-            opacity: 1.0,
-        }
-    }
-}
+use std::ptr::NonNull;
 
 /// The frame of another context drawn from the surface that holds it: the part of the surface the frame is in, and
 /// where it goes, with its origin already snapped where it lands on whole pixels.
@@ -81,33 +43,156 @@ pub struct SurfaceDraw {
     pub filtered: bool,
 }
 
-/// A raster of tile records that a command repeats, or that a pattern paints with. A cacheable raster stays the same
-/// for as long as its key does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(C)]
-pub struct TileRaster {
-    pub key: u64,
-    pub size: IntSize,
-    /// How many raster pixels the tile has for each pixel of `size`: a power of two, at which the raster has a pixel
-    /// for each pixel of the canvas that shows it.
-    pub raster_scale: i32,
-    pub cacheable: bool,
-}
-
-/// Where the records of an SVG image are painted, and the size they were recorded at. The records stay the same for as
-/// long as the id does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
-pub struct VectorImagePlacement {
-    pub vector_image_id: u64,
-    pub rect: FloatRect,
-    pub recorded_size: IntSize,
-    /// How many raster pixels a raster of the records has for each pixel of `recorded_size`: a power of two, at which
-    /// the raster has a pixel for each pixel of the canvas that shows it.
-    pub raster_scale: i32,
-    /// Whether the image is drawn with its lightness inverted, as force dark draws a raster image it classifies so. A
-    /// raster the painter keeps of the records stays as authored.
+pub struct RasterDraw {
+    pub source_rect: IntRect,
+    pub destination_rect: FloatRect,
+    pub filtered: bool,
     pub apply_force_dark: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum GradientKind {
+    #[default]
+    Linear,
+    TwoCircleRadial,
+    Sweep,
+}
+
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct Gradient<'a> {
+    pub kind: GradientKind,
+    pub start_point: FloatPoint,
+    pub end_point: FloatPoint,
+    pub start_radius: f32,
+    pub end_radius: f32,
+    pub start_angle: f32,
+    pub end_angle: f32,
+    pub transform: OptionalAffineTransform,
+    pub colors: Span<'a, Color>,
+    pub positions: Span<'a, f32>,
+    pub spread_method: DisplayListGradientSpreadMethod,
+    pub interpolation_method: GradientInterpolationMethod,
+    pub interpolates_with_method: bool,
+    pub converts_linear_rgb_to_srgb: bool,
+    pub dithered: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct ImagePattern {
+    pub source_rect: OptionalFloatRect,
+    pub tile_rect: FloatRect,
+    pub tile_step: FloatSize,
+    pub repeat: Repeat,
+    pub transform: OptionalAffineTransform,
+    pub scaling_mode: ScalingMode,
+    pub apply_force_dark: bool,
+    pub force_dark_as_fill: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct Stroke<'a> {
+    pub thickness: f32,
+    pub cap_style: CapStyle,
+    pub join_style: JoinStyle,
+    pub miter_limit: f32,
+    pub dash_array: Span<'a, f32>,
+    pub dash_offset: f32,
+}
+
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct GlyphRunDraw<'a> {
+    pub font_id: FontResourceId,
+    pub glyphs: Span<'a, DisplayListGlyph>,
+    pub baseline_start: FloatPoint,
+    pub scale: f32,
+    pub font_smoothing: u8,
+    pub lcd_antialiased: bool,
+    pub color: Color,
+    pub stroke_width: f32,
+    pub blur_sigma: f32,
+    pub color_glyphs_as_silhouettes: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct RoundedRect {
+    pub rect: FloatRect,
+    /// The horizontal and vertical radius of each corner, clockwise from the top-left one.
+    pub corner_radii: [FloatSize; 4],
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ShapeKind {
+    #[default]
+    EverythingInsideClip,
+    Rect,
+    Path,
+    Line,
+    Ellipse,
+    RoundedRect,
+    RoundedRectRing,
+    SpreadPath,
+}
+
+#[derive(Default)]
+#[repr(C)]
+pub struct FfiShape<'a> {
+    pub kind: ShapeKind,
+    pub rect: FloatRect,
+    pub path_bytes: Span<'a, u8>,
+    pub winding_rule: WindingRule,
+    pub from: FloatPoint,
+    pub to: FloatPoint,
+    pub rounded_rect: RoundedRect,
+    pub inner_rounded_rect: RoundedRect,
+    pub spread: f32,
+    pub cut_out_of: OptionalFloatRect,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PaintSourceKind {
+    #[default]
+    Color,
+    Gradient,
+    ImageFramePattern,
+    RasterPattern,
+}
+
+#[derive(Default)]
+#[repr(C)]
+pub struct FfiPaint<'a> {
+    pub source_kind: PaintSourceKind,
+    pub color: Color,
+    pub gradient: Gradient<'a>,
+    pub image_frame_id: ImageFrameResourceId,
+    pub raster: Option<NonNull<c_void>>,
+    pub pattern: ImagePattern,
+    pub opacity: f32,
+    pub compositing_and_blending_operator: CompositingAndBlendingOperator,
+    pub isolated_backdrop_color: OptionalColor,
+    pub anti_aliased: bool,
+    pub blur_sigma: f32,
+}
+
+pub struct FfiRaster {
+    raster: NonNull<c_void>,
+    release_raster: unsafe extern "C" fn(*mut c_void),
+}
+
+impl Drop for FfiRaster {
+    fn drop(&mut self) {
+        // SAFETY: The raster holds the one reference that the C++ painter handed over with it.
+        unsafe { (self.release_raster)(self.raster.as_ptr()) };
+    }
 }
 
 /// The matrix of the canvas of a target and the bounds of its clip, in pixels of the target, where a paint begins.
@@ -116,17 +201,19 @@ pub struct VectorImagePlacement {
 pub struct CanvasAtStart {
     pub matrix: FloatMatrix4x4,
     pub clip_bounds: IntRect,
+    pub allows_lcd_text: bool,
 }
 
 /// The raster primitives the replay drives a C++ painter through. The painter knows nothing of the visual context
 /// tree, of scroll offsets or of the frame: every value it gets is resolved for what it draws. It answers nothing but
-/// whether it drew a vector image from a raster.
+/// the rasters it makes.
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct FfiRasterPainter {
     pub context: *mut c_void,
     /// The canvas of the target as the paint begins, which the replay starts from.
     pub start: CanvasAtStart,
+    pub paints_on_gpu: bool,
     pub set_matrix: unsafe extern "C" fn(*mut c_void, *const FloatMatrix4x4),
     pub push_clip: unsafe extern "C" fn(*mut c_void, *const ReplayClip),
     /// Takes the contours of the path, the identity of the path, and the fill rule.
@@ -138,33 +225,19 @@ pub struct FfiRasterPainter {
     pub push_clip_path_bytes: unsafe extern "C" fn(*mut c_void, *const u8, usize, WindingRule, ClipMode),
     // Arguments: the command type, and the payload that starts with the command struct, with its size.
     pub play_command: unsafe extern "C" fn(*mut c_void, DisplayListCommandType, *const u8, usize),
-    pub fill_rect: unsafe extern "C" fn(*mut c_void, *const ResolvedFillRect),
-    pub fill_rect_with_rounded_corners: unsafe extern "C" fn(*mut c_void, *const ResolvedFillRectWithRoundedCorners),
-    pub paint_scrollbar: unsafe extern "C" fn(*mut c_void, *const PresentedScrollbar),
+    pub draw_glyph_run: unsafe extern "C" fn(*mut c_void, *const GlyphRunDraw),
     pub draw_composited_context: unsafe extern "C" fn(*mut c_void, *const CompositedContextDraw),
-    /// Plays a command that draws with a raster of a tile. Arguments: the command type, the payload with its size, the
-    /// tile, and what paints the tile with the context that it takes. A painter that holds no raster of the tile makes
-    /// one, and calls that with a painter of the raster, which it made for the call.
-    pub play_command_with_tile: unsafe extern "C" fn(
+    pub make_raster: unsafe extern "C" fn(
         *mut c_void,
-        DisplayListCommandType,
-        *const u8,
-        usize,
-        *const TileRaster,
+        IntSize,
+        *const CanvasAtStart,
         unsafe extern "C" fn(*mut c_void, *mut FfiRasterPainter),
         *mut c_void,
-    ),
-    /// Draws a vector image from a raster of its records. Arguments: the placement, whether a raster may be made of
-    /// records that the painter holds none of, and what paints the records with the context that it takes. A painter
-    /// that makes the raster calls that with a painter of the raster, which it made for the call. Answers whether
-    /// nothing is left to draw of the image; otherwise the replay paints the records in place.
-    pub draw_vector_image_from_raster: unsafe extern "C" fn(
-        *mut c_void,
-        *const VectorImagePlacement,
-        bool,
-        unsafe extern "C" fn(*mut c_void, *mut FfiRasterPainter),
-        *mut c_void,
-    ) -> bool,
+    ) -> *mut c_void,
+    pub draw_raster: unsafe extern "C" fn(*mut c_void, *mut c_void, *const RasterDraw),
+    pub fill: unsafe extern "C" fn(*mut c_void, *const FfiShape, *const FfiPaint),
+    pub stroke: unsafe extern "C" fn(*mut c_void, *const FfiShape, *const Stroke, *const FfiPaint),
+    pub release_raster: unsafe extern "C" fn(*mut c_void),
     pub draw_surface: unsafe extern "C" fn(*mut c_void, *const SurfaceDraw),
 }
 
@@ -186,6 +259,8 @@ unsafe extern "C" fn paint_raster_through_its_painter(paint_raster: *mut c_void,
 }
 
 impl ReplayPainter for FfiRasterPainter {
+    type Raster = FfiRaster;
+
     fn set_matrix(&mut self, matrix: &FloatMatrix4x4) {
         // SAFETY: The C++ painter reads the matrix synchronously.
         unsafe { (self.set_matrix)(self.context, matrix) };
@@ -232,19 +307,9 @@ impl ReplayPainter for FfiRasterPainter {
         unsafe { (self.play_command)(self.context, command_type, payload.as_ptr(), payload.len()) };
     }
 
-    fn fill_rect(&mut self, fill: &ResolvedFillRect) {
-        // SAFETY: The C++ painter reads the fill synchronously.
-        unsafe { (self.fill_rect)(self.context, fill) };
-    }
-
-    fn fill_rect_with_rounded_corners(&mut self, fill: &ResolvedFillRectWithRoundedCorners) {
-        // SAFETY: The C++ painter reads the fill synchronously.
-        unsafe { (self.fill_rect_with_rounded_corners)(self.context, fill) };
-    }
-
-    fn paint_scrollbar(&mut self, scrollbar: &PresentedScrollbar) {
-        // SAFETY: The C++ painter reads the scrollbar synchronously.
-        unsafe { (self.paint_scrollbar)(self.context, scrollbar) };
+    fn draw_glyph_run(&mut self, draw: &GlyphRunDraw<'_>) {
+        // SAFETY: The C++ painter reads the draw and its glyphs synchronously.
+        unsafe { (self.draw_glyph_run)(self.context, draw) };
     }
 
     fn draw_composited_context(&mut self, draw: &CompositedContextDraw) {
@@ -252,47 +317,135 @@ impl ReplayPainter for FfiRasterPainter {
         unsafe { (self.draw_composited_context)(self.context, draw) };
     }
 
-    fn play_command_with_tile(
-        &mut self,
-        command_type: DisplayListCommandType,
-        payload: &[u8],
-        tile: &TileRaster,
-        mut paint_tile: PaintRaster<'_, Self>,
-    ) {
-        // SAFETY: The C++ painter reads the payload and the tile, and has the tile painted, before it returns.
-        unsafe {
-            (self.play_command_with_tile)(
-                self.context,
-                command_type,
-                payload.as_ptr(),
-                payload.len(),
-                tile,
-                paint_raster_through_its_painter,
-                (&raw mut paint_tile).cast(),
-            );
-        };
+    fn paints_on_gpu(&self) -> bool {
+        self.paints_on_gpu
     }
 
-    fn draw_vector_image_from_raster(
+    fn make_raster(
         &mut self,
-        placement: &VectorImagePlacement,
-        may_make_raster: bool,
-        mut paint_image: PaintRaster<'_, Self>,
-    ) -> bool {
-        // SAFETY: The C++ painter reads the placement, and has the image painted, before it returns.
-        unsafe {
-            (self.draw_vector_image_from_raster)(
+        size: IntSize,
+        start: CanvasAtStart,
+        mut paint: PaintRaster<'_, Self>,
+    ) -> Option<FfiRaster> {
+        // SAFETY: The C++ painter reads the canvas, and has the raster painted, before it returns.
+        let raster = unsafe {
+            (self.make_raster)(
                 self.context,
-                placement,
-                may_make_raster,
+                size,
+                &raw const start,
                 paint_raster_through_its_painter,
-                (&raw mut paint_image).cast(),
+                (&raw mut paint).cast(),
             )
-        }
+        };
+        Some(FfiRaster {
+            raster: NonNull::new(raster)?,
+            release_raster: self.release_raster,
+        })
+    }
+
+    fn draw_raster(&mut self, raster: &FfiRaster, draw: &RasterDraw) {
+        // SAFETY: The raster is live, and the C++ painter reads the draw synchronously.
+        unsafe { (self.draw_raster)(self.context, raster.raster.as_ptr(), draw) };
+    }
+
+    fn fill(&mut self, shape: &Shape<'_>, paint: &Paint<'_, FfiRaster>) {
+        let (shape, paint) = (ffi_shape(shape), ffi_paint(paint));
+        // SAFETY: The raster of the paint is live, and the C++ painter reads the shape and the paint synchronously.
+        unsafe { (self.fill)(self.context, &raw const shape, &raw const paint) };
+    }
+
+    fn stroke(&mut self, shape: &Shape<'_>, stroke: &Stroke<'_>, paint: &Paint<'_, FfiRaster>) {
+        let (shape, paint) = (ffi_shape(shape), ffi_paint(paint));
+        // SAFETY: The raster of the paint is live, and the C++ painter reads its arguments synchronously.
+        unsafe { (self.stroke)(self.context, &raw const shape, stroke, &raw const paint) };
     }
 
     fn draw_surface(&mut self, draw: &SurfaceDraw) {
         // SAFETY: The caller keeps the surface alive, and the C++ painter draws it synchronously.
         unsafe { (self.draw_surface)(self.context, draw) };
+    }
+}
+
+fn ffi_shape<'a>(shape: &Shape<'a>) -> FfiShape<'a> {
+    match *shape {
+        Shape::EverythingInsideClip => FfiShape::default(),
+        Shape::Rect(rect) => FfiShape {
+            kind: ShapeKind::Rect,
+            rect,
+            ..Default::default()
+        },
+        Shape::Path { bytes, winding_rule } => FfiShape {
+            kind: ShapeKind::Path,
+            path_bytes: Span::new(bytes),
+            winding_rule,
+            ..Default::default()
+        },
+        Shape::Line { from, to } => FfiShape {
+            kind: ShapeKind::Line,
+            from,
+            to,
+            ..Default::default()
+        },
+        Shape::Ellipse(rect) => FfiShape {
+            kind: ShapeKind::Ellipse,
+            rect,
+            ..Default::default()
+        },
+        Shape::RoundedRect(rounded_rect) => FfiShape {
+            kind: ShapeKind::RoundedRect,
+            rounded_rect,
+            ..Default::default()
+        },
+        Shape::RoundedRectRing { outer, inner } => FfiShape {
+            kind: ShapeKind::RoundedRectRing,
+            rounded_rect: outer,
+            inner_rounded_rect: inner,
+            ..Default::default()
+        },
+        Shape::SpreadPath {
+            bytes,
+            spread,
+            cut_out_of,
+        } => FfiShape {
+            kind: ShapeKind::SpreadPath,
+            path_bytes: Span::new(bytes),
+            spread,
+            cut_out_of: cut_out_of.into(),
+            ..Default::default()
+        },
+    }
+}
+
+fn ffi_paint<'a>(paint: &Paint<'a, FfiRaster>) -> FfiPaint<'a> {
+    let source = match paint.source {
+        PaintSource::Color(color) => FfiPaint {
+            color,
+            ..Default::default()
+        },
+        PaintSource::Gradient(gradient) => FfiPaint {
+            source_kind: PaintSourceKind::Gradient,
+            gradient,
+            ..Default::default()
+        },
+        PaintSource::ImageFramePattern(image_frame_id, pattern) => FfiPaint {
+            source_kind: PaintSourceKind::ImageFramePattern,
+            image_frame_id,
+            pattern,
+            ..Default::default()
+        },
+        PaintSource::RasterPattern(raster, pattern) => FfiPaint {
+            source_kind: PaintSourceKind::RasterPattern,
+            raster: Some(raster.raster),
+            pattern,
+            ..Default::default()
+        },
+    };
+    FfiPaint {
+        opacity: paint.opacity,
+        compositing_and_blending_operator: paint.compositing_and_blending_operator,
+        isolated_backdrop_color: paint.isolated_backdrop_color,
+        anti_aliased: paint.anti_aliased,
+        blur_sigma: paint.blur_sigma,
+        ..source
     }
 }

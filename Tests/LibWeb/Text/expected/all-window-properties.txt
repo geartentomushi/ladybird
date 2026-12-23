@@ -462,6 +462,7 @@ SVGAElement
 SVGAngle
 SVGAnimateElement
 SVGAnimateMotionElement
+SVGAnimateTransformElement
 SVGAnimatedAngle
 SVGAnimatedBoolean
 SVGAnimatedEnumeration

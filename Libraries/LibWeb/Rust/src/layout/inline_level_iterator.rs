@@ -833,17 +833,7 @@ impl Item {
         self.soft_wrap_offsets(prepared)
             .chain(std::iter::once(start + self.length_in_node))
             .map(|end| {
-                let mut width = libgfx_rust::text_layout::shaped_text_width(
-                    prepared.font_of(item),
-                    &text[start..end],
-                    libgfx_rust::text_layout::TextType::try_from(item.text_type())
-                        .expect("invalid Gfx::GlyphRun::TextType"),
-                    letter_spacing,
-                    word_spacing,
-                    text_chunker::joining_context(text, start..end),
-                    item.has(PreparedItem::UPRIGHT),
-                    prepared.language_of(item),
-                );
+                let mut width = self.soft_wrap_segment_width(prepared, text, start..end, letter_spacing, word_spacing);
                 // NB: A segment that ends in a soft hyphen ends its line in a hyphen, unless it ends the item and no break
                 //     follows the item.
                 if hyphenates
@@ -866,6 +856,45 @@ impl Item {
                 CssPixels::nearest_value_for_f32(width)
             })
             .collect()
+    }
+
+    pub(super) fn first_soft_wrap_with_width(
+        &self,
+        context: &inline_formatting_context::InlineFormattingContext<'_>,
+        prepared: &PreparedInlineContent,
+        style: StyleValues<'_>,
+    ) -> Option<(usize, CssPixels)> {
+        let end = self.soft_wrap_offsets(prepared).next()?;
+        let text_content = context.pass.text_content(self.node);
+        let width = self.soft_wrap_segment_width(
+            prepared,
+            &text_content.text,
+            self.offset_in_node..end,
+            style.letter_spacing().to_double() as f32,
+            style.word_spacing().to_double() as f32,
+        );
+        Some((end, CssPixels::nearest_value_for_f32(width)))
+    }
+
+    fn soft_wrap_segment_width(
+        &self,
+        prepared: &PreparedInlineContent,
+        text: &[u16],
+        range: std::ops::Range<usize>,
+        letter_spacing: f32,
+        word_spacing: f32,
+    ) -> f32 {
+        let item = self.prepared_item(prepared);
+        libgfx_rust::text_layout::shaped_text_width(
+            prepared.font_of(item),
+            &text[range.clone()],
+            libgfx_rust::text_layout::TextType::try_from(item.text_type()).expect("invalid Gfx::GlyphRun::TextType"),
+            letter_spacing,
+            word_spacing,
+            text_chunker::joining_context(text, range),
+            item.has(PreparedItem::UPRIGHT),
+            prepared.language_of(item),
+        )
     }
 
     fn reshaped_range(
@@ -2145,13 +2174,27 @@ impl<'pass> InlineContentPreparer<'pass> {
         } else {
             shape_chunk(shaped_text, shaped_range)
         };
+        // Keep short words together even when each letter could stand alone. With word-break: break-all this
+        // lets line fitting append a fitting word in one go. Keep the length bounded since fitting a word that
+        // does break can require shaping every prefix in turn.
+        // NB: Under break-spaces, line fitting can't yet break inside such a word next to a preserved space, so keep
+        //     each letter on its own there.
+        let split_into_chunks = has_soft_wraps
+            && !shape.requires_context_for_breaks()
+            && !(shaped_length <= 16
+                && text_context.style.white_space_collapse() != white_space_collapse::BREAK_SPACES
+                && self.is_unidirectional_left_to_right
+                && text_context.writing_mode == writing_mode::HORIZONTAL_TB
+                && text_context.letter_spacing == 0.0
+                && shaped_text
+                    .iter()
+                    .all(|&unit| unit <= 0x7f && (unit as u8).is_ascii_alphanumeric()));
         // Remember the decision only if every combined run is restored to its original chunks. Text, font, and break-rule
         // changes replace the chunk memo, while spacing is checked separately.
-        if text_context.next_chunk_index != next_chunk_index && (!has_soft_wraps || shape.requires_context_for_breaks())
-        {
+        if text_context.next_chunk_index != next_chunk_index && !split_into_chunks {
             text_context.can_memoize_independent_chunks = false;
         }
-        if has_soft_wraps && !shape.requires_context_for_breaks() {
+        if split_into_chunks {
             // Independent glyphs can keep their small, separately measured chunks. Remember the end of this run so
             // that preparing each following chunk doesn't shape the same suffix again.
             text_context.independent_chunks_until = text_context.next_chunk_index;
@@ -3164,7 +3207,9 @@ impl InlineLevelIterator {
     }
 
     pub(crate) fn new(context: &mut inline_formatting_context::InlineFormattingContext<'_>) -> Self {
-        Self::reuse_or_generate(context, AtomicInlineSizing::Layout)
+        let inline_basis = context.input.containing_block_constraints.inline_basis();
+        PreparedInlineContent::for_block_container(context.pass, context.containing_block, inline_basis)
+            .resolve_items_for_run(context, AtomicInlineSizing::Layout)
     }
 
     pub(crate) fn new_sharing_items(
@@ -3226,21 +3271,6 @@ impl InlineLevelIterator {
             },
         );
         Self { items, ..iterator }
-    }
-
-    pub(crate) fn for_intrinsic_inline_size(
-        context: &mut inline_formatting_context::InlineFormattingContext<'_>,
-    ) -> Self {
-        Self::reuse_or_generate(context, AtomicInlineSizing::Contributions)
-    }
-
-    fn reuse_or_generate(
-        context: &mut inline_formatting_context::InlineFormattingContext<'_>,
-        atomic_sizing: AtomicInlineSizing,
-    ) -> Self {
-        let inline_basis = context.input.containing_block_constraints.inline_basis();
-        PreparedInlineContent::for_block_container(context.pass, context.containing_block, inline_basis)
-            .resolve_items_for_run(context, atomic_sizing)
     }
 
     /// The next index among the original `item_count` items, unless all that remains
@@ -3331,6 +3361,12 @@ impl InlineLevelIterator {
             };
             matches.then_some((index, offset))
         })
+    }
+
+    /// The items this iterator will hand out, excluding those kept only for looking ahead.
+    pub(super) fn remaining_items(&self) -> &[Item] {
+        let items = self.items();
+        &items[..items.len() - self.items_kept_for_looking_ahead]
     }
 
     pub(crate) fn contains_only_unbreakable_text(
@@ -3945,20 +3981,23 @@ fn first_breakable_segment(
     end: SequenceEnd,
 ) -> Item {
     let style = item.text_style(context);
-    let text_content = context.pass.text_content(item.node);
+    let mut cluster = Item::new(ItemType::Text, item.node, item.prepared_item_index as usize);
+    cluster.margin_start = item.margin_start;
+    cluster.border_start = item.border_start;
+    cluster.padding_start = item.padding_start;
+    cluster.entered_right_to_left_end_margin = item.entered_right_to_left_end_margin;
     if end == SequenceEnd::SoftWrapInText {
-        let end = item
-            .soft_wrap_offsets(prepared)
-            .next()
+        // Only a fragment that actually ends up on a line needs its glyphs. The
+        // prefix ends inside this item, so it only carries the starting edges.
+        let (end, width) = item
+            .first_soft_wrap_with_width(context, prepared, style)
             .expect("a soft wrap ends the measured segment");
-        return item.reshaped_fragment(
-            prepared,
-            &text_content.text,
-            item.offset_in_node..end,
-            style.letter_spacing().to_double() as f32,
-            style.word_spacing().to_double() as f32,
-        );
+        cluster.offset_in_node = item.offset_in_node;
+        cluster.length_in_node = end - item.offset_in_node;
+        cluster.inline_size = width;
+        return cluster;
     }
+    let text_content = context.pass.text_content(item.node);
     let first_grapheme_cluster_inline_size = context.pass.with_grapheme_segmenter(item.node, |segmenter| {
         item.first_grapheme_cluster_inline_size(
             prepared,
@@ -3968,11 +4007,6 @@ fn first_breakable_segment(
             style.word_spacing().to_double() as f32,
         )
     });
-    let mut cluster = Item::new(ItemType::Text, item.node, item.prepared_item_index as usize);
-    cluster.margin_start = item.margin_start;
-    cluster.border_start = item.border_start;
-    cluster.padding_start = item.padding_start;
-    cluster.entered_right_to_left_end_margin = item.entered_right_to_left_end_margin;
     match first_grapheme_cluster_inline_size {
         Some(inline_size) => cluster.inline_size = inline_size,
         None => {

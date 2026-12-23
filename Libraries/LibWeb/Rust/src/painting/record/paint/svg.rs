@@ -322,12 +322,7 @@ fn gradient_paint_transform(
     paint_context: &SvgPaintContext,
 ) -> crate::painting::display_list::commands::OptionalAffineTransform {
     use libgfx_rust::matrix::multiply_affine;
-    let mapped_bounding_box = paint_context.paint_transform.map_rect(paint_context.path_bounding_box);
-    let mut transform = AffineTransform::identity();
-    transform.values[4] = -mapped_bounding_box.x;
-    transform.values[5] = -mapped_bounding_box.y;
-    transform = multiply_affine(transform, paint_context.source_to_path_space);
-    transform = multiply_affine(transform, paint_context.paint_transform);
+    let mut transform = multiply_affine(paint_context.source_to_path_space, paint_context.paint_transform);
     // https://svgwg.org/svg2-draft/pservers.html#LinearGradientElementGradientUnitsAttribute
     // If gradientUnits="objectBoundingBox", the user coordinate system for attributes 'x1', 'y1', 'x2' and 'y2' is
     // established using the bounding box of the element to which the gradient is applied (see Object bounding box
@@ -438,8 +433,6 @@ fn gradient_paint_style(gradient: &PublishedSvgGradient, paint_context: &SvgPain
 #[derive(Clone, Copy)]
 pub(crate) struct SvgPaintContext {
     pub viewport: FloatRect,
-    /// The bounds of the path as recorded, from which a gradient is positioned when it is drawn.
-    pub path_bounding_box: FloatRect,
     pub object_bounding_box: FloatRect,
     pub paint_transform: AffineTransform,
     pub source_to_path_space: AffineTransform,
@@ -563,7 +556,6 @@ fn paint_server_style<O: Observer>(
     recorder: &mut PaintRecorder<'_, O>,
     paint: SvgPaint,
     mut paint_context: SvgPaintContext,
-    stroke_thickness: f32,
 ) -> Option<PaintStyle> {
     let server = paint.server?;
     let published = recorder
@@ -581,11 +573,6 @@ fn paint_server_style<O: Observer>(
             paint_server_object_bounding_box(recorder.source, server.element, &geometry);
         paint_context.source_to_path_space = multiply_affine(recorded_to_path_space, context_space.to_recorded_space);
         paint_context.content_scale = Some(context_space.content_scale);
-        // The player positions a stroke's shader relative to the bounds expanded by its thickness.
-        let user_space_thickness = stroke_thickness / recorder.inputs.device_pixels_per_css_pixel as f32;
-        paint_context.path_bounding_box = paint_context
-            .path_bounding_box
-            .inflated(user_space_thickness, user_space_thickness);
     }
     match &*published {
         PublishedSvgPaintServer::Gradient(gradient) => gradient_paint_style(gradient, &paint_context),
@@ -816,7 +803,7 @@ fn paint_path_parts<O: Observer>(
             } else {
                 std::borrow::Cow::Owned(path.copy_transformed(paint_transform))
             };
-            (device_path, path, runs)
+            (device_path, runs)
         });
     let anti_alias = should_anti_alias(facts.should_anti_alias);
 
@@ -824,7 +811,7 @@ fn paint_path_parts<O: Observer>(
         // https://drafts.fxtf.org/css-masking/#ClipPathElement: the raw geometry of each child
         // element, exclusive of rendering properties, defines a 1-bit mask.
         // AD-HOC: The glyphs of a color font have no outlines, so they're left out of the clipping path.
-        for (path, _, _) in parts {
+        for (path, _) in parts {
             recorder.recorder.fill_path(FillPathParams {
                 force_dark_role: ForceDarkRole::Svg,
                 path: &path,
@@ -840,25 +827,21 @@ fn paint_path_parts<O: Observer>(
 
     let geometry =
         crate::painting::paintable_geometry::committed_svg_geometry(recorder.source, paintable).unwrap_or_default();
-    let object_bounding_box = paint_server_object_bounding_box(recorder.source, paintable, &geometry);
-    for (device_path, user_path, color_glyph_runs) in parts {
+    let paint_context = SvgPaintContext {
+        viewport: geometry.viewport_user_rect,
+        object_bounding_box: paint_server_object_bounding_box(recorder.source, paintable, &geometry),
+        paint_transform: affine(paint_transform),
+        source_to_path_space: AffineTransform::identity(),
+        content_scale: None,
+    };
+    for (device_path, color_glyph_runs) in parts {
         let path = device_path.as_ref();
-        // NB: A paint server is placed from the bounding box of the path it paints, so each part is painted with its
-        //     own.
-        let paint_context = SvgPaintContext {
-            viewport: geometry.viewport_user_rect,
-            path_bounding_box: FloatRect::from_array(user_path.bounding_box()),
-            object_bounding_box,
-            paint_transform: affine(paint_transform),
-            source_to_path_space: AffineTransform::identity(),
-            content_scale: None,
-        };
         for index in 0..facts.paint_order_count as usize {
             match facts.paint_order[index] {
                 paint_order::FILL => {
                     let fill_opacity = facts.fill_opacity;
                     let fill_winding = WindingRule::from_raw(facts.fill_winding);
-                    let paint_style = paint_server_style(recorder, facts.fill, paint_context, 0.0);
+                    let paint_style = paint_server_style(recorder, facts.fill, paint_context);
                     // NB: The glyphs of a color font paint with their own colors, wherever the text has a fill.
                     if !color_glyph_runs.is_empty() {
                         let opacity = if paint_style.is_some() {
@@ -914,7 +897,7 @@ fn paint_path_parts<O: Observer>(
                     let stroke_dasharray: Vec<f32> = dash_array.iter().map(|value| value * stroke_scale).collect();
                     let stroke_dashoffset = facts.stroke_dashoffset * stroke_scale;
                     let stroke_opacity = facts.stroke_opacity;
-                    let paint_style = paint_server_style(recorder, facts.stroke, paint_context, stroke_thickness);
+                    let paint_style = paint_server_style(recorder, facts.stroke, paint_context);
 
                     // NB: A glyph of a color font has no outline to stroke, so a stroke paints the glyph itself.
                     if !color_glyph_runs.is_empty() && stroke_thickness > 0.0 {

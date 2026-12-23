@@ -634,6 +634,27 @@ pub(crate) fn node_display(style: Option<ComputedValuesView<'_>>) -> crate::css:
     style.map_or_else(crate::css::display::FfiDisplay::none, |style| style.display())
 }
 
+/// Only ordinary block containers can keep leading static position markers among their
+/// block children. List items can still prepend an inside marker, and buttons and anonymous
+/// boxes have their own rules for wrapping their contents.
+pub(crate) fn node_can_position_leading_abspos_children(data: &impl NodeShape) -> bool {
+    data.kind() == NodeKind::BlockContainer
+        && !has_flag(data, NodeFlag::Anonymous)
+        && !has_flag(data, NodeFlag::UsesButtonLayout)
+}
+
+/// The tree builder can leave inline-level abspos boxes before the first block.
+/// Their markers still form the first line for static positioning and propagation.
+pub(super) fn node_is_leading_static_position_marker(
+    parent: &impl NodeShape,
+    style: Option<ComputedValuesView<'_>>,
+) -> bool {
+    style.is_some_and(|style| {
+        style.is_absolutely_positioned() && style.display_before_box_type_transformation().is_inline_outside()
+    }) && !has_flag(parent, NodeFlag::ChildrenAreInline)
+        && node_can_position_leading_abspos_children(parent)
+}
+
 pub(crate) fn node_can_have_children(data: &impl NodeShape) -> bool {
     match data.kind() {
         NodeKind::BreakNode | NodeKind::WordBreakOpportunityNode => false,
@@ -668,8 +689,7 @@ pub(crate) fn node_forms_containing_block_for_children(
 /// An inline-level box laid out as a single opaque box on the line rather than as a fragmented inline. Inline flow
 /// boxes are otherwise walked into by inline layout, which would lay the boxes inside out against the containing block
 /// of the enclosing inline formatting context: a box that is its own children's containing block has to be laid out as
-/// one box instead. Elements whose box type does not follow from their display reach that case, since <legend> and
-/// <fieldset> get a block container box whatever their computed display says.
+/// one box instead.
 pub(crate) fn node_is_atomic_inline(data: &impl NodeShape, style: Option<ComputedValuesView<'_>>) -> bool {
     has_flag(data, NodeFlag::IsReplacedElement)
         || data.kind() == NodeKind::ListItemMarkerBox
@@ -729,9 +749,14 @@ pub(crate) fn node_creates_block_formatting_context(
             return false;
         }
         let inside_is_laid_out_as_flow = display.is_flow_inside();
-        if (style.is_floating() && !has_flag(data, NodeFlag::IsFlexItem))
-            || style.own_style_establishes_block_formatting_context()
-        {
+        // A position option can substitute another style for the one the row holds.
+        let establishes_context = || match data.style_establishes_block_context {
+            Some(result) if data.style.get() == Some(super::node_data::LayoutStyleRef::of(style.record_groups())) => {
+                result
+            }
+            _ => style.own_style_establishes_block_formatting_context(),
+        };
+        if (style.is_floating() && !has_flag(data, NodeFlag::IsFlexItem)) || establishes_context() {
             return true;
         }
         // https://drafts.csswg.org/css-writing-modes-4/#block-flow
@@ -1483,6 +1508,11 @@ impl<'pass> NodeFacts<'pass> {
             .is_some_and(|style| style.is_absolutely_positioned())
     }
 
+    pub(super) fn is_leading_static_position_marker(&self) -> bool {
+        self.parent_data()
+            .is_some_and(|parent| node_is_leading_static_position_marker(parent, self.style))
+    }
+
     pub(crate) fn is_fixed_position(&self) -> bool {
         self.computed_values_view_if_styled()
             .is_some_and(|style| style.position() == crate::css::css_enums::positioning::FIXED)
@@ -1759,15 +1789,9 @@ impl<'pass> NodeFacts<'pass> {
         if data.kind.get() != NodeKind::FieldSetBox {
             return Node::INVALID;
         }
-        let mut child = data.first_child.get();
-        while !child.is_invalid() {
-            let child_data = self.pass.node_data(child);
-            if child_data.kind.get() == NodeKind::LegendBox
-                && !node_is_out_of_flow(child_data, self.pass.computed_values_view_if_styled(child))
-            {
-                return child;
-            }
-            child = child_data.next_sibling.get();
+        let child = data.first_child.get();
+        if !child.is_invalid() && self.pass.node_data(child).is_rendered_legend() {
+            return child;
         }
         Node::INVALID
     }
@@ -1779,19 +1803,19 @@ impl<'pass> NodeFacts<'pass> {
     }
 
     pub(crate) fn has_fieldset_content_wrapper(&self) -> bool {
-        let data = self.data();
-        if data.kind.get() != NodeKind::FieldSetBox {
-            return false;
+        self.fieldset_content_wrapper().is_some()
+    }
+
+    pub(crate) fn fieldset_content_wrapper(&self) -> Option<Node> {
+        if !self.is_fieldset_box() {
+            return None;
         }
-        let mut child = data.first_child.get();
-        while !child.is_invalid() {
-            let child_data = self.pass.node_data(child);
-            if node_is_fieldset_content_wrapper(child_data, self.pass.computed_values_view_if_styled(child)) {
-                return true;
-            }
-            child = child_data.next_sibling.get();
-        }
-        false
+        self.pass.children(self.node).find(|&child| {
+            node_is_fieldset_content_wrapper(
+                self.pass.node_data(child),
+                self.pass.computed_values_view_if_styled(child),
+            )
+        })
     }
 
     pub(crate) fn list_item_marker(&self) -> Node {
@@ -2243,15 +2267,15 @@ mod node_facts_tests {
     }
 }
 
-/// Writes the max-content inline size of the document's content, as the last full layout measured it, in raw CSS
-/// pixels to `size` and returns true, or returns false if no layout measured it.
+/// Writes the inline size that the document's content asks for, as the last full layout measured it, in raw CSS pixels
+/// to `size` and returns true, or returns false if no layout measured it.
 #[unsafe(no_mangle)]
-pub extern "C" fn render_state_max_content_inline_size(
+pub extern "C" fn render_state_content_inline_size(
     host: &crate::render_state::DocumentHost,
     read: &crate::render_state::BegunRead,
     size: &mut i32,
 ) -> bool {
-    let measured = super::shell_reads::read_arena(host, read, (), |arena, ()| arena.max_content_inline_size());
+    let measured = super::shell_reads::read_arena(host, read, (), |arena, ()| arena.content_inline_size());
     let Some(measured) = measured else {
         return false;
     };

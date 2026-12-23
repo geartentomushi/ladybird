@@ -63,7 +63,7 @@ pub(crate) struct BackgroundBox {
 }
 
 impl BackgroundBox {
-    pub(super) fn square(rect: CssPixelRect) -> Self {
+    pub(crate) fn square(rect: CssPixelRect) -> Self {
         Self {
             rect,
             radii: BorderRadii::default(),
@@ -196,15 +196,24 @@ pub(super) fn paint_background_within<O: Observer>(
         border_radii: area.radii,
         image_rendering: style.image_rendering(),
         is_root_element: false,
-        visible_device_rect: slice.map(|slice| recorder.converter.rounded_device_rect(slice.rect)),
+        visible_device_rect: None,
         border_fragment: Some(border_fragment),
         fragment: Some(border_fragment.fragment),
     };
+    paint_background_slice(recorder, paintable, inputs, slice);
+}
+
+pub(crate) fn paint_background_slice<O: Observer>(
+    recorder: &mut PaintRecorder<'_, O>,
+    paintable: NodeSlotId,
+    mut inputs: BackgroundPaintInputs<'_>,
+    slice: Option<BackgroundBox>,
+) {
     if let Some(slice) = slice {
-        let clip = PendingInlineClip::intersecting_rounded_rect(
-            recorder.converter.rounded_device_rect(slice.rect).to_float(),
-            slice.radii.as_corners(&recorder.converter),
-        );
+        let rect = recorder.converter.rounded_device_rect(slice.rect);
+        inputs.visible_device_rect = Some(rect);
+        let clip =
+            PendingInlineClip::intersecting_rounded_rect(rect.to_float(), slice.radii.as_corners(&recorder.converter));
         recorder.record_with_inline_clips(&[clip], |recorder| {
             paint_resolved_background(recorder, paintable, &inputs);
         });
@@ -519,7 +528,15 @@ fn paint_background_layers<O: Observer>(
             }
             (fragment, bounds)
         });
-        let css_clip_rect = border_mask.map_or_else(|| layer.clip_rect.unwrap_or(clip_box.rect), |(_, bounds)| bounds);
+        let mut css_clip_rect =
+            border_mask.map_or_else(|| layer.clip_rect.unwrap_or(clip_box.rect), |(_, bounds)| bounds);
+        if !layer.clip_follows_corners && layer.clip_rect.is_none() && border_mask.is_none() {
+            crate::painting::visual_context::node_values::include_mask_overflow(
+                recorder.source,
+                paintable,
+                &mut css_clip_rect,
+            );
+        }
         let (unshrunken_clip_rect, unshrunken_clip_float_rect) = if layer.clip_rect.is_some() {
             (
                 converter.enclosing_device_rect(css_clip_rect),

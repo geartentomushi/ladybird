@@ -22,7 +22,6 @@
 #include <LibGC/Heap.h>
 #include <LibGC/WeakHashMap.h>
 #include <LibGfx/Bitmap.h>
-#include <LibGfx/DecodedImageFrame.h>
 #include <LibGfx/Matrix.h>
 #include <LibJS/Runtime/ExternalMemory.h>
 #include <LibURL/Parser.h>
@@ -571,8 +570,8 @@ Optional<URL::Origin> Element::extract_an_origin() const
 }
 
 // https://html.spec.whatwg.org/multipage/links.html#following-hyperlinks-2
-// NB: With InNewTopLevelTraversable::Yes, the hyperlink is followed as if it had target="_blank" and rel="noopener", so
-//     that it opens as a popup that script opens does.
+// NB: Unless InNewTopLevelTraversable is No, the hyperlink is followed as if it had target="_blank" and rel="noopener",
+//     so that it opens as a popup that script opens does.
 void Element::follow_the_hyperlink(Optional<Utf16String> hyperlink_suffix, HTML::UserNavigationInvolvement user_involvement, InNewTopLevelTraversable in_new_top_level_traversable)
 {
     // 1. If subject cannot navigate, then return.
@@ -585,7 +584,7 @@ void Element::follow_the_hyperlink(Optional<Utf16String> hyperlink_suffix, HTML:
     // 3. If subject is an a or area element, then set targetAttributeValue to the result of getting an element's target given subject.
     if (is_html_anchor_element() || is_html_area_element() || is_svg_a_element() || is_mathml_anchor_element())
         target_attribute_value = get_an_elements_target();
-    if (in_new_top_level_traversable == InNewTopLevelTraversable::Yes)
+    if (in_new_top_level_traversable != InNewTopLevelTraversable::No)
         target_attribute_value = "_blank"_utf16;
 
     // 4. Let urlRecord be the result of encoding-parsing a URL given subject's href attribute value, relative to subject's node document.
@@ -601,17 +600,18 @@ void Element::follow_the_hyperlink(Optional<Utf16String> hyperlink_suffix, HTML:
         return;
 
     // INTEROP: Other browsers do not open a javascript: URL in a new top-level traversable for a link.
-    if (in_new_top_level_traversable == InNewTopLevelTraversable::Yes && url_record->scheme() == "javascript"sv)
+    if (in_new_top_level_traversable != InNewTopLevelTraversable::No && url_record->scheme() == "javascript"sv)
         return;
 
     // 6. Let noopener be the result of getting an element's noopener with subject, urlRecord, and targetAttributeValue.
-    auto noopener = in_new_top_level_traversable == InNewTopLevelTraversable::Yes
+    auto noopener = in_new_top_level_traversable != InNewTopLevelTraversable::No
         ? HTML::TokenizedFeature::NoOpener::Yes
         : get_an_elements_noopener(*url_record, target_attribute_value);
 
     // 7. Let targetNavigable be the first return value of applying the rules for choosing a navigable given
     //    targetAttributeValue, subject's node navigable, and noopener.
-    auto target_navigable = document().navigable()->choose_a_navigable(target_attribute_value, noopener).navigable;
+    auto activate_tab = in_new_top_level_traversable == InNewTopLevelTraversable::InBackground ? HTML::ActivateTab::No : HTML::ActivateTab::Yes;
+    auto target_navigable = document().navigable()->choose_a_navigable(target_attribute_value, noopener, activate_tab).navigable;
 
     // 8. If targetNavigable is null, then return.
     if (!target_navigable)
@@ -795,8 +795,14 @@ static GC::Ptr<Element> first_element_with_id_in_the_same_tree(Element const& el
 }
 
 // https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#attr-associated-element
-GC::Ptr<Element> get_the_attribute_associated_element(Element const& element, Optional<Utf16String> const& content_attribute_value, GC::Ptr<Element> explicitly_set_attribute_element)
+GC::Ptr<DOM::Element> Element::get_the_attribute_associated_element(Utf16FlyString const& content_attribute, GC::Ptr<DOM::Element> explicitly_set_attribute_element) const
 {
+    // 1. Let element be the result of running reflectedTarget's get the element.
+    auto const& element = *this;
+
+    // 2. Let contentAttributeValue be the result of running reflectedTarget's get the content attribute.
+    auto content_attribute_value = element.get_attribute_ns({}, content_attribute);
+
     // 3. If reflectedTarget's explicitly set attr-element is not null:
     if (explicitly_set_attribute_element) {
         // 1. If reflectedTarget's explicitly set attr-element is a descendant of any of element's shadow-including
@@ -821,23 +827,14 @@ GC::Ptr<Element> get_the_attribute_associated_element(Element const& element, Op
     return {};
 }
 
-// https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#attr-associated-element
-GC::Ptr<DOM::Element> Element::get_the_attribute_associated_element(Utf16FlyString const& content_attribute, GC::Ptr<DOM::Element> explicitly_set_attribute_element) const
-{
-    // 1. Let element be the result of running reflectedTarget's get the element.
-    auto const& element = *this;
-
-    // 2. Let contentAttributeValue be the result of running reflectedTarget's get the content attribute.
-    auto content_attribute_value = element.get_attribute_ns({}, content_attribute);
-
-    return DOM::get_the_attribute_associated_element(element, content_attribute_value, explicitly_set_attribute_element);
-}
-
 // https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#attr-associated-elements
-Optional<GC::RootVector<GC::Ref<Element>>> get_the_attribute_associated_elements(Element const& element, Function<Optional<Utf16String>()> const& get_the_content_attribute, Optional<Vector<GC::Weak<Element>> const&> explicitly_set_attribute_elements)
+Optional<GC::RootVector<GC::Ref<DOM::Element>>> Element::get_the_attribute_associated_elements(Utf16FlyString const& content_attribute, Optional<Vector<GC::Weak<DOM::Element>> const&> explicitly_set_attribute_elements) const
 {
     // 1. Let elements be an empty list.
     GC::RootVector<GC::Ref<Element>> elements;
+
+    // 2. Let element be the result of running reflectedTarget's get the element.
+    auto const& element = *this;
 
     // 3. If reflectedTarget's explicitly set attr-elements is not null:
     if (explicitly_set_attribute_elements.has_value()) {
@@ -854,7 +851,7 @@ Optional<GC::RootVector<GC::Ref<Element>>> get_the_attribute_associated_elements
     // 4. Otherwise:
     else {
         // 1. Let contentAttributeValue be the result of running reflectedTarget's get the content attribute.
-        auto content_attribute_value = get_the_content_attribute();
+        auto content_attribute_value = element.get_attribute_ns({}, content_attribute);
 
         // 2. If contentAttributeValue is null, then return null.
         if (!content_attribute_value.has_value())
@@ -880,16 +877,6 @@ Optional<GC::RootVector<GC::Ref<Element>>> get_the_attribute_associated_elements
 
     // 5. Return elements.
     return elements;
-}
-
-// https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#attr-associated-elements
-Optional<GC::RootVector<GC::Ref<DOM::Element>>> Element::get_the_attribute_associated_elements(Utf16FlyString const& content_attribute, Optional<Vector<GC::Weak<DOM::Element>> const&> explicitly_set_attribute_elements) const
-{
-    // 2. Let element be the result of running reflectedTarget's get the element.
-    auto const& element = *this;
-
-    return DOM::get_the_attribute_associated_elements(
-        element, [&] { return element.get_attribute_ns({}, content_attribute); }, explicitly_set_attribute_elements);
 }
 
 CSS::ElementBoxKind Element::box_kind() const
@@ -1154,14 +1141,14 @@ void Element::set_needs_layout_tree_rebuild(Layout::BegunRead const& read, SetNe
     // The element's box is built again as an entry of the child list of its layout parent, which the layout tree build
     // plans again around it: the viewport's for a member of the top layer.
     // NB: Called outside layout tree construction.
-    auto* layout_node = unsafe_layout_node(read);
     // A newly inserted element already has its entire subtree scheduled for construction. Its
     // initial style computation cannot require rebuilding an existing principal box, so keep
     // the insertion-specific invalidation on its parent instead of widening it to StyleChange.
     // An existing display:none element can have the same marker after a child insertion; its box
     // presence change must still schedule the new box for insertion into the retained parent.
-    if (!layout_node && may_reuse_layout_node_for_child_list_insertion()
-        && rebuild_root != CSS::LayoutTreeRebuildRoot::BoxPresenceChange)
+    if (may_reuse_layout_node_for_child_list_insertion()
+        && rebuild_root != CSS::LayoutTreeRebuildRoot::BoxPresenceChange
+        && !unsafe_layout_node(read))
         return;
     if (rebuild_root == CSS::LayoutTreeRebuildRoot::PseudoElements) {
         set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::PseudoElementChange);
@@ -1197,17 +1184,17 @@ static void apply_display_contents_style_to_text_boxes(Element& element, CSS::Re
 
 void Element::apply_computed_style_to_layout_node_if_needed(Layout::BegunRead const& read, CSS::RequiredInvalidationAfterStyleChange const& invalidation)
 {
-    auto* layout_node = unsafe_layout_node(read);
     if (invalidation.needs_layout_tree_rebuild()) {
         // NB: A build of only the pseudo-elements of a `display: contents` element keeps the boxes of its texts, which
         //     take its new style as they do where nothing is built again.
-        if (!layout_node && invalidation.layout_tree_rebuild_root() == CSS::LayoutTreeRebuildRoot::PseudoElements) {
+        if (invalidation.layout_tree_rebuild_root() == CSS::LayoutTreeRebuildRoot::PseudoElements && !unsafe_layout_node(read)) {
             if (auto style = computed_style(); style && style->display().is_contents())
                 apply_display_contents_style_to_text_boxes(*this, invalidation);
         }
         return;
     }
 
+    auto* layout_node = unsafe_layout_node(read);
     if (!layout_node) {
         if (auto style = computed_style(); style && style->display().is_contents())
             apply_display_contents_style_to_text_boxes(*this, invalidation);
@@ -1465,9 +1452,13 @@ void Element::swap_in_style_record(Layout::BegunRead const& read, Optional<CSS::
     // A new style can change the states and the text formatting the accessibility tree reports for the element.
     if (document().page().accessibility_interested())
         document().invalidate_cached_accessibility_records_after_style_change(*this);
-    // NB: The render side installed the record in a box it styles itself, which the box adopts.
-    if (auto* layout_node = unsafe_layout_node(read))
-        layout_node->set_style_record_identity(m_installed_style);
+    // The render side installed the record in a box it styles itself, which the box adopts.
+    // On the first style installation there is usually no box yet. A frame in flight can
+    // have built one since the host last heard of the element's box.
+    if (may_have_layout_box()) {
+        if (auto* layout_node = unsafe_layout_node(read))
+            layout_node->set_style_record_identity(m_installed_style);
+    }
 }
 
 Element::CustomHighlightStyles const* Element::custom_highlight_styles() const
@@ -1545,8 +1536,10 @@ CSS::RequiredInvalidationAfterStyleChange Element::compose_style_pseudo_element_
         auto const& before_change = before_change_styles[i];
         bool const owes_transition_step = transition_steps & bit;
         style_computer.compose_installed_engine_record(read, { *this, pseudo_element }, before_change, owes_transition_step);
-        if (owes_transition_step)
-            invalidation |= style_computer.run_transition_step_for_installed_record(read, { *this, pseudo_element }, before_change);
+        if (owes_transition_step) {
+            if (auto sample = style_computer.sample_transition_step_for_installed_record(read, { *this, pseudo_element }, before_change); sample.has_value())
+                invalidation |= style_computer.publish_transition_steps(read, { &sample.value(), 1 });
+        }
         // https://drafts.csswg.org/css-animations-2/#owning-element-section
         // If the display property of an element is set to none and its display value would compute to none when
         // ignoring the Transitions and Animations cascade origins, then terminate running animations with this owning
@@ -1653,8 +1646,10 @@ void Element::apply_style_main_effects(Layout::BegunRead const& read, CSS::MainE
         set_needs_layout_tree_rebuild(read, SetNeedsLayoutTreeUpdateReason::StyleChange, rebuild_root);
 
     if (has_flag(effects, CSS::MainEffects::Images)) {
-        if (auto* layout_node = unsafe_layout_node(read))
-            layout_node->attach_style_resources();
+        if (may_have_layout_box()) {
+            if (auto* layout_node = unsafe_layout_node(read))
+                layout_node->attach_style_resources();
+        }
         for_each_synthetic_pseudo_element([&](CSS::PseudoElement, SyntheticPseudoElement const& pseudo_element) {
             if (auto* layout_node = pseudo_element.unsafe_layout_node(read))
                 layout_node->attach_style_resources();
@@ -2130,12 +2125,7 @@ void Element::did_update_inline_style()
 
     if (!document().suppresses_attribute_style_invalidation())
         CSS::record_element_declarations_changed(*this, CSS::ElementDeclarationKind::InlineStyle, had_style_attribute, true);
-    bump_dom_tree_version_for_attribute_change();
-}
-
-void Element::bump_dom_tree_version_for_attribute_change()
-{
-    RustFFI::rust_dom_bump_dom_tree_version_for_attribute_change(this);
+    bump_dom_tree_version();
 }
 
 void Element::synchronize_style_attribute() const
@@ -2495,13 +2485,16 @@ void Element::removed_from(IsSubtreeRoot is_subtree_root, Node* old_ancestor, No
             document().element_with_id_was_removed({}, *this);
         if (m_has_name)
             document().element_with_name_was_removed({}, *this);
-        // A shadow root leaves with its host, so an element in a shadow tree registered its names
-        // with the shadow root it still has, not with the root its host left.
-        auto& anchor_name_root = is<ShadowRoot>(root()) ? root() : old_root;
-        if (unregister_current_anchor_names(*this, anchor_name_root)) {
-            // Positioned boxes anywhere may hold geometry resolved against these names, which
-            // the partial relayout planner's subtree check can no longer see.
-            document().record_partial_relayout_escape(PartialRelayoutEscapeReason::AnchorNamesUnregisteredByElementRemoval);
+        // Only an element with an installed style could have registered anchor names.
+        if (m_installed_style) {
+            // A shadow root leaves with its host, so an element in a shadow tree registered its names
+            // with the shadow root it still has, not with the root its host left.
+            auto& anchor_name_root = is<ShadowRoot>(root()) ? root() : old_root;
+            if (unregister_current_anchor_names(*this, anchor_name_root)) {
+                // Positioned boxes anywhere may hold geometry resolved against these names, which
+                // the partial relayout planner's subtree check can no longer see.
+                document().record_partial_relayout_escape(PartialRelayoutEscapeReason::AnchorNamesUnregisteredByElementRemoval);
+            }
         }
     }
 
@@ -2523,7 +2516,8 @@ void Element::removed_from(IsSubtreeRoot is_subtree_root, Node* old_ancestor, No
     // NB: The target is this element or one in the subtree that left with it.
     if (is_subtree_root == IsSubtreeRoot::Yes && old_root.is_connected())
         PointerLock::removing_steps(*this);
-    if (has_style()) {
+
+    if (m_installed_style) {
         Layout::ForcedReadScope read { document() };
         replace_installed_style(read, {});
     }
@@ -3065,6 +3059,12 @@ void Element::rust_prepare_geometry_read(Node* node, RustFFI::GeometryRead read,
         document.update_layout(UpdateLayoutReason::DocumentElementsFromPoint);
         document.flush_scroll_anchor_adjustments();
         break;
+    case RustFFI::GeometryRead::NavigableViewportScroll:
+        document.update_layout(UpdateLayoutReason::NavigableViewportScroll);
+        break;
+    case RustFFI::GeometryRead::LayoutIsUsable:
+        facts->layout_is_usable = document.layout_is_up_to_date() && !document.is_running_update_layout();
+        break;
     case RustFFI::GeometryRead::ClientRects: {
         if (!document.navigable())
             break;
@@ -3134,7 +3134,7 @@ bool Element::rust_scroll_step(Node* node, RustFFI::ScrollStep step, RustFFI::Sc
             return true;
         }
         CSSPixelPoint position { CSSPixels::from_raw(arguments->position_x), CSSPixels::from_raw(arguments->position_y) };
-        auto scroll_promise = navigable->perform_a_scroll_of_an_element(element, position, static_cast<Bindings::ScrollBehavior>(arguments->behavior), relative_displacement);
+        auto* scroll_promise = HTML::web_navigable_scrolling_perform_a_scroll(navigable->scrolling(), &element, element.unique_id().value(), position, static_cast<Bindings::ScrollBehavior>(arguments->behavior), relative_displacement.has_value(), relative_displacement.value_or({}));
         if (promise)
             WebIDL::resolve_promise(*promise, *scroll_promise);
         return true;
@@ -3544,7 +3544,7 @@ void scroll_a_target_into_view(Layout::BegunRead const& read, ScrollIntoViewTarg
             // -> If scrolling box is associated with an element
             if (auto* element = as_if<Element>(scrolling_box)) {
                 if (auto navigable = element->document().navigable())
-                    ancestor_promises.append(navigable->perform_a_scroll_of_an_element(*element, position, behavior));
+                    ancestor_promises.append(*HTML::web_navigable_scrolling_perform_a_scroll(navigable->scrolling(), element, element->unique_id().value(), position, behavior, false, {}));
             }
             // -> If scrolling box is associated with a viewport
             else if (scrolling_box.is_document()) {
@@ -3554,7 +3554,7 @@ void scroll_a_target_into_view(Layout::BegunRead const& read, ScrollIntoViewTarg
                 // FIXME: 2. Let root element be document’s root element, if there is one, or null otherwise.
                 // FIXME: 3. Perform a scroll of the viewport to position, with root element as the associated element and behavior as the scroll behavior.
                 //           Add the Promise returned from this step in the set ancestorPromises.
-                ancestor_promises.append(document.navigable()->perform_a_scroll_of_the_viewport(position, behavior));
+                ancestor_promises.append(*HTML::web_navigable_scrolling_perform_a_scroll(document.navigable()->scrolling(), nullptr, 0, position, behavior, false, {}));
             }
         }
 
@@ -3877,9 +3877,9 @@ void Element::for_each_attribute(Function<void(Attr const&)> callback) const
     synchronize_all_attributes();
     if (m_element_core.data.is_empty())
         return;
-    auto attribute_map = attributes();
+    (void)attributes();
     for (size_t i = 0; i < m_element_core.data.size(); ++i)
-        callback(*attribute_map->item(i));
+        callback(static_cast<Attr const&>(*RustFFI::rust_dom_named_node_map_item(this, i)));
 }
 
 void Element::for_each_attribute(Function<void(Utf16FlyString, Utf16String)> callback) const
@@ -4841,12 +4841,6 @@ bool Element::store_scroll_offset(Badge<HTML::LocalNavigable>, Optional<CSS::Pse
     return true;
 }
 
-// https://html.spec.whatwg.org/multipage/dom.html#translation-mode
-Element::TranslationMode Element::translation_mode() const
-{
-    return RustFFI::rust_html_translation_mode(this);
-}
-
 // https://html.spec.whatwg.org/multipage/dom.html#the-directionality
 // NB: libweb_rust computes the directionality, see Rust/src/html/directionality.rs.
 Element::Directionality Element::directionality() const
@@ -5186,18 +5180,6 @@ Optional<Utf16FlyString> Element::document_scoped_view_transition_name()
 
     // 3. Otherwise, return none.
     return {};
-}
-
-// https://drafts.csswg.org/css-view-transitions-1/#capture-the-image
-// To capture the image given an element element, perform the following steps. They return an image.
-Optional<Gfx::DecodedImageFrame> Element::capture_the_image()
-{
-    // FIXME: Actually implement this.
-    auto bitmap = MUST(Gfx::Bitmap::create(Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, Gfx::IntSize(1, 1)));
-    auto frame = Gfx::DecodedImageFrame::create(*bitmap);
-    if (frame.is_error())
-        return {};
-    return frame.release_value();
 }
 
 // https://w3c.github.io/pointerevents/#dfn-active-pointer
@@ -5560,13 +5542,13 @@ void set_cached_reflected_element_array(DOM::Element& element, WrapperWorld cons
 }
 
 // Used by the [SameObject]-like cache checks of the reflected FrozenArray<Element>? attributes.
-bool cached_reflected_element_array_contains_same_elements(GC::Ptr<GC::ForeignCell> array, Optional<GC::RootVector<GC::Ref<DOM::Element>>> const& elements)
+bool cached_reflected_element_array_contains_same_elements(GC::Ptr<GC::ForeignCell> array, GC::RootVector<GC::Ref<DOM::Element>> const& elements)
 {
-    if (!array || !elements.has_value())
-        return !array && !elements.has_value();
+    if (!array)
+        return false;
 
     static_assert(sizeof(GC::Ref<DOM::Element>) == sizeof(DOM::Element*));
-    return web_bindings_frozen_element_array_contains_same_elements(*array, reinterpret_cast<DOM::Element* const*>(elements->data()), elements->size());
+    return web_bindings_frozen_element_array_contains_same_elements(*array, reinterpret_cast<DOM::Element* const*>(elements.data()), elements.size());
 }
 
 }

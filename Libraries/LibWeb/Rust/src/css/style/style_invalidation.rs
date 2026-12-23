@@ -206,13 +206,13 @@ impl StyleInvalidation {
     }
 }
 
-/// What the damages of an element's moves, its element's and its pseudo-elements', have the main
-/// thread do beyond the element's box, and where a layout tree rebuild they ask for starts. An
-/// element with no damage to its own move, as on its first style, rebuilds from its parent.
+/// The main thread effects, rebuild root and packed damage of an element's moves, including those
+/// of its pseudo-elements. An element with no damage to its own move, as on its first style,
+/// rebuilds from its parent.
 pub(super) fn main_effects_of_damage(
     element: Option<u32>,
     pseudo_elements: impl IntoIterator<Item = u32>,
-) -> (super::bridge::MainEffects, super::bridge::LayoutTreeRebuildRoot) {
+) -> (super::bridge::MainEffects, super::bridge::LayoutTreeRebuildRoot, u32) {
     use super::bridge::{LayoutTreeRebuildRoot, MainEffects};
     let mut damage = element.map_or_else(StyleInvalidation::full, StyleInvalidation::unpack);
     for packed in pseudo_elements {
@@ -224,15 +224,24 @@ pub(super) fn main_effects_of_damage(
         .with(MainEffects::SCROLL_SNAP, damage.resnap_scroll_container)
         .with(MainEffects::HIGHLIGHTS, damage.repaint_highlights && !rebuilds)
         .with(MainEffects::HOST_BOX_FACTS, damage.white_space_collapse_changed);
-    (effects, LayoutTreeRebuildRoot::from_raw(damage.rebuild_root))
+    (
+        effects,
+        LayoutTreeRebuildRoot::from_raw(damage.rebuild_root),
+        damage.pack(),
+    )
 }
 
-/// The damages of an element's moves, its element's and its pseudo-elements', as one word. An
-/// element with no damage to its own move, as on its first style, is damaged entirely.
-pub(super) fn merged_damage(element: Option<u32>, pseudo_elements: impl IntoIterator<Item = u32>) -> u32 {
-    let mut damage = element.map_or_else(StyleInvalidation::full, StyleInvalidation::unpack);
-    for packed in pseudo_elements {
-        damage.merge(StyleInvalidation::unpack(packed));
+/// Merge the damage of the elements in an installation. Adjacent elements often have
+/// identical damage, especially on first style. Merging a change twice has the same
+/// effect as merging it once.
+pub(super) fn document_damage(elements: impl IntoIterator<Item = u32>) -> u32 {
+    let mut damage = StyleInvalidation::default();
+    let mut previous = 0;
+    for packed in elements {
+        if packed != previous {
+            damage.merge(StyleInvalidation::unpack(packed));
+            previous = packed;
+        }
     }
     damage.pack()
 }
@@ -569,6 +578,13 @@ fn property_invalidation_impl(
     }
     if property == property_id::FLOAT && old.is_floating() != new.is_floating() {
         return StyleInvalidation::full();
+    }
+    // A multi-column container keeps the anonymous blocks that hold empty lines
+    // with static position markers, as they take part in fragmentation.
+    if matches!(property, property_id::COLUMN_COUNT | property_id::COLUMN_WIDTH)
+        && old.establishes_multi_column_container() != new.establishes_multi_column_container()
+    {
+        return StyleInvalidation::rebuild_layout_tree_from(REBUILD_ROOT_SELF);
     }
     if matches!(
         property,
@@ -1072,6 +1088,8 @@ impl RetainedState {
                     | property_id::BORDER_IMAGE_SOURCE
                     | property_id::MASK_IMAGE
                     | property_id::MASK_BORDER_SOURCE
+                    | property_id::LIST_STYLE_IMAGE
+                    | property_id::CURSOR
             ) {
                 ffi_result.requires_style_resource_update = true;
             }

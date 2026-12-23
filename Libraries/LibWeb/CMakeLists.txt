@@ -241,7 +241,6 @@ set(SOURCES
     HTML/DOMStringMap.cpp
     HTML/DragDataStore.cpp
     HTML/DragEvent.cpp
-    HTML/ElementInternals.cpp
     HTML/ErrorEvent.cpp
     HTML/EventLoop/ClockPlan.cpp
     HTML/EventLoop/EventLoop.cpp
@@ -479,7 +478,6 @@ set(SOURCES
     SVG/SVGUseElement.cpp
     SVG/SVGViewElement.cpp
     SVG/TagNames.cpp
-    Translation/DocumentTranslator.cpp
     TrustedTypes/InjectionSink.cpp
     TrustedTypes/RequireTrustedTypesForDirective.cpp
     TrustedTypes/TrustedHTML.cpp
@@ -498,7 +496,6 @@ set(SOURCES
     UIEvents/Touch.cpp
     UIEvents/UIEvent.cpp
     ViewTransition/ViewTransition.cpp
-    ViewTransition/ViewTransitionTypeSet.cpp
     WebLocks/AbstractOperations.cpp
     WebLocks/LockManager.cpp
     WebAssembly/WebAssembly.cpp
@@ -521,7 +518,6 @@ set(SOURCES
     WebDriver/BiDi/Input.cpp
     WebDriver/BiDi/Network.cpp
     WebDriver/BiDi/RemoteValue.cpp
-    WebDriver/BiDi/Script.cpp
     WebDriver/Contexts.cpp
     WebDriver/ElementLocationStrategies.cpp
     WebDriver/ElementReference.cpp
@@ -711,6 +707,7 @@ generate_rust_ffi_headers(
         SVG/SVGAElement.h
         SVG/SVGAnimateElement.h
         SVG/SVGAnimateMotionElement.h
+        SVG/SVGAnimateTransformElement.h
         SVG/SVGDefsElement.h
         SVG/SVGCircleElement.h
         SVG/SVGClipPathElement.h

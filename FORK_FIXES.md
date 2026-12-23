@@ -27,6 +27,9 @@ Status tags:
 | `background-clip-border-area-fixed.html` | [#320](https://github.com/geartentomushi/ladybird/pull/320) |
 | `mask-image-inline-space-exclude.html`, `mask-image-inline-space-sliced.html` | [#112](https://github.com/geartentomushi/ladybird/pull/112): serve the fixtures over HTTP so CORS-mode mask images can load; the rendering checks are unchanged. |
 | `svg-css-image-masks.html` | [#71](https://github.com/geartentomushi/ladybird/pull/71): serve the fixture over HTTP for the same mask-image fetch requirement. |
+| `css-mask-inline.html`, `wpt-import/css/css-masking/mask-image/mask-mode-a.html`, `mask-mode-b.html` | Fetch CSS mask images with anonymous CORS: serve the upstream fixtures over HTTP so CORS-mode mask images can load; the rendering checks are unchanged. |
+| `inline-abspos-before-block-column-break.html` | Upstream expects a leading abspos box before a column break to stay in the first column. The fork places it with the block in the next column (`box at 160,0`), which matches Chrome. |
+| `ruby-display-boxes-lay-out-like-flow-boxes.html` | Takes upstream's legend lines, since standalone legends now follow their display. Keeps the fork's vertical `display: block ruby` line, where the block child is not shifted by ruby leading. |
 | `abspos-sideways-lr-text-fractional-offset.html`, `abspos-vertical-text-fractional-offset.html`, `sideways-text-skip-ink-fractional-offset.html` | [#156](https://github.com/geartentomushi/ladybird/pull/156): snap the containing block's inline origin while preserving fractional advances across split runs. |
 | `mask-image-backdrop-filter-rounded-clip.html` | [#146](https://github.com/geartentomushi/ladybird/pull/146): restored consistent source-over rounding on the unified Skia backdrop layer. |
 | `select-menulist-button-appearance.html` | [#242](https://github.com/geartentomushi/ladybird/pull/242) |
@@ -75,9 +78,10 @@ Status tags:
 - **Why it existed**: Navigation fetches moved to the UI process, which cleared the iframe fallback without reporting an entry to the parent document.
 - **Fix**: Keep the fallback until UI-process navigation fetches can report their own resource timing.
 
-### Fork sync follow-up — Blockify legend display before transitions *(Active)*
+### Fork sync follow-up — Blockify legend display before transitions *(Superseded upstream)*
 - **Issue**: A standalone legend started a transition from inline to block display when first rendered.
 - **Fix**: Blockify the legend's starting and normal display through the same style adjustment, keeping starting-style transitions for other elements.
+- **Upstream**: Upstream [`e212002ffb`](https://github.com/LadybirdBrowser/ladybird/commit/e212002ffb) lays out a legend outside a fieldset according to its own display, as the HTML rendering rules and the new `legend-sans-fieldset-display` WPT test expect. Blockifying every legend fails that test, so the fork fix was dropped in the step 4 sync. `css-transitions/starting-style-adjustment.html` fails again, as it does on upstream; Chrome blockifies standalone legends and passes it; Firefox 162 keeps them inline and passes only because it does not transition `display`. The subtest is in the nightly known failures. On wpt.fyi, Firefox passes the new `legend-sans-fieldset-display-ruby` test and Chrome and Safari fail it, so upstream's behavior is kept.
 
 ### Fork sync follow-up — Select capture devices by group ID *(Active)*
 - **Issue**: Audio and video capture ignored exact and ideal group IDs exposed by device enumeration.
@@ -86,6 +90,26 @@ Status tags:
 ### Fork sync follow-up — Scope WebDriver click sequences to one command *(Active)*
 - **Issue**: Separate WebDriver actions commands could be combined into a double click.
 - **Fix**: Do not persist completed click sequences across commands. A pressed button still retains its count until release.
+
+### Fork sync follow-up — Measure transformed children of scroll containers like painting does *(Active)*
+- **Issue**: A transformed child of a scroll container with classic scrollbars got a different scrollable area than painting gave it (`css/motion/offset-path-ray-022.html`).
+- **Why it existed**: Upstream's step 4 overflow code takes the container's border box from its padding box, which includes the scrollbar gutter; painting measures from the content box.
+- **Fix**: Measure the container's border box from its content box in scrollable-overflow too.
+
+### Fork sync follow-up — Skip SVG animations under failed conditional processing *(Active)*
+- **Issue**: An SVG animation inside a group whose `systemLanguage` did not match still changed its target (`svg/animations/conditional-processing-01.html`).
+- **Why it existed**: Upstream's step 4 SVG animation rewrite evaluates conditional processing for rendering, but not before running an animation.
+- **Fix**: Leave an animation element inactive when its own conditional processing attributes, or an ancestor's, evaluate to false.
+
+### Fork sync follow-up — Keep scrolling fieldsets out of subgrids *(Active)*
+- **Issue**: A scrolling fieldset with `grid-template: subgrid` showed scrollbar thumbs for content that fit (`css/css-grid/subgrid/scrollbar-gutter-002.html`, and in grid-lanes, `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/row-scrollbar-gutter-002.tentative.html`).
+- **Why it existed**: Upstream's step 4 lets a fieldset's content box share its parent grid's tracks, but does not count that box's scrollbar gutters in the subgrid's extra margins.
+- **Fix**: A fieldset whose content box scrolls keeps its own tracks, as before step 4, in both its layout and its parent's track sizing.
+
+### Fork sync follow-up — Keep arriving text nodes in order while writes wait *(Active)*
+- **Issue**: sina.com.cn crashed the renderer ("the host mints new text identities in order").
+- **Why it existed**: Upstream's step 4 (`e2781addb3`) gives new text nodes their style identities in a single "text arrivals" write. While a rendering update sets queued writes aside, mints stay queued so they keep their order, but the new arrivals write was not counted as a mint. A batch of arrivals waited behind newer ones, and the engine saw identities out of order. Upstream master still has this.
+- **Fix**: Count text arrivals as mints, so they stay queued in the order the host made them.
 
 ---
 
@@ -496,10 +520,11 @@ Status tags:
 - **Why it existed**: Inline layout only drew the built-in ellipsis.
 - **Fix**: Shape and place the string at the overflowing edge, and clip to whole characters for an empty marker.
 
-### [PR #249](https://github.com/geartentomushi/ladybird/pull/249) — Accumulate SVG motion paths across repeats *(Active)*
+### [PR #249](https://github.com/geartentomushi/ladybird/pull/249) — Accumulate SVG motion paths across repeats *(Active; partly superseded upstream)*
 - **Issue**: SVG objects with cumulative motion jumped back to the original path on every repeat.
 - **Why it existed**: The browser sampled the position within one repeat, without adding the offsets from completed repeats or honoring the total repeat duration.
 - **Fix**: Add the path endpoint once per completed repeat, leave the angle unchanged by accumulation, and stop repeating at the specified duration.
+- **Upstream**: Upstream `4b28f1cd32` now adds the endpoint once per completed repeat for every `accumulate="sum"` animation, motion paths included, so the fork's own path accumulation was removed in the step 4 sync. The fork keeps stopping at the specified repeat duration.
 
 ### Split absolute descendants owned by a nested multicol container *(Active; PR pending)*
 - **Issue**: An absolutely positioned box whose containing block was an inner multicol container could overflow one outer column instead of splitting across outer columns.
@@ -1058,6 +1083,7 @@ Status tags:
 - **Issue**: A preserved space could overflow a line under `white-space: break-spaces` even when emergency wrapping was enabled.
 - **Why it existed**: The emergency wrap path only considered non-whitespace text.
 - **Fix**: Allow the line to break before an overflowing preserved space or tab, and count the break for min-content sizing when the wrap mode requires it.
+- **Upstream sync**: Upstream's step 4 code keeps short ASCII words in one piece under `word-break: break-all`, and line fitting then can't break inside them next to a preserved space. The fork splits those words into letters under `white-space: break-spaces`, as before.
 
 ### [PR #71](https://github.com/geartentomushi/ladybird/pull/71) — Paint CSS image masks on SVG graphics *(Active)*
 - **Issue**: A shape or group inside an SVG ignored ordinary CSS image and gradient masks.
@@ -1106,6 +1132,7 @@ Status tags:
 - **Issue**: A vertical inline-block aligned to the wrong position with `alignment-baseline: alphabetic`.
 - **Why it existed**: Line layout exported the dominant baseline but discarded the alphabetic coordinate.
 - **Fix**: Kept alphabetic coordinates alongside the dominant ones and used them for explicit alphabetic alignment.
+- **Upstream sync**: Upstream's step 4 code keeps nearby floats inline in the rarely used part of a block's layout memo. Since the kept alphabetic coordinates make that part common, the fork stores those floats out of line, which keeps memo memory within the per-box budget.
 
 ### [PR #27](https://github.com/geartentomushi/ladybird/pull/27) — Keep displaced atomic inlines in `line-clamp` line height *(Active)*
 - **Issue**: Clamped lines (`-webkit-line-clamp` / `line-clamp`) collapsed in height when a block ellipsis displaced an atomic inline (like an inline-block or image).

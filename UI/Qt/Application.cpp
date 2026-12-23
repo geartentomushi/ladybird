@@ -613,6 +613,9 @@ Hub::UIInfo Application::current_ui_info() const
 ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
 {
     auto hub_path = TRY(hub_executable_path());
+#if defined(AK_OS_LINUX)
+    auto hub_executable = WebView::open_helper_executable(hub_path);
+#endif
 
 #if defined(LADYBIRD_HAS_TRANSLATOR)
     m_translator = create_platform_translator();
@@ -686,6 +689,10 @@ ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
             .executable = hub_path,
             .arguments = round_arguments,
         };
+#if defined(AK_OS_LINUX)
+        if (hub_executable.is_valid())
+            spawn_options.executable_fd = hub_executable.fd();
+#endif
 
 #if defined(AK_OS_MACOS)
         auto port_a_recv = TRY(Core::MachPort::create_with_right(Core::MachPort::PortRight::Receive));
@@ -935,6 +942,11 @@ private:
         case WebView::ConfigVariableID::ShowTabPerformanceMonitor:
             m_application.m_show_tab_performance_monitor_action->setChecked(settings.config_variable_as_bool(WebView::ConfigVariableID::ShowTabPerformanceMonitor));
             break;
+#if defined(AK_OS_MACOS)
+        case WebView::ConfigVariableID::IgnorePointerInBackgroundWindows:
+            appkit_background_window_pointer_setting_changed();
+            break;
+#endif
         default:
             break;
         }
@@ -2156,12 +2168,10 @@ static BrowserWindow* window_for_view(RemoteView const& view)
     return nullptr;
 }
 
-// The window that reported to the Hub with the key, which is never a private one.
-static HubWindow* window_with_hub_key(u64 key)
+// The window that reported to the Hub with the key.
+HubWindow* Application::window_with_hub_key(u64 key)
 {
     for (auto* widget : QApplication::topLevelWidgets()) {
-        if (auto* browser_window = as_if<BrowserWindow>(widget); browser_window && browser_window->is_private() == WebView::IsPrivate::Yes)
-            continue;
         if (auto* window = as_if<HubWindow>(widget); window && window->hub_window_key() == key)
             return window;
     }
@@ -2174,14 +2184,22 @@ static ExtensionWindow* extension_window_with_view(u64 view_id)
     return view ? ExtensionWindow::find(*view) : nullptr;
 }
 
-// The tab that shows the view, with its window, if a window that is not private has it.
+// The tab that shows the view, with its window, if a window has it.
 static Tab* tab_with_view(u64 view_id, BrowserWindow*& window)
 {
     auto* view = RemoteView::find(view_id);
     window = view ? window_for_view(*view) : nullptr;
-    if (!window || window->is_private() == WebView::IsPrivate::Yes)
-        return nullptr;
-    return window->tab_for_view(*view);
+    return window ? window->tab_for_view(*view) : nullptr;
+}
+
+// NB: The Hub asks for no move between a private and a non-private window. This refuses one anyway, as a drag does.
+static Optional<String> private_move_error(BrowserWindow const& window, WebView::IsPrivate target_is_private)
+{
+    if (window.is_private() == target_is_private)
+        return {};
+    if (target_is_private == WebView::IsPrivate::Yes)
+        return "Cannot move non-private tabs to private window"_string;
+    return "Cannot move private tabs to non-private window"_string;
 }
 
 static Optional<String> move_tabs_for_extension(Vector<WebView::TabMove> const& moves)
@@ -2190,15 +2208,18 @@ static Optional<String> move_tabs_for_extension(Vector<WebView::TabMove> const& 
     //     nothing.
     for (auto const& tab_move : moves) {
         BrowserWindow* window = nullptr;
-        if (extension_window_with_view(tab_move.view_id) || is<ExtensionWindow>(window_with_hub_key(tab_move.window_key)))
+        if (extension_window_with_view(tab_move.view_id) || is<ExtensionWindow>(Application::window_with_hub_key(tab_move.window_key)))
             return "Tabs can only be moved to and from normal windows"_string;
-        if (!tab_with_view(tab_move.view_id, window) || !window_with_hub_key(tab_move.window_key))
+        auto* target = as_if<BrowserWindow>(Application::window_with_hub_key(tab_move.window_key));
+        if (!tab_with_view(tab_move.view_id, window) || !target)
             return "The tab or the window is gone"_string;
+        if (auto error = private_move_error(*window, target->is_private()); error.has_value())
+            return error;
     }
     for (auto const& tab_move : moves) {
         BrowserWindow* window = nullptr;
         auto* tab = tab_with_view(tab_move.view_id, window);
-        auto* target = as_if<BrowserWindow>(window_with_hub_key(tab_move.window_key));
+        auto* target = as_if<BrowserWindow>(Application::window_with_hub_key(tab_move.window_key));
         if (!tab || !target)
             continue;
         auto index = static_cast<int>(min(tab_move.index, static_cast<u32>(NumericLimits<int>::max())));
@@ -2311,7 +2332,7 @@ void Application::do_window_request(WebView::WindowRequest const& request, Funct
 
         // A page of an extension has controls of its own, while the user needs the address of a website. The new tab page
         // does not count, as the user may have set it to a page of another extension.
-        if (request.is_popup && !tab && request.urls.size() == 1 && URL::is_extension_scheme(request.urls.first().scheme())) {
+        if (request.is_popup && !request.is_private && !tab && request.urls.size() == 1 && URL::is_extension_scheme(request.urls.first().scheme())) {
             auto& new_window = open_extension_window(request.urls.first(), request.extension_name, configuration);
             arrange(new_window);
             new_window.start_reporting_to_hub();
@@ -2319,7 +2340,14 @@ void Application::do_window_request(WebView::WindowRequest const& request, Funct
             return;
         }
 
-        auto& new_window = this->new_window(tab ? Vector<URL::URL> {} : urls, configuration, is_popup, WebView::IsPrivate::No, {}, ShowWindow::Yes, {}, [&](BrowserWindow& new_window) {
+        auto is_private = request.is_private ? WebView::IsPrivate::Yes : WebView::IsPrivate::No;
+        if (tab) {
+            if (auto error = private_move_error(*window, is_private); error.has_value()) {
+                on_done(move(error), {});
+                return;
+            }
+        }
+        auto& new_window = this->new_window(tab ? Vector<URL::URL> {} : urls, configuration, is_popup, is_private, {}, ShowWindow::Yes, {}, [&](BrowserWindow& new_window) {
             if (tab)
                 window->move_tab_to_window(window->tab_index(tab), new_window, 0);
             arrange(new_window);
@@ -2748,8 +2776,6 @@ void Application::display_update_check_result(WebView::UpdateCheckResult::Kind k
 #endif
 
 #if defined(AK_OS_LINUX)
-// The system replaces the files of a package that it updates while Ladybird runs from the ones that it started with. The
-// processes that Ladybird starts from then on would be of the new version, so the user is asked to restart it.
 void Application::watch_for_replaced_installation()
 {
     if (!WebView::install_method_traits(WebView::describe_current_system().install_method).is_native_package)

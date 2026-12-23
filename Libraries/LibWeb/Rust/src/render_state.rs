@@ -184,6 +184,7 @@ impl RenderState {
                 has_deferred_element_style_inputs: engine.has_deferred_element_style_inputs(),
                 has_size_containers_needing_evaluation_after_layout: engine
                     .has_size_containers_needing_evaluation_after_layout(),
+                may_have_styles_decided_by_size_containers: engine.may_have_styles_decided_by_size_containers(),
             },
             arena: ArenaFacts {
                 layout_is_up_to_date_unless_built: arena.layout_is_up_to_date(false),
@@ -353,6 +354,7 @@ pub(crate) struct EngineFacts {
     pub(crate) has_pending_style_update: bool,
     pub(crate) has_deferred_element_style_inputs: bool,
     pub(crate) has_size_containers_needing_evaluation_after_layout: bool,
+    pub(crate) may_have_styles_decided_by_size_containers: bool,
 }
 
 /// What the arena answers of itself as a job or a frame leaves it, which a write to the engine or the arena may move (see
@@ -491,10 +493,15 @@ impl ArenaChange {
         )
     }
 
+    /// Whether the change mints style node identities, which the engine's tree must take in the order the host minted
+    /// them. Arriving text nodes are minted with their contents.
     fn is_mint(&self) -> bool {
         matches!(
             self,
-            Self::Engine(crate::css::style::engine_calls::EngineWrite::MintStyleNodes(_))
+            Self::Engine(
+                crate::css::style::engine_calls::EngineWrite::MintStyleNodes(_)
+                    | crate::css::style::engine_calls::EngineWrite::TextArrivals(_)
+            )
         )
     }
 
@@ -1131,6 +1138,20 @@ mod tests {
     }
 
     #[test]
+    fn arriving_texts_stay_queued_in_mint_order_as_writes_are_set_aside() {
+        use crate::css::style::engine_calls::EngineWrite;
+        let arrivals = || ArenaChange::Engine(EngineWrite::TextArrivals(Box::new([])));
+        let queue = ChangeQueue::default();
+        queue.push(arrivals(), |_| {});
+        queue.set_aside();
+        queue.push(arrivals(), |_| {});
+        assert!(queue.set_aside.borrow().is_empty());
+        let drained = queue.drain(|changes| changes.map(|change| change.is_mint()).collect::<Vec<_>>());
+        assert_eq!(drained, [true, true]);
+        assert!(!queue.queue_set_aside());
+    }
+
+    #[test]
     fn a_text_node_given_its_identity_and_retired_before_writes_are_set_aside_retires_in_that_order() {
         use crate::css::style::engine_calls::EngineWrite;
         use crate::css::style::tree::StyleNodeID;
@@ -1404,6 +1425,7 @@ mod tests {
     #[test]
     fn a_style_write_leaves_what_the_rows_are_to_read_from_the_rows_the_host_has() {
         use crate::layout::node_data::{LayoutStyleRef, NodeFlag, NodeKind};
+        let defaults = crate::css::computed_values::DefaultGroups::default();
         let test_host = TestHost::new();
         let host = test_host.host();
         let row = host.with_arena_for_test(|arena| {
@@ -1415,7 +1437,7 @@ mod tests {
 
         host.with_arena_untold_for_test(|arena| {
             let mut shape = arena.write_shape(row);
-            shape.set_style(Some(LayoutStyleRef::dangling()));
+            shape.set_style(Some(LayoutStyleRef::of_groups(defaults.groups())));
             shape.mark();
         });
         assert!(host.rows().is_none(), "a style write leaves the rows stale");

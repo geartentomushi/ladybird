@@ -120,6 +120,10 @@ pub struct ExecutableSnapshot {
     /// check the value before using it as a constant, since bindings and
     /// the environments of other closures sharing the executable may differ.
     pub captured_bindings: List<(EnvironmentCoordinate, GlobalValueSnapshot)>,
+    /// What the imports that the `GetImport` instructions read give, as far as it is known.
+    pub imports: List<ImportSnapshot>,
+    /// What the exports give that `GetById` instructions read from imported module namespace objects.
+    pub namespace_exports: List<NamespaceExportSnapshot>,
     /// Whether this executable runs a builtin written in JavaScript. Its frames are
     /// set up like those of other builtins: with the environments of their
     /// caller's frame, and without a script or module.
@@ -242,6 +246,26 @@ pub enum GlobalCacheSnapshot {
         /// first value that is not undefined (see
         /// `Dependency::GlobalPropertyUnassigned`).
         assigned: bool,
+        value: GlobalValueSnapshot,
+    },
+}
+
+/// The index of an import, and what the import gives.
+pub type ImportSnapshot = (u32, ModuleBindingSnapshot);
+
+/// The encoded module namespace object and the index of the property key of an export, and what the export gives.
+pub type NamespaceExportSnapshot = (u64, u32, ModuleBindingSnapshot);
+
+/// What an import, or an export of a module namespace object, gives. Both name the same binding for good.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModuleBindingSnapshot {
+    /// Always this value: a module namespace object, or the value of an initialized immutable binding.
+    Constant(GlobalValueSnapshot),
+    /// The value of the mutable binding `index` of the module environment `environment`, which was initialized, and
+    /// held `value`.
+    Binding {
+        environment: CellId,
+        index: u32,
         value: GlobalValueSnapshot,
     },
 }
@@ -1165,6 +1189,12 @@ pub struct IntrinsicHelpers {
     pub has_property: u64,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct SlowPath {
+    pub symbol: &'static str,
+    pub address: u64,
+}
+
 /// Addresses of runtime helpers, struct field offsets and value encoding
 /// constants that generated code needs, as `Libraries/LibJS/Rust/src/jit/runtime_info.rs`
 /// fills them in.
@@ -1175,10 +1205,8 @@ pub struct RuntimeInfo {
     /// Whether no object with the `[[IsHTMLDDA]]` internal slot exists yet,
     /// so that code may depend on that (see `Dependency::NoHtmlDdaObjects`).
     pub no_htmldda_objects: bool,
-    /// The address of the slow path each generic opcode calls, indexed by
-    /// opcode, or 0 if there is none. `codegen::slow_path_symbol()` names the
-    /// function for each opcode and the calling convention it is called with.
-    pub slow_paths: &'static [u64],
+    /// Indexed by opcode. `codegen::slow_path_call()` has the calling conventions.
+    pub slow_paths: &'static [Option<SlowPath>],
     pub direct_indexed_getter: Option<&'static libjs_abi::direct_getter::DirectIndexedGetter>,
     /// `i64 libjs_jit_call(VM*, ExecutionContext*, u32 pc)`: runs the call
     /// instruction at `pc` to completion, writes its result into its
@@ -1208,6 +1236,8 @@ pub struct RuntimeInfo {
     pub create_lexical_environment: u64,
     /// `u64 asm_helper_to_boolean(u64 encoded_value)`, returning 0 or 1.
     pub to_boolean: u64,
+    /// `u64 asm_helper_strictly_equals(u64 encoded_lhs, u64 encoded_rhs)`, returning 0 or 1.
+    pub strictly_equals: u64,
     /// `u64 libjs_jit_primitive_to_string(VM*, u64 primitive)`:
     /// `String(primitive)`.
     pub primitive_to_string: u64,
@@ -1370,8 +1400,6 @@ pub struct RuntimeInfo {
     pub object_prototype: CellId,
     /// `%Array%` of the realm of the compiled code.
     pub array_constructor: CellId,
-    /// `ExecutionContext::no_yield_continuation`.
-    pub no_yield_continuation: u32,
     /// `js_heap_region_base`: cell pointers are this plus the offset bits of a cell value.
     pub heap_region_base: u64,
     /// `GC::HEAP_REGION_OFFSET_MASK`.
@@ -1991,6 +2019,8 @@ rows! {
     call_feedback: CallFeedbackSnapshot,
     keyed_feedback: KeyedFeedbackSnapshot,
     captured_bindings: (EnvironmentCoordinate, GlobalValueSnapshot),
+    imports: ImportSnapshot,
+    namespace_exports: NamespaceExportSnapshot,
     object_shape_caches: Option<ObjectShapeCacheSnapshot>,
     closure_templates: Option<ClosureTemplateSnapshot>,
     lexical_environment_templates: Option<LexicalEnvironmentTemplateSnapshot>,
@@ -2392,14 +2422,6 @@ pub struct RuntimeLayout {
     pub array_iterator_kind: u32,
     /// The `[[ArrayLikeIterationKind]]` of iterators over values.
     pub array_iterator_kind_value: u8,
-    /// The class (pointer) of `GeneratorObject`s, which starts their cells.
-    pub generator_object_class: u64,
-    /// `GeneratorObject::pending_completion_value` (value): the value of
-    /// the completion a generator resumes with.
-    pub generator_object_pending_completion_value: u32,
-    /// `GeneratorObject::pending_completion_type` (u32): the type of that
-    /// completion, as `GetCompletionFields` writes it.
-    pub generator_object_pending_completion_type: u32,
     /// The class (pointer) of `ProxyObject`s, which has no subclasses.
     pub proxy_object_class: u64,
     /// `DeclarativeEnvironment::binding_values`, the pointer to the first `Value`.

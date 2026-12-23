@@ -884,9 +884,9 @@ const ASCII_ALPHANUMERIC: u128 = {
     (LETTERS << b'a') | (LETTERS << b'A') | (DIGITS << b'0')
 };
 
-/// Between two ASCII letters or digits in the first font there's no font change, grapheme continuation
-/// or soft wrap opportunity (see ascii_line_break_at()). An ASCII character after the word can't change
-/// its last character's font or join its grapheme. Otherwise leave that character to the chunker.
+/// Two ASCII letters or digits in the first font have no font change or grapheme continuation between
+/// them. An ASCII character after the word can't change its last character's font or join its grapheme.
+/// Otherwise leave that character to the chunker.
 fn ascii_word_prefix_to_skip(text: &[u16], word_characters: u128) -> usize {
     for (index, &unit) in text.iter().enumerate() {
         if unit >= 128 {
@@ -907,6 +907,20 @@ fn ascii_word_prefix_to_skip(text: &[u16], word_characters: u128) -> usize {
 
 fn is_interword_space(code_point: u32) -> bool {
     code_point == 0x0020 || code_point == 0x00a0
+}
+
+// https://unicode.org/reports/tr14/#LB28
+// Latin letters (AL) stay together. LB19 and LB19a also keep an apostrophe
+// (U+2019, QU) between two such letters with the word on both sides.
+fn inside_latin_word(text: &[u16], index: usize) -> bool {
+    let is_letter = |unit| matches!(unit, 0x41..=0x5a | 0x61..=0x7a | 0xc0..=0xd6 | 0xd8..=0xf6 | 0xf8..=0x17f);
+    let Some((before, after)) = text.split_at_checked(index) else {
+        return false;
+    };
+    match (before, after) {
+        ([.., a, 0x2019], [b, ..]) | ([.., a], [0x2019, b, ..] | [b, ..]) => is_letter(*a) && is_letter(*b),
+        _ => false,
+    }
 }
 
 // INTEROP: Use browser-compatible line-breaking rules for printable ASCII. Unicode line breaking alone permits
@@ -1244,10 +1258,14 @@ impl<'text> LineBreaker<'text> {
         };
 
         let is_at_line_segmenter_boundary = || {
-            if self.word_break != word_break::BREAK_ALL
-                && let Some(is_boundary) = ascii_line_break_at(self.text, index)
-            {
-                return is_boundary;
+            if self.word_break != word_break::BREAK_ALL {
+                if let Some(is_boundary) = ascii_line_break_at(self.text, index) {
+                    return is_boundary;
+                }
+                if inside_latin_word(self.text, index) {
+                    debug_assert!(!self.line_segmenter.is_boundary(index));
+                    return false;
+                }
             }
             self.line_segmenter.is_boundary(index)
         };
@@ -1318,7 +1336,7 @@ struct TextChunker<'text> {
     fonts: Vec<FontHandle>,
     first_font_and_ascii_code_points_it_resolves: Option<(&'text FontHandle, u128)>,
     first_font_covers_text: std::cell::OnceCell<bool>,
-    /// ASCII letters and digits that can stay in a single chunk in the first font.
+    /// ASCII letters and digits we can take together in the first font.
     word_characters: u128,
 }
 
@@ -1328,11 +1346,7 @@ impl<'text> TextChunker<'text> {
             .frozen_font_list
             .first_font_and_ascii_code_points_it_resolves_in_text_presentation()
             .filter(|_| inputs.font_variant_emoji != font_variant_emoji::EMOJI);
-        let word_characters = if inputs.bidi_levels.is_some()
-            || inputs.splits_at_orientation_changes
-            || (inputs.should_wrap_lines
-                && (inputs.line_break == line_break::ANYWHERE || inputs.word_break == word_break::BREAK_ALL))
-        {
+        let word_characters = if inputs.bidi_levels.is_some() || inputs.splits_at_orientation_changes {
             0
         } else {
             first_font_and_ascii_code_points_it_resolves.map_or(0, |(_, covered)| covered & ASCII_ALPHANUMERIC)
@@ -1651,7 +1665,24 @@ impl<'text> TextChunker<'text> {
                 continue;
             }
 
-            self.current_index += ascii_word_prefix_to_skip(&self.text[self.current_index..], self.word_characters);
+            let word_end =
+                self.current_index + ascii_word_prefix_to_skip(&self.text[self.current_index..], self.word_characters);
+            // ASCII letters and digits are AL and NU. With break-all or anywhere they break at every
+            // interior boundary, otherwise at none. Leave the break after the word to the usual checks.
+            if self.should_wrap_lines
+                && (self.line_breaker.line_break == line_break::ANYWHERE
+                    || self.line_breaker.word_break == word_break::BREAK_ALL)
+            {
+                while self.current_index + 1 < word_end {
+                    self.current_index += 1;
+                    chunks.push(
+                        self.try_commit_chunk_at_cursor(&pending, true)
+                            .expect("a letter is not empty"),
+                    );
+                    pending.start = self.current_index;
+                }
+            }
+            self.current_index = word_end;
             // The skipped word uses the first font with a single orientation and no bidi
             // levels. A space in that font ends the word without a change of run.
             if self.current_index != pending.start
@@ -1662,7 +1693,7 @@ impl<'text> TextChunker<'text> {
                     .is_some_and(|(_, covered)| covered & (1 << b' ') != 0)
             {
                 chunks.push(
-                    self.try_commit_chunk_at_cursor(&pending, false)
+                    self.try_commit_chunk_at_cursor(&pending, self.can_break_before_preserved_space())
                         .expect("the word is not empty"),
                 );
 
@@ -1998,6 +2029,20 @@ mod tests {
         assert_eq!(skip("abcde", ASCII_ALPHANUMERIC), 5);
         assert_eq!(skip("abcde", 0), 0);
         assert_eq!(skip("école", ASCII_ALPHANUMERIC), 0);
+    }
+
+    #[test]
+    fn latin_word_boundaries_leave_punctuation_to_the_segmenter() {
+        let inside = |text: &str, index| super::inside_latin_word(&text.encode_utf16().collect::<Vec<_>>(), index);
+        assert!(inside("été", 1));
+        assert!(inside("l’œil", 1));
+        assert!(inside("l’œil", 2));
+        assert!(!inside("’il", 1));
+        assert!(!inside("l’", 1));
+        assert!(!inside("a’’b", 2));
+        assert!(!inside("a×b", 1));
+        assert!(!inside("a÷b", 2));
+        assert!(!inside("é\u{ad}e", 2));
     }
 
     #[test]

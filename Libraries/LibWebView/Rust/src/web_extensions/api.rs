@@ -86,7 +86,8 @@ fn system_languages(languages: &str) -> Vec<&str> {
 /// What the pages of the extension need from their start, as JSON, from which the renderer builds their API: the
 /// extension's ID, the base of its URLs, its manifest and the permissions it asks for, its messages in the user's
 /// locale, what the browser is, and the quotas of its storage if it may use storage.
-pub fn bootstrap(extension: &Extension, base_url: &str, browser: &BrowserInfo) -> String {
+/// What the API of the extension is built from, in a session that is private or not.
+pub fn bootstrap(extension: &Extension, base_url: &str, browser: &BrowserInfo, incognito: bool) -> String {
     let permissions = &extension.manifest.permissions;
     let storage = if permissions.has("storage") {
         storage::quota_constants()
@@ -110,9 +111,13 @@ pub fn bootstrap(extension: &Extension, base_url: &str, browser: &BrowserInfo) -
         "nativeMessaging": permissions.has("nativeMessaging"),
         // NB: The name of the API of the extension's toolbar button, if it has one.
         "action": action::namespace_of(&extension.manifest),
+        "sidebarAction": extension.manifest.sidebar_action.is_some(),
         "permissions": { "api": extension.manifest.permissions.api, "hosts": extension.manifest.permissions.hosts },
         // NB: The names of the settings of the privacy and browserSettings APIs that the extension may read.
         "settings": browser_settings::names(permissions),
+        // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/extension/inIncognitoContext
+        "incognito": incognito,
+        "privateBrowsingAllowed": extension.private_browsing_allowed,
     })
     .to_string()
 }
@@ -472,7 +477,15 @@ fn arguments_limit(namespace: &str, function: &str) -> Option<usize> {
             "windows",
             "get" | "getCurrent" | "getLastFocused" | "getAll" | "update" | "remove" | "addListener" | "removeListener",
         ) => Some(SMALL_ARGUMENTS_LENGTH),
-        ("action" | "browserAction" | "pageAction", "setIcon") => Some(MAX_SET_ICON_ARGUMENTS_LENGTH),
+        (
+            "sidebarAction",
+            "getPanel" | "setPanel" | "getTitle" | "setTitle" | "isOpen" | "open" | "close" | "toggle",
+        ) => Some(MAX_ACTION_ARGUMENTS_LENGTH),
+        (
+            "sidePanel",
+            "setOptions" | "getOptions" | "getPanelBehavior" | "setPanelBehavior" | "open" | "close" | "getLayout",
+        ) => Some(MAX_ACTION_ARGUMENTS_LENGTH),
+        ("action" | "browserAction" | "pageAction" | "sidebarAction", "setIcon") => Some(MAX_SET_ICON_ARGUMENTS_LENGTH),
         (
             "action" | "browserAction" | "pageAction",
             "setTitle" | "setBadgeText" | "setBadgeBackgroundColor" | "setBadgeTextColor" | "setPopup",
@@ -689,6 +702,7 @@ mod tests {
     static NO_PERMISSIONS: Permissions = Permissions {
         api: Vec::new(),
         hosts: Vec::new(),
+        data_collection: Vec::new(),
     };
 
     fn context(storage: Option<&mut ExtensionStorage>) -> Context<'_> {
@@ -875,7 +889,7 @@ mod tests {
         };
         let native_messaging = Permissions {
             api: vec!["nativeMessaging".to_owned()],
-            hosts: vec![],
+            ..Permissions::default()
         };
         let not_found = Answer::Error("Specified native messaging host not found.".to_owned());
         assert_eq!(

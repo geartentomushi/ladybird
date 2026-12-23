@@ -144,12 +144,12 @@ TEST_CASE(subframe_navigation_clients_are_reused_only_within_a_top_level_documen
     auto second_document = second_view->traversable().active_document().make_weak_ptr();
     WebView::NavigationFrame child_frame { .frame_id = 1, .parent_frame_id = 0 };
     auto sites = sites_of("https://a.example"sv);
-    auto first = TRY_OR_FAIL(WebView::NetworkLoader::client_provider_for(session, {}, child_frame, first_document)(sites));
-    auto reused = TRY_OR_FAIL(WebView::NetworkLoader::client_provider_for(session, {}, child_frame, first_document)(sites));
-    auto unrelated_document = TRY_OR_FAIL(WebView::NetworkLoader::client_provider_for(session, {}, child_frame, second_document)(sites));
+    auto first = TRY_OR_FAIL(WebView::NetworkLoader::client_provider_for(session, {}, child_frame, nullptr, first_document)(sites));
+    auto reused = TRY_OR_FAIL(WebView::NetworkLoader::client_provider_for(session, {}, child_frame, nullptr, first_document)(sites));
+    auto unrelated_document = TRY_OR_FAIL(WebView::NetworkLoader::client_provider_for(session, {}, child_frame, nullptr, second_document)(sites));
     auto top_level_navigation = TRY_OR_FAIL(WebView::NetworkLoader::client_provider_for(session, {})(sites));
     sites.frame_site = "https://b.example"_utf16;
-    auto other_partition = TRY_OR_FAIL(WebView::NetworkLoader::client_provider_for(session, {}, child_frame, first_document)(sites));
+    auto other_partition = TRY_OR_FAIL(WebView::NetworkLoader::client_provider_for(session, {}, child_frame, nullptr, first_document)(sites));
 
     EXPECT_EQ(first->client_id(), reused->client_id());
     EXPECT_NE(first->client_id(), unrelated_document->client_id());

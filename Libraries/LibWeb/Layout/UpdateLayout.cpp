@@ -109,7 +109,7 @@ Layout::RustFFI::FfiLayoutUpdateHostCallbacks Document::layout_update_host_callb
                 .classic_scrollbar_thickness = classic_scrollbars ? chrome_metrics.scroll_gutter_thickness : CSSPixels {},
                 .classic_scrollbar_min_track_length = classic_scrollbar_min_track_length,
                 // NB: The popup of an extension is as big as its content, which its layout measures.
-                .measures_max_content_inline_size = document_is_active && navigable->is_top_level_traversable() && document.page().is_extension_popup(),
+                .measures_content_inline_size = document_is_active && navigable->is_top_level_traversable() && document.page().is_extension_popup(),
                 .document_style_node = document.style_node_id().value(),
                 .focused_editable_style_node = focused_editable_style_node,
                 .has_stale_list_item_counters = !document.m_list_owners_with_stale_item_counters.is_empty(),

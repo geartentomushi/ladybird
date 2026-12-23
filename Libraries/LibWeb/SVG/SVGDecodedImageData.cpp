@@ -302,6 +302,7 @@ Layout::RustFFI::DocumentHost const* web_svg_image_render(SVGSVGElement& root, L
     auto previous_viewport_size = navigable.viewport_size();
     ScopeGuard restore_viewport_size = [&] {
         navigable.set_viewport_size(previous_viewport_size);
+        document.set_needs_media_query_evaluation();
     };
 
     auto previous_device_pixels_per_css_pixel = page_client.device_pixels_per_css_pixel();
@@ -324,6 +325,8 @@ Layout::RustFFI::DocumentHost const* web_svg_image_render(SVGSVGElement& root, L
         set_color_scheme(key.color_scheme);
 
     navigable.set_viewport_size(key.css_size);
+    // NB: The rendering has a color scheme and a device pixel ratio of its own, beside its size.
+    document.set_needs_media_query_evaluation();
     Layout::ForcedReadScope read { document };
     auto* host = document.layout_node_arena().host();
     HTML::PaintConfig paint_config;

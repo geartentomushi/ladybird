@@ -118,6 +118,15 @@ impl DisplayListCommandType {
     }
 }
 
+macro_rules! command_types_played_as_recorded {
+    () => {
+        DisplayListCommandType::DrawScaledDecodedImageFrame
+            | DisplayListCommandType::DrawCanvas
+            | DisplayListCommandType::DrawVideoFrame
+    };
+}
+pub(crate) use command_types_played_as_recorded;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Encode, Decode)]
 #[repr(transparent)]
 pub struct SpatialNodeIndex(pub u32);
@@ -197,7 +206,6 @@ pub enum LayerColorFilter {
 pub struct ReplayLayer {
     pub opacity: f32,
     pub blend_mode: CompositingAndBlendingOperator,
-    pub can_draw_directly_for_lcd_text: bool,
     pub filter_bytes: *const u8,
     pub filter_bytes_size: usize,
     pub backdrop_filter_bytes: *const u8,
@@ -218,6 +226,7 @@ pub struct ReplayLayer {
     /// Whether a layer that masks this one is composited into it before it is popped, which takes away from all that
     /// it holds, its backdrop included.
     pub is_masked: bool,
+    pub draws_content_onto_canvas_below: bool,
 }
 
 impl ContextRef {

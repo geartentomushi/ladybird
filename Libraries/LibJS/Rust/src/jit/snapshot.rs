@@ -17,18 +17,18 @@ use libjs_jit::snapshot::{
     AccessorFunctionSnapshot, CallFeedbackSnapshot, CellId, ClosureTemplateSnapshot, CompileOptions, ConstructTarget,
     DerivedInstanceFields, DirectCallTarget, EnvironmentTemplateSnapshot, ExecutableSnapshot, FeedbackSnapshot,
     ForwardedCallSnapshot, Forwarding, FunctionFrameFields, GlobalCacheSnapshot, GlobalValueSnapshot, GlobalsSnapshot,
-    InlinedFunctionSnapshot, InliningLimits, Intrinsic, KeyedFeedbackSnapshot, LexicalEnvironmentTemplateSnapshot,
-    List, NativeCallTarget, ObjectShapeCacheSnapshot, OrdinaryHasInstanceSnapshot, PrimitiveMethodSnapshot,
-    PrimitiveReceiver, PropertyCacheEntrySnapshot, PropertyCacheEntryType, PropertyCacheKind, PropertyCacheSnapshot,
-    Row, ShapeSnapshot, Snapshot, SnapshotWriter, StressOptions, SuperBaseSnapshot, SuperConstructTarget,
-    TypedArraySnapshot,
+    ImportSnapshot, InlinedFunctionSnapshot, InliningLimits, Intrinsic, KeyedFeedbackSnapshot,
+    LexicalEnvironmentTemplateSnapshot, List, ModuleBindingSnapshot, NamespaceExportSnapshot, NativeCallTarget,
+    ObjectShapeCacheSnapshot, OrdinaryHasInstanceSnapshot, PrimitiveMethodSnapshot, PrimitiveReceiver,
+    PropertyCacheEntrySnapshot, PropertyCacheEntryType, PropertyCacheKind, PropertyCacheSnapshot, Row, ShapeSnapshot,
+    Snapshot, SnapshotWriter, StressOptions, SuperBaseSnapshot, SuperConstructTarget, TypedArraySnapshot,
 };
 
 use super::allocation::{
     SampleSlots, allocation_infos, closure_template_snapshots, closure_templates, function_environment_template,
     lexical_environment_templates,
 };
-use super::code::{InlinedFunction, SnapshotExecutable, speculated_cache_size};
+use super::code::{ImportLoads, InlinedFunction, SnapshotExecutable, speculated_cache_size};
 use super::tier_up::CompileTarget;
 use crate::bytecode::executable::{Executable, PropertyLookupCacheEntryData, PropertyLookupCacheTier};
 use crate::bytecode::feedback::{CallFeedback, CallFeedbackForwarding, call_feedback_flags};
@@ -40,7 +40,7 @@ use crate::gc::root::MarkedVec;
 use crate::interpreter::vm::Vm;
 use crate::layout::cell::{CellHeader, Gc};
 use crate::layout::environment::DeclarativeEnvironment;
-use crate::layout::execution_context::ScriptOrModuleSlot;
+use crate::layout::execution_context::{ScriptOrModule, ScriptOrModuleSlot};
 use crate::layout::function_object::{
     DirectGetterFunction, EcmascriptFunctionObject, FunctionObject, NativeFunction, RawNativeFunction,
 };
@@ -58,6 +58,8 @@ use crate::runtime::ecmascript_function_object::as_ecmascript_function_object;
 use crate::runtime::function_prototype::{self, FunctionPrototype};
 use crate::runtime::map_prototype;
 use crate::runtime::math_object;
+use crate::runtime::module_environment::ExportTarget;
+use crate::runtime::module_namespace_object::ModuleNamespaceObject;
 use crate::runtime::native_javascript_backed_function::NativeJavaScriptBackedFunction;
 use crate::runtime::number_constructor::NumberConstructor;
 use crate::runtime::object_constructor::{self, ObjectConstructor};
@@ -72,6 +74,7 @@ use crate::runtime::shared_function_instance_data::ClosureCount;
 use crate::runtime::shared_function_instance_data::ConstructorKind;
 use crate::runtime::shared_function_instance_data::FunctionKind;
 use crate::runtime::shared_function_instance_data::ThisMode;
+use crate::runtime::source_text_module::SourceTextModule;
 use crate::runtime::string_constructor::StringConstructor;
 use crate::runtime::string_prototype;
 use crate::runtime::typed_array_prototype;
@@ -480,8 +483,8 @@ impl SnapshotBuilder<'_> {
         }
     }
 
-    /// What property lookup cache `cache` of `caller` knows. Of a megamorphic cache, that is the entry for
-    /// `known_shape` if it has one: JIT code only uses megamorphic entries for objects whose shape it knows.
+    /// Capture the property lookup cache of `caller`. For a megamorphic cache, prefer the entry
+    /// for `known_shape` so the compiler can specialize on the shape of a freshly constructed object.
     fn property_cache(
         &mut self,
         cache: &PropertyLookupCache,
@@ -508,6 +511,16 @@ impl SnapshotBuilder<'_> {
         };
         for slot in slots {
             let entry = slot.get();
+            // The most recent entry of a megamorphic site can vary between identical loads.
+            // Generated probes consult the live cache. Only specialize on an entry selected
+            // for a known shape, an accessor or a property addition that can size an allocation.
+            if kind == PropertyCacheKind::Megamorphic
+                && known_shape_slot.is_none()
+                && entry.entry_type != PropertyLookupCacheEntryType::AddOwnProperty
+                && !entry_holds_accessor(&entry)
+            {
+                continue;
+            }
             let shape = entry.shape.map(|key| key.shape);
             if let Some(shape) = shape
                 && primitive_prototypes.iter().any(|prototype| prototype.shape() == shape)
@@ -1422,6 +1435,7 @@ impl SnapshotBuilder<'_> {
                 ),
                 None => (false, false),
             };
+        let (imports, namespace_exports) = self.imports(entry);
         ExecutableSnapshot {
             frames_read_private_environment_from_function,
             frames_read_variable_environment_from_function,
@@ -1477,6 +1491,8 @@ impl SnapshotBuilder<'_> {
             captured_bindings: arguments_function
                 .map(|function| self.captured_bindings(function, executable, realm))
                 .unwrap_or_default(),
+            imports,
+            namespace_exports,
             builtin: match entry.function {
                 None => matches!(self.target, CompileTarget::Builtin),
                 Some(function) => matches!(function, InlinedFunction::Builtin(_)),
@@ -1575,6 +1591,133 @@ impl SnapshotBuilder<'_> {
         }
         self.snapshot.end(bindings)
     }
+
+    /// What the imports and the exports of imported namespace objects give that the executable of `entry` reads.
+    fn imports(&mut self, entry: &Entry) -> (List<ImportSnapshot>, List<NamespaceExportSnapshot>) {
+        // The code of an executable belongs to one module, like the functions that run it.
+        let script_or_module = match entry.function {
+            None => match self.target.function() {
+                Some(function) => function.script_or_module(),
+                None => self.vm.running_execution_context_ref().script_or_module(),
+            },
+            Some(InlinedFunction::Ecmascript(function)) => function.script_or_module(),
+            Some(InlinedFunction::Builtin(_)) => ScriptOrModule::Empty,
+        };
+        let ScriptOrModule::Module(module) = script_or_module else {
+            return Default::default();
+        };
+        let Some(module) = module.downcast::<SourceTextModule>() else {
+            return Default::default();
+        };
+        let executable = entry.executable;
+        let loads = executable
+            .jit_state()
+            .import_loads
+            .get_or_init(|| import_loads(&executable));
+
+        let imports = self.snapshot.begin();
+        for &import_index in &loads.imports {
+            let target = module.import_target(self.vm, import_index);
+            if let Some(binding) = self.module_binding(target, entry) {
+                self.snapshot.push((import_index, binding));
+            }
+        }
+        let imports = self.snapshot.end(imports);
+
+        let namespace_exports = self.snapshot.begin();
+        for &(import_index, property) in &loads.members {
+            let Some(ExportTarget::Namespace(namespace)) = module.import_target(self.vm, import_index) else {
+                continue;
+            };
+            let key = executable.property_key(property as usize);
+            if key.is_symbol() {
+                continue;
+            }
+            let target = namespace
+                .downcast::<ModuleNamespaceObject>()
+                .and_then(|namespace| namespace.export_target(self.vm, key));
+            if let Some(binding) = self.module_binding(target, entry) {
+                let row = (Value::from_object(namespace).0, property, binding);
+                self.snapshot.push(row);
+            }
+        }
+        (imports, self.snapshot.end(namespace_exports))
+    }
+
+    /// What an import or export that reads `target` gives, unless its binding is still uninitialized.
+    fn module_binding(&mut self, target: Option<ExportTarget>, caller: &Entry) -> Option<ModuleBindingSnapshot> {
+        let realm = caller.realm;
+        match target? {
+            ExportTarget::Namespace(namespace) => {
+                let value = self.global_value(Value::from_object(namespace), realm, None);
+                Some(ModuleBindingSnapshot::Constant(value))
+            }
+            ExportTarget::Binding {
+                environment,
+                binding_index,
+            } => {
+                let value = environment.get_initialized_binding_value_direct(binding_index);
+                if value.is_empty() {
+                    return None;
+                }
+                let value = self.global_value(value, realm, Some(caller));
+                Some(if environment.binding_is_mutable(binding_index) {
+                    ModuleBindingSnapshot::Binding {
+                        environment: self.cell(environment),
+                        index: u32::try_from(binding_index).expect("binding indices fit in u32"),
+                        value,
+                    }
+                } else {
+                    ModuleBindingSnapshot::Constant(value)
+                })
+            }
+        }
+    }
+}
+
+/// The imports that `executable` reads. The members are those of the namespace objects that a GetImport loads right
+/// before, where the bytecode generator puts it.
+fn import_loads(executable: &Executable) -> ImportLoads {
+    let bytecode = executable.bytecode();
+    let mut loads = ImportLoads::default();
+    let mut last_import = None;
+    let mut pc = 0;
+    // This reads the instructions in place, like captured_binding_loads().
+    while pc < bytecode.len() {
+        let opcode = bytecode[pc];
+        let at = u32::try_from(pc).expect("bytecode offsets fit in u32");
+        match OpCode::from_u8(opcode) {
+            Some(OpCode::GetImport) => {
+                let instruction = instruction_at::<op::GetImport>(executable, at);
+                let import_index = instruction.import_index;
+                if !loads.imports.contains(&import_index) {
+                    loads.imports.push(import_index);
+                }
+                last_import = Some((instruction.dst.0, import_index));
+            }
+            Some(OpCode::GetById) => {
+                let instruction = instruction_at::<op::GetById>(executable, at);
+                if let Some((register, import_index)) = last_import
+                    && instruction.base.0 == register
+                {
+                    let property = instruction.property.index_in(bytecode);
+                    let member = (
+                        import_index,
+                        u32::try_from(property).expect("property key indices fit in u32"),
+                    );
+                    if !loads.members.contains(&member) {
+                        loads.members.push(member);
+                    }
+                }
+            }
+            _ => {}
+        }
+        let Ok(length) = instruction_length_from_bytes(opcode, bytecode, pc) else {
+            return ImportLoads::default();
+        };
+        pc += length;
+    }
+    loads
 }
 
 /// The coordinate and PC of each captured binding load, or none if the code may

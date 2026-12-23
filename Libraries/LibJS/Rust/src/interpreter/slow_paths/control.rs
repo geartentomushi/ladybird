@@ -11,13 +11,13 @@ use libjs_abi::GetIteratorMode;
 
 use super::throw_error;
 use crate::bytecode::executable::StaticPropertyLookupCacheSite;
+use crate::bytecode::instruction_at;
 use crate::bytecode::op;
 use crate::bytecode::operand::{DisposableResourceKind, FINALLY_THROW};
 use crate::debugger::PauseReason;
 use crate::interpreter::runtime_functions::{SlowPathControl, asm_try, handle_asm_exception};
 use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
-use crate::layout::execution_context::ExecutionContext;
 use crate::layout::function_object::FunctionObject;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
@@ -26,13 +26,11 @@ use crate::runtime::array_iterator::{
     ArrayIterator, iterated_array_like_element, iterated_array_like_length, packed_array_iteration_is_unobservable,
 };
 use crate::runtime::async_from_sync_iterator_prototype::create_async_from_sync_iterator;
-use crate::runtime::async_generator::AsyncGenerator;
 use crate::runtime::completion::{Completion, CompletionType, Must, ThrowCompletionOr, completion_type_from_bytecode};
 use crate::runtime::disposable_resource_stack::{AsyncDisposeResourcesStep, DisposableResourceStack};
 use crate::runtime::environment::InitializeBindingHint;
 use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
-use crate::runtime::generator_object::{GeneratorObject, PendingCompletion};
 use crate::runtime::iterator::{
     IteratorHint, IteratorRecord, IteratorRecordImpl, get_iterator_from_method_impl, get_iterator_impl_with_cache,
     get_iterator_values, get_sync_iterator_method, iterator_close_with_cache, iterator_step, iterator_step_value,
@@ -698,25 +696,6 @@ pub fn async_dispose_resources_step(
     SlowPathControl::continue_at(pc + op::AsyncDisposeResourcesStep::LENGTH)
 }
 
-pub fn get_completion_fields(_vm: &Vm, pc: u32, values: &mut op::GetCompletionFieldsValues) -> SlowPathControl {
-    let completion_source = values.completion.as_object();
-    let read = |pending_completion: &PendingCompletion| {
-        (pending_completion.value.get(), pending_completion.completion_type.get())
-    };
-    let (value, completion_type) = match completion_source.downcast::<GeneratorObject>() {
-        Some(generator) => read(generator.pending_completion()),
-        None => read(
-            completion_source
-                .downcast::<AsyncGenerator>()
-                .expect("a completion source is a generator or an async generator")
-                .pending_completion(),
-        ),
-    };
-    values.value_dst = value;
-    values.type_dst = Value::from_i32(completion_type as i32);
-    SlowPathControl::continue_at(pc + op::GetCompletionFields::LENGTH)
-}
-
 pub fn debugger(vm: &Vm, pc: u32) -> SlowPathControl {
     // NB: Don't pause twice if the debugger trampoline already paused before this instruction.
     if let Some(debugger) = vm.debugger()
@@ -734,10 +713,17 @@ pub fn debugger(vm: &Vm, pc: u32) -> SlowPathControl {
     SlowPathControl::continue_at(pc + op::Debugger::LENGTH)
 }
 
-pub fn throw_if_tdz(vm: &Vm, pc: u32, instruction: &op::ThrowIfTDZ, values: &op::ThrowIfTDZValues) -> SlowPathControl {
+pub fn throw(vm: &Vm, pc: u32, values: &op::ThrowValues) -> SlowPathControl {
+    // A throw statement throws its value anew, even one that was thrown before and never caught by a catch clause.
+    vm.did_throw(values.src, pc);
+    handle_asm_exception(vm, pc, values.src)
+}
+
+pub fn throw_if_tdz(vm: &Vm, pc: u32, values: &op::ThrowIfTDZValues) -> SlowPathControl {
     let value = values.src;
     if value.is_empty() {
         let executable = vm.current_executable();
+        let instruction = instruction_at::<op::ThrowIfTDZ>(&executable, pc);
         // NB: A local in a slot too high for an operand is checked in a temporary, which has no name.
         let name: &dyn Utf16Display = match executable.variable_name_of(instruction.src.index()) {
             Some(name) => name,
@@ -784,34 +770,27 @@ pub fn throw_const_assignment(vm: &Vm, pc: u32) -> SlowPathControl {
     throw_error(vm, pc, ErrorKind::TypeError, ErrorType::InvalidAssignToConst, &[])
 }
 
-pub fn r#await(vm: &Vm, instruction: &op::Await, values: &op::AwaitValues) -> SlowPathControl {
+pub fn r#await(vm: &Vm, pc: u32, values: &op::AwaitValues) -> SlowPathControl {
     let context = vm.running_execution_context_ref();
-    context.yield_continuation.set(instruction.continuation_label.0);
+    context.yield_continuation.set(pc + op::Await::LENGTH);
     context.yield_is_await.set(true);
     context.yield_value_is_iterator_result.set(false);
     vm.do_return(values.argument);
     SlowPathControl::EXIT
 }
 
-pub fn r#yield(vm: &Vm, instruction: &op::Yield, values: &op::YieldValues) -> SlowPathControl {
+pub fn r#yield(vm: &Vm, pc: u32, values: &op::YieldValues) -> SlowPathControl {
     let context = vm.running_execution_context_ref();
-    match instruction.continuation_label.get() {
-        Some(continuation_label) => context.yield_continuation.set(continuation_label.0),
-        None => context.yield_continuation.set(ExecutionContext::NO_YIELD_CONTINUATION),
-    }
+    context.yield_continuation.set(pc + op::Yield::LENGTH);
     context.yield_is_await.set(false);
     context.yield_value_is_iterator_result.set(false);
     vm.do_return(values.value);
     SlowPathControl::EXIT
 }
 
-pub fn yield_iterator_result(
-    vm: &Vm,
-    instruction: &op::YieldIteratorResult,
-    values: &op::YieldIteratorResultValues,
-) -> SlowPathControl {
+pub fn yield_iterator_result(vm: &Vm, pc: u32, values: &op::YieldIteratorResultValues) -> SlowPathControl {
     let context = vm.running_execution_context_ref();
-    context.yield_continuation.set(instruction.continuation_label.0);
+    context.yield_continuation.set(pc + op::YieldIteratorResult::LENGTH);
     context.yield_is_await.set(false);
     context.yield_value_is_iterator_result.set(true);
     vm.do_return(values.value);

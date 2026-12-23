@@ -25,6 +25,7 @@
 #include <LibWebCommon/Fetch/Engine/Ids.h>
 #include <LibWebCommon/Fetch/Engine/NetworkActivity.h>
 #include <LibWebCommon/Loader/LoaderConfigSnapshot.h>
+#include <LibWebView/BrowsingSession.h>
 #include <LibWebView/Export.h>
 #include <LibWebView/Extension.h>
 #include <LibWebView/Forward.h>
@@ -53,7 +54,7 @@ enum class StartedInBrowserUI : u8 {
 // web-accessible.
 struct ExtensionNavigationAccess {
     enum class Scope : u8 {
-        // A navigation in a private session, and any fetch other than a navigation's, loads no extension's files.
+        // Any fetch other than a navigation's loads no extension's files.
         None,
         WebAccessibleResources,
         // A navigation that an extension's page starts, or a traversal to an entry that held one.
@@ -69,6 +70,8 @@ struct ExtensionNavigationAccess {
     // The tab and the frame of the navigable, as extensions see them in the webRequest events of the navigation.
     Optional<u64> tab_id;
     NavigationFrame frame;
+    // Whether the navigation is in a private session, where it loads files only of the extensions that run there.
+    IsPrivate is_private { IsPrivate::No };
 };
 
 // Loads each request through a RequestServer client bound to its network partition key's sites.
@@ -79,11 +82,12 @@ public:
     enum class ContentBlocking : u8 {
         Disabled,
         Enabled,
+        EnabledWithoutRedirects,
     };
 
     static NonnullRefPtr<NetworkLoader> create(ClientProvider, ContentBlocking, MayReadLocalFile);
 
-    static ClientProvider client_provider_for(BrowsingSession&, Optional<u64> performance_owner, Optional<NavigationFrame> = {}, WeakPtr<CanonicalDocument> top_level_document = {});
+    static ClientProvider client_provider_for(BrowsingSession&, Optional<u64> performance_owner, Optional<NavigationFrame> = {}, RefPtr<PartitionedRequestServerClient> previous_client = {}, WeakPtr<CanonicalDocument> top_level_document = {});
 
     void set_disk_cache_enabled_for_testing() { m_disk_cache_enabled_for_testing = true; }
 
@@ -112,7 +116,8 @@ public:
 private:
     NetworkLoader(ClientProvider, ContentBlocking, MayReadLocalFile);
 
-    bool content_blocking_applies_to(Web::Fetch::Engine::NetworkLoadRequest const&) const;
+    virtual bool content_blocking_enabled_for_url(Optional<URL::URL> const&) const override;
+    virtual bool allows_content_blocker_redirects() const override { return m_content_blocking == ContentBlocking::Enabled; }
     RefPtr<Web::Fetch::Engine::NetworkTransportHandle> load_over_the_network(Web::Fetch::Engine::NetworkLoadRequest&, OnHeadersReceived, OnDataReceived, OnCachedBodyAvailable, OnComplete, Requests::RequestClient::TransferLease);
     void load_local_file(Web::Fetch::Engine::NetworkLoadRequest&, OnHeadersReceived, OnDataReceived, OnComplete);
     void load_local_resource(Web::Fetch::Engine::NetworkLoadRequest&, OnHeadersReceived, OnDataReceived, OnComplete);

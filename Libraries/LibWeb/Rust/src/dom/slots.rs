@@ -29,6 +29,7 @@
 
 use crate::css::style::scope_sheets::{STYLE_SCOPE_INITIAL_FLAGS, StyleScopeField};
 use core::cell::Cell;
+use core::ops::ControlFlow;
 
 use ak::Utf16StringUnits;
 use hashbrown::HashSet;
@@ -513,21 +514,19 @@ pub(super) fn find_a_slot(slottable: NodeRef, open: bool) -> Option<NodeRef> {
 
     // 6. Return the first slot in tree order in shadow's descendants whose name is slottable's name, if any; otherwise
     //    null.
-    let name = slottable_name(&slottable);
-    (0..slots.len()).map(|index| slots.get(index)).find(|slot| {
-        let name = match &name {
-            Utf16StringUnits::Ascii(units) => Utf16StringUnits::Ascii(units),
-            Utf16StringUnits::Latin1(units) => Utf16StringUnits::Latin1(units),
-            Utf16StringUnits::Utf16(units) => Utf16StringUnits::Utf16(units),
-        };
-        units_equal(slot_core(slot).name(), name)
-    })
+    first_slot_with_name(slots, slottable_name(&slottable))
+}
+
+fn first_slot_with_name(slots: &NodeListField, name: Utf16StringUnits<'_>) -> Option<NodeRef> {
+    (0..slots.len())
+        .map(|index| slots.get(index))
+        .find(|slot| units_equal(slot_core(slot).name(), name))
 }
 
 /// https://dom.spec.whatwg.org/#find-slotables
 ///
-/// Hands each node of the result to `append`, in order, rather than making a list of them.
-fn find_slottables(slot: NodeRef, mut append: impl FnMut(NodeRef)) {
+/// Hands each node of the result to `append`, in order, until it asks to stop.
+fn find_slottables(slot: NodeRef, mut append: impl FnMut(NodeRef) -> ControlFlow<()>) -> ControlFlow<()> {
     // To find slottables for a given slot slot:
 
     // 1. Let result be « ».
@@ -537,27 +536,37 @@ fn find_slottables(slot: NodeRef, mut append: impl FnMut(NodeRef)) {
 
     // 3. If root is not a shadow root, then return result.
     if !root.is_shadow_root() {
-        return;
+        return ControlFlow::Continue(());
     }
 
     // 4. Let host be root's host.
     let host = root.host().expect("a shadow root has a host");
 
     // 5. If root's slot assignment is "manual":
-    if core_of(&root).is_manual() {
+    let core = core_of(&root);
+    if core.is_manual() {
         // 1. For each slottable slottable of slot's manually assigned nodes, if slottable's parent is host, append
         //    slottable to result.
         let manually_assigned_nodes = slot_core(&slot).manually_assigned_nodes();
         for index in 0..manually_assigned_nodes.len() {
             let slottable = manually_assigned_nodes.get(index);
             if slottable.parent() == Some(host) {
-                append(slottable);
+                append(slottable)?;
             }
         }
     }
     // 6. Otherwise, for each slottable child slottable of host, in tree order:
     else {
         let mut child = host.first_child();
+        // OPTIMIZATION: Every child looks in the same shadow tree, where only the first slot of a given name
+        //               receives children. Check that once, then compare each child's name with the slot's.
+        if child.is_none() || host.shadow_root() != Some(root) {
+            return ControlFlow::Continue(());
+        }
+        let name = slot_core(&slot).name();
+        if first_slot_with_name(core.slots(), name) != Some(slot) {
+            return ControlFlow::Continue(());
+        }
         while let Some(slottable) = child {
             child = slottable.next_sibling();
             if !is_slottable(slottable) {
@@ -565,16 +574,15 @@ fn find_slottables(slot: NodeRef, mut append: impl FnMut(NodeRef)) {
             }
 
             // 1. Let foundSlot be the result of finding a slot given slottable.
-            let found_slot = find_a_slot(slottable, false);
-
             // 2. If foundSlot is slot, then append slottable to result.
-            if found_slot == Some(slot) {
-                append(slottable);
+            if units_equal(slottable_name(&slottable), name) {
+                append(slottable)?;
             }
         }
     }
 
     // 7. Return result.
+    ControlFlow::Continue(())
 }
 
 /// https://dom.spec.whatwg.org/#find-flattened-slotables
@@ -604,9 +612,10 @@ fn find_flattened_slottables(slot: NodeRef, result: &mut RootedNodes<'_>) {
 
     // 3. Let slottables be the result of finding slottables given slot.
     let mut slottables_is_empty = true;
-    find_slottables(slot, |node| {
+    let _ = find_slottables(slot, |node| {
         slottables_is_empty = false;
         for_each_node(node);
+        ControlFlow::Continue(())
     });
 
     // 4. If slottables is the empty list, then append each slottable child of slot, in tree order, to slottables.
@@ -700,7 +709,10 @@ pub(super) fn assign_slottables(main_thread: &mut MainThread<'_>, slot: NodeRef)
     // NB: The slottables are children of the host, which the tree keeps alive, and the callbacks below change no tree.
     //     So the list holds their compressed pointers on the heap, where the collector does not look for them.
     let mut slottables = Vec::new();
-    find_slottables(slot, |slottable| slottables.push(slottable.pointer()));
+    let _ = find_slottables(slot, |slottable| {
+        slottables.push(slottable.pointer());
+        ControlFlow::Continue(())
+    });
 
     // 2. If slottables and slot's assigned nodes are not identical, then run signal a slot change for slot.
     let assignment_changed = !slot_core(&slot).assigned_nodes().is_identical_to(&slottables);
@@ -1102,9 +1114,7 @@ pub unsafe extern "C" fn rust_dom_slot_finds_slottables(slot: &NodeCell) -> bool
 /// Whether finding slottables for `slot` finds any.
 /// https://dom.spec.whatwg.org/#find-slottables
 pub(crate) fn slot_finds_slottables(slot: NodeRef) -> bool {
-    let mut found = false;
-    find_slottables(slot, |_| found = true);
-    found
+    find_slottables(slot, |_| ControlFlow::Break(())).is_break()
 }
 
 /// https://html.spec.whatwg.org/multipage/scripting.html#dom-slot-assign

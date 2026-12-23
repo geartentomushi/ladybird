@@ -33,6 +33,9 @@ pub(crate) struct FragmentScrollableOverflow {
 }
 
 fn inflated_by(rect: CssPixelRect, sides: Sides) -> CssPixelRect {
+    if sides == Sides::default() {
+        return rect;
+    }
     rect.inflated(sides.top, sides.right, sides.bottom, sides.left)
 }
 
@@ -48,7 +51,6 @@ struct BoxesRelativeToOwnPaddingBox {
     content_size: FfiCssPixelSize,
     padding_box: CssPixelRect,
     content_box: CssPixelRect,
-    border_box: CssPixelRect,
 }
 
 impl BoxesRelativeToOwnPaddingBox {
@@ -61,7 +63,6 @@ impl BoxesRelativeToOwnPaddingBox {
             content_size,
             padding_box,
             content_box,
-            border_box: physical_border_box_around(content_box, fragment),
         }
     }
 }
@@ -89,6 +90,7 @@ impl ContainedBoxesRelativeToContainerPaddingBox {
 struct ContainedBoxTransformGeometry<'boxes> {
     contained: &'boxes ContainedBoxesRelativeToContainerPaddingBox,
     container: &'boxes BoxesRelativeToOwnPaddingBox,
+    container_border_box: CssPixelRect,
     svg: Option<&'boxes SvgPayload>,
 }
 
@@ -114,7 +116,7 @@ impl TransformGeometry for ContainedBoxTransformGeometry<'_> {
         match coord_box {
             keyword::CONTENT_BOX | keyword::FILL_BOX => self.container.content_box,
             keyword::PADDING_BOX => self.container.padding_box,
-            _ => self.container.border_box,
+            _ => self.container_border_box,
         }
     }
 
@@ -356,8 +358,10 @@ pub(crate) fn scrollable_overflow_and_containing_block_of<'link>(
         for line_rect in line_rects.chain(elided_content_rects).chain(lines_after_clamp_point) {
             let line_rect = line_rect.translated_by(origin);
             scrollable_overflow_rect.unite(line_rect);
-            in_flow_and_floated_content_bounds.unite_horizontally(line_rect);
-            in_flow_and_floated_content_bounds.unite_vertically(line_rect);
+            if box_is_scroll_container {
+                in_flow_and_floated_content_bounds.unite_horizontally(line_rect);
+                in_flow_and_floated_content_bounds.unite_vertically(line_rect);
+            }
         }
         for (index, text_fragment) in content.fragments.iter().enumerate() {
             if content.lines[text_fragment.line_index as usize].has_block_level_box {
@@ -387,7 +391,9 @@ pub(crate) fn scrollable_overflow_and_containing_block_of<'link>(
             }
             fragment_rect = clip_in_flow(fragment_rect);
             scrollable_overflow_rect.unite(fragment_rect);
-            in_flow_and_floated_content_bounds.unite(fragment_rect);
+            if box_is_scroll_container {
+                in_flow_and_floated_content_bounds.unite(fragment_rect);
+            }
         }
     }
 
@@ -538,6 +544,9 @@ pub(crate) fn scrollable_overflow_and_containing_block_of<'link>(
                     &ContainedBoxTransformGeometry {
                         contained: &contained,
                         container: &own,
+                        // NB: Measure from the content box, as painting does, so the scrollbar gutter of a scroll
+                        //     container moves its transformed children the same way in both.
+                        container_border_box: physical_border_box_around(own.content_box, fragment),
                         svg: child
                             .svg()
                             .filter(|_| style_queries::kind_is_svg_element_box(child_row.kind())),
@@ -667,8 +676,17 @@ pub(crate) fn scrollable_overflow_and_containing_block_of<'link>(
         }
     }
 
-    let mut has_scrollable_overflow =
-        box_is_scroll_container && !own.padding_box.contains_rect(scrollable_overflow_rect);
+    // The padding box starts at the origin. If no content expanded it, no edge can
+    // extend into an unreachable region or need rounding back to the scrollport.
+    if scrollable_overflow_rect == own.padding_box {
+        return (
+            FragmentScrollableOverflow {
+                rect_relative_to_padding_box: own.padding_box,
+                has_scrollable_overflow: false,
+            },
+            scrollable_containing_block,
+        );
+    }
 
     // Additionally, due to Web-compatibility constraints (caused by authors exploiting legacy bugs to surreptitiously
     // hide content from visual readers but not search engines and/or speech output), UAs must clip any content in the
@@ -705,7 +723,6 @@ pub(crate) fn scrollable_overflow_and_containing_block_of<'link>(
     {
         let zero = CssPixels::from_raw(0);
         scrollable_overflow_rect = CssPixelRect::new(left, top, (right - left).max(zero), (bottom - top).max(zero));
-        has_scrollable_overflow = !own.padding_box.contains_rect(scrollable_overflow_rect) && box_is_scroll_container;
     }
 
     if box_is_scroll_container {
@@ -714,13 +731,13 @@ pub(crate) fn scrollable_overflow_and_containing_block_of<'link>(
             own.padding_box,
             style.map_or(1.0, |style| f64::from(style.effective_zoom())),
         );
-        has_scrollable_overflow = !own.padding_box.contains_rect(scrollable_overflow_rect);
     }
 
     (
         FragmentScrollableOverflow {
             rect_relative_to_padding_box: scrollable_overflow_rect,
-            has_scrollable_overflow,
+            has_scrollable_overflow: box_is_scroll_container
+                && !own.padding_box.contains_rect(scrollable_overflow_rect),
         },
         scrollable_containing_block,
     )

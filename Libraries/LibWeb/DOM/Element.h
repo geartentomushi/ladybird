@@ -14,7 +14,6 @@
 #include <AK/Time.h>
 #include <AK/Utf16String.h>
 #include <LibGC/RootVector.h>
-#include <LibGfx/DecodedImageFrame.h>
 #include <LibWeb/ARIA/ARIAMixin.h>
 #include <LibWeb/Animations/Animatable.h>
 #include <LibWeb/Bindings/Element.h>
@@ -81,7 +80,7 @@ enum class ScrollLogicalPosition : u8;
 //     Bindings/Rust/src/bindings/reflection.rs. C++ keeps them as the foreign cells they are.
 WEB_API GC::Ptr<GC::ForeignCell> cached_reflected_element_array(DOM::Element&, WrapperWorld const&, Utf16FlyString const&);
 WEB_API void set_cached_reflected_element_array(DOM::Element&, WrapperWorld const&, Utf16FlyString const&, GC::Ptr<GC::ForeignCell>);
-WEB_API bool cached_reflected_element_array_contains_same_elements(GC::Ptr<GC::ForeignCell>, Optional<GC::RootVector<GC::Ref<DOM::Element>>> const&);
+WEB_API bool cached_reflected_element_array_contains_same_elements(GC::Ptr<GC::ForeignCell>, GC::RootVector<GC::Ref<DOM::Element>> const&);
 
 }
 
@@ -123,13 +122,6 @@ enum class ProximityToTheViewport : u8 {
     // - The element’s proximity to the viewport is not determined:
     NotDetermined,
 };
-
-// NB: The steps of these algorithms that follow running the reflected target's get the element, shared by the
-//     element and ElementInternals reflected targets.
-// https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#attr-associated-element
-WEB_API GC::Ptr<Element> get_the_attribute_associated_element(Element const& element, Optional<Utf16String> const& content_attribute_value, GC::Ptr<Element> explicitly_set_attribute_element);
-// https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#attr-associated-elements
-WEB_API Optional<GC::RootVector<GC::Ref<Element>>> get_the_attribute_associated_elements(Element const& element, Function<Optional<Utf16String>()> const& get_the_content_attribute, Optional<Vector<GC::Weak<Element>> const&> explicitly_set_attribute_elements);
 
 // NB: libweb_rust defines, allocates and destroys every element whose class is Element, see
 //     Rust/src/dom/element_objects.rs.
@@ -177,9 +169,11 @@ public:
 
     bool creates_a_hyperlink() const;
     Utf16String hyperlink_href() const;
+    // NB: Laid out as the Rust side's InNewTopLevelTraversable.
     enum class InNewTopLevelTraversable : u8 {
         No,
-        Yes,
+        InForeground,
+        InBackground,
     };
     void follow_the_hyperlink(Optional<Utf16String> hyperlink_suffix, HTML::UserNavigationInvolvement = HTML::UserNavigationInvolvement::None, InNewTopLevelTraversable = InNewTopLevelTraversable::No);
     ReferrerPolicy::ReferrerPolicy hyperlink_referrer_policy() const;
@@ -728,11 +722,6 @@ public:
     // Returns whether the offset changed.
     bool store_scroll_offset(Badge<HTML::LocalNavigable>, Optional<CSS::PseudoElement> type, CSSPixelPoint offset);
 
-    // https://html.spec.whatwg.org/multipage/dom.html#translation-mode
-    // NB: libweb_rust works out the translation mode, see Rust/src/html/html_element.rs.
-    using TranslationMode = RustFFI::TranslationMode;
-    TranslationMode translation_mode() const;
-
     enum class Directionality {
         Ltr,
         Rtl,
@@ -798,9 +787,6 @@ public:
 
     // https://drafts.csswg.org/css-view-transitions-1/#document-scoped-view-transition-name
     Optional<Utf16FlyString> document_scoped_view_transition_name();
-
-    // https://drafts.csswg.org/css-view-transitions-1/#capture-the-image
-    Optional<Gfx::DecodedImageFrame> capture_the_image();
 
     WebIDL::ExceptionOr<void> set_pointer_capture(WebIDL::Long pointer_id);
     WebIDL::ExceptionOr<void> release_pointer_capture(WebIDL::Long pointer_id);
@@ -887,9 +873,6 @@ protected:
 
     struct RareData;
 
-public:
-    void bump_dom_tree_version_for_attribute_change();
-
 private:
     void publish_implicit_anchor_element();
     void clear_custom_highlight_styles();
@@ -942,7 +925,6 @@ private:
     SyntheticPseudoElement& ensure_synthetic_pseudo_element(CSS::PseudoElement) const;
 
     friend class Attr;
-    friend class NamedNodeMap;
     friend struct RustAttributeHooks;
     friend struct RustElementObjectHooks;
     friend class RustDOMHooks;

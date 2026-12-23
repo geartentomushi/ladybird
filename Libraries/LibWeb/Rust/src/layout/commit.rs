@@ -9,7 +9,6 @@ use crate::css::style::tree::StyleNodeID;
 use crate::layout::node_data::DomPaintFact;
 use crate::painting::node_painting;
 use crate::painting::paint_read::PaintRead;
-use crate::painting::paintable_rows::PaintableRowReset;
 use crate::painting::record::change_ticks::RowPaintChange;
 use crate::painting::style_queries::{comma_items, handle_value};
 use crate::painting::visual_context::dirty::VisualContextBoxDirtyKind;
@@ -92,7 +91,7 @@ impl FfiSvgShapeRequest {
 /// Host notifications contain no arena borrows. Dispatch them only after the
 /// mutation phase returns, since C++ can reenter Rust to read or update paint state.
 pub(crate) struct CommitNotifications {
-    row_resets: Vec<PaintableRowReset>,
+    viewport_recommitted: bool,
     messages: Vec<FfiCommitMessage>,
     pub(super) svg_shape_requests: super::run_state::SvgShapeRequests,
     pub(super) svg_groups_needing_remeasurement: Vec<StyleNodeID>,
@@ -123,7 +122,7 @@ impl CommitNotifications {
             .any(|message| message.kind == FfiCommitMessageKind::ContainerQueryEvaluationNeededAfterLayout)
     }
 
-    /// Tells the host of the resets and messages of the commit, which it answers synchronously, while no mutable arena
+    /// Tells the host of a viewport reset and the commit's messages, which it answers synchronously, while no mutable arena
     /// borrow is active.
     pub(crate) fn notify_host(
         self,
@@ -132,8 +131,11 @@ impl CommitNotifications {
         host: &FfiLayoutHostCallbacks,
         svg_shape_raster_budget: &mut FfiSvgShapeRasterBudget,
     ) {
-        for reset in self.row_resets {
-            reset.tell(main_thread);
+        if self.viewport_recommitted
+            && let Some(document) = main_thread.host()
+            && document.host_tables().has_layout_arena()
+        {
+            crate::painting::ffi::viewport_row_was_reset(document);
         }
         host.deliver_commit_messages(main_thread, read, &self.messages);
         host.rasterize_svg_shapes(main_thread, read, self.svg_shape_requests, svg_shape_raster_budget);
@@ -260,6 +262,8 @@ fn line_root_changes_repaint_inline_box(
 struct Holder {
     /// Invalid at the top of the pass.
     node: Node,
+    /// The commit populated the row holding this link and already dirtied its paint order.
+    new_row: bool,
     /// Which of its box's fragments the fragment is, or None at the top of the pass.
     fragment_index: Option<u32>,
     /// How many lines the box's earlier fragments hold, by which the fragment's line indices count on.
@@ -271,6 +275,7 @@ impl Holder {
     fn top_of_pass() -> Self {
         Self {
             node: Node::INVALID,
+            new_row: false,
             fragment_index: None,
             line_index_offset: 0,
             line_root_changes: Default::default(),
@@ -303,6 +308,27 @@ struct RecommittedBox {
     previous_inline_content: Option<std::sync::Arc<inline_content::InlineContent>>,
 }
 
+impl RecommittedBox {
+    fn of(arena: &LayoutNodeArena, node: Node, link: &FragmentLink) -> Self {
+        let mut previous_fragments = smallvec::smallvec![link.fragment.clone()];
+        let mut previous_inline_content = None;
+        if arena.paintable_row_is_populated(node) {
+            let side = arena.committed_side_data(node);
+            previous_fragments.extend(
+                side.box_fragments()
+                    .iter()
+                    .map(|fragment| fragment.link.fragment.clone()),
+            );
+            previous_inline_content = side.inline_content.clone();
+        }
+        Self {
+            node,
+            previous_fragments,
+            previous_inline_content,
+        }
+    }
+}
+
 /// A commit of the fragments of a layout pass, which walks them from the top of the pass and commits each link that
 /// changed. The fragment of a box whose committed link it meets again unchanged, in geometry still current, holds the
 /// links its subtree committed, so the walk leaves that subtree as it is.
@@ -310,7 +336,7 @@ struct Commit<'arena, 'tree> {
     arena: &'arena mut LayoutNodeArena,
     messages: Vec<FfiCommitMessage>,
     svg_groups_needing_remeasurement: Vec<StyleNodeID>,
-    row_reset_notifications: Vec<PaintableRowReset>,
+    viewport_recommitted: bool,
     committed_navigable_container_viewports: Vec<Node>,
     /// The number of this commit, which tells the links it met from those it did not.
     number: u32,
@@ -400,7 +426,12 @@ impl<'tree> Commit<'_, 'tree> {
             containing_block_fragment,
             containing_block_line_index_offset: line_index_offset,
         }];
-        let Some(children_holder) = self.commit_box(node, fragments, holder.line_root_changes) else {
+        let Some(children_holder) = self.commit_box(
+            node,
+            fragments,
+            holder.line_root_changes,
+            holder.new_row.then_some(holder.node),
+        ) else {
             return;
         };
         for child in &link.fragment.children {
@@ -477,6 +508,7 @@ impl<'tree> Commit<'_, 'tree> {
         // NB: The box commits once all its fragments are met. Its children see its lines as changed meanwhile.
         let children_holder = Holder {
             node,
+            new_row: false,
             fragment_index: Some(fragment_index),
             line_index_offset: lines_before,
             line_root_changes: LineRootChanges::all(),
@@ -492,7 +524,7 @@ impl<'tree> Commit<'_, 'tree> {
                 .broken_boxes
                 .remove(&node.slot_index())
                 .expect("a met broken box is listed");
-            if let Some(holder) = self.commit_box(node, broken.fragments, broken.enclosing_line_root_changes) {
+            if let Some(holder) = self.commit_box(node, broken.fragments, broken.enclosing_line_root_changes, None) {
                 self.finish_box(node, holder.line_root_changes);
             }
         }
@@ -520,6 +552,7 @@ impl<'tree> Commit<'_, 'tree> {
         node: Node,
         fragments: fragment_tree::SlotFragments<'tree>,
         enclosing_line_root_changes: LineRootChanges,
+        new_holder: Option<Node>,
     ) -> Option<Holder> {
         let first = fragments.first().expect("a committed box has a fragment");
         let link_with_merged_line_index;
@@ -538,31 +571,13 @@ impl<'tree> Commit<'_, 'tree> {
         };
         let has_more_fragments = fragments.len() > 1;
         let keeps_committed_subtree = !has_more_fragments && self.keeps_committed_subtree(node, link);
-        let previous = (!keeps_committed_subtree)
-            .then(|| {
-                let arena = self.arena();
-                let previous_link = arena.with_committed_fragment_link(node, |link| link.cloned());
-                previous_link.map(|previous_link| {
-                    let row_is_populated = arena.paintable_row_is_populated(node);
-                    let mut previous_fragments = smallvec::smallvec![previous_link.fragment];
-                    let mut previous_inline_content = None;
-                    if row_is_populated {
-                        let side = arena.committed_side_data(node);
-                        previous_fragments.extend(
-                            side.box_fragments()
-                                .iter()
-                                .map(|fragment| fragment.link.fragment.clone()),
-                        );
-                        previous_inline_content = side.inline_content.clone();
-                    }
-                    RecommittedBox {
-                        node,
-                        previous_fragments,
-                        previous_inline_content,
-                    }
-                })
-            })
-            .flatten();
+        let arena = self.arena();
+        let (previous, link_change) = arena.with_committed_fragment_link(node, |previous_link| {
+            let previous = previous_link
+                .filter(|_| !keeps_committed_subtree)
+                .map(|link| RecommittedBox::of(arena, node, link));
+            (previous, link.change_from(previous_link))
+        });
         if let Some(shift) = link.placement.default_scroll_shift() {
             self.arena_mut().set_default_scroll_shift(
                 node,
@@ -590,6 +605,7 @@ impl<'tree> Commit<'_, 'tree> {
             self.arena_mut().gather_layout_style_snapshot_geometry(node);
             return Some(Holder {
                 node,
+                new_row: false,
                 fragment_index: Some(0),
                 line_index_offset: 0,
                 line_root_changes: enclosing_line_root_changes,
@@ -602,16 +618,16 @@ impl<'tree> Commit<'_, 'tree> {
             "committed path-like fragment carries no computed SVG path"
         );
         let row_existed_before_this_commit = prepared_row == PreparedRow::ExistedBeforeThisCommit;
-        let link_change = self.replace_committed_fragment_link(
+        self.replace_committed_fragment_link(
             node,
             link,
+            link_change,
             row_existed_before_this_commit,
             enclosing_line_root_changes,
         );
         // NB: A row keeps the containing block stamped on it while that stays the containing block its link names. A
         //     row stamped with none, because its containing block had no row yet, is stamped again.
-        if !row_existed_before_this_commit
-            || link_change.paint_order_link_inputs_changed
+        if (row_existed_before_this_commit && link_change.paint_order_link_inputs_changed)
             || link.placement.containing_block.is_invalid()
             || crate::painting::paint_read::GeometryRead::paintable_data(&self.arena().paintable_rows(), node)
                 .containing_block
@@ -630,13 +646,17 @@ impl<'tree> Commit<'_, 'tree> {
                 self.recommitted.push(previous);
             }
         }
-        let needs_box_fragments = !keeps_committed_subtree
-            || fragments.len() > 1
-            || fragments
-                .first()
-                .and_then(|fragment| fragment.containing_block_fragment)
-                .is_some_and(|cbf| cbf != self.arena().committed_side_data(node).containing_block_fragment)
-            || !self.arena().committed_side_data(node).box_fragments().is_empty();
+        // A new row starts with one fragment in the first fragment of its containing block.
+        let needs_box_fragments = has_more_fragments
+            || if row_existed_before_this_commit {
+                !keeps_committed_subtree
+                    || first
+                        .containing_block_fragment
+                        .is_some_and(|cbf| cbf != self.arena().committed_side_data(node).containing_block_fragment)
+                    || !self.arena().committed_side_data(node).box_fragments().is_empty()
+            } else {
+                first.containing_block_fragment.unwrap_or_default() != 0
+            };
         if needs_box_fragments {
             self.set_box_fragments(node, &fragments);
         }
@@ -685,15 +705,37 @@ impl<'tree> Commit<'_, 'tree> {
                 link.fragment.sides.content_size,
             );
             line_root_changes_for_children = line_root_changes_for_children.union(line_data_changes);
-        } else {
+        } else if row_existed_before_this_commit {
             self.clear_line_data(node);
         }
         self.arena_mut().gather_layout_style_snapshot_geometry(node);
         // NB: A link can change what orders the painting of a box that keeps its fragment, such as whether collapsed
         //     columns hide it.
-        self.arena_mut().refresh_paint_order_inputs(node);
+        if !row_existed_before_this_commit
+            && new_holder.is_some_and(|parent| {
+                self.arena().data(node).parent.get() == parent
+                    && !node_painting::is_fragmented_inline(&self.arena().paintable_rows(), node)
+                    && !node_painting::is_fragmented_inline(&self.arena().paintable_rows(), parent)
+                    && !self
+                        .arena()
+                        .paint_state()
+                        .visual_context
+                        .positioned_descendants
+                        .contains_key(&parent)
+            })
+        {
+            // Both the box and its paint parent got new rows with current order stamps,
+            // dirty ink overflow and invalidated hit testing. Placing the box also stamped
+            // its ancestors. Neither has a line owner or an old positioned subtree to notify.
+            let inputs =
+                crate::painting::paint_order_plan::PaintOrderInputs::gather(&self.arena().paintable_rows(), node);
+            self.arena_mut().update_paint_order_inputs(node, inputs);
+        } else {
+            self.arena_mut().refresh_paint_order_inputs(node);
+        }
         Some(Holder {
             node,
+            new_row: !row_existed_before_this_commit,
             fragment_index: Some(0),
             line_index_offset: 0,
             line_root_changes: line_root_changes_for_children,
@@ -714,19 +756,6 @@ impl<'tree> Commit<'_, 'tree> {
         }
     }
 
-    /// Clears the committed link and row of a box the commit left without them.
-    fn clear_node(&mut self, node: formatting_context::Node) {
-        self.arena_mut().clear_committed_fragment_link(node);
-        if self.arena().paintable_rows().paintable_row_is_populated(node) {
-            let reset = self
-                .arena()
-                .prepare_paintable_row_cleared_reset(node)
-                .expect("live row for node could not be cleared");
-            self.row_reset_notifications.push(reset);
-            self.arena_mut().paintable_row_cleared(reset);
-        }
-    }
-
     fn prepare_node(
         &mut self,
         node: formatting_context::Node,
@@ -744,14 +773,14 @@ impl<'tree> Commit<'_, 'tree> {
                 data.kind.get(),
             )
         };
-        let row_existed_before_this_commit = self.arena().paintable_rows().paintable_row_is_populated(node);
         if !wants_paintable {
-            self.clear_node(node);
+            self.arena_mut().clear_committed_box(node);
             return PreparedRow::None;
         }
         if node_kind == NodeKind::NavigableContainerViewport {
             self.committed_navigable_container_viewports.push(node);
         }
+        let row_existed_before_this_commit = self.arena().paintable_rows().paintable_row_is_populated(node);
         if reuses_committed_subtree {
             assert!(
                 row_existed_before_this_commit,
@@ -772,32 +801,23 @@ impl<'tree> Commit<'_, 'tree> {
                     .note_visual_context_box_dirty(node, VisualContextBoxDirtyKind::InlineGeometryChanged);
             }
         }
-        if row_existed_before_this_commit {
-            let notification = self
-                .arena()
-                .paintable_rows()
-                .prepare_paintable_row_recommit_notification(node);
-            self.row_reset_notifications.push(notification);
-        }
         let arena = self.arena_mut();
         if row_existed_before_this_commit {
             arena.paintable_rows_mut().begin_paintable_row_recommit(node);
             if node_kind == NodeKind::Viewport {
-                // A recommitted viewport row starts its paint state over: the scroll registry is
-                // dropped here and rebuilt by the next tree update, while the host resets its
-                // snapshot from the row reset notification.
+                // Rebuild the scroll registry on the next tree update. The host cannot
+                // read the rows during the pass, so have it reset its snapshot at the end.
                 arena.paint_state_mut().visual_context.clear_scroll_state();
+                let is_bound_viewport = node == arena.bound_viewport_row();
+                self.viewport_recommitted |= is_bound_viewport;
             }
+            PreparedRow::ExistedBeforeThisCommit
         } else {
             arena.populate_paintable_row(node);
             if node_kind == NodeKind::Viewport {
                 arena.paint_state_mut().reset_visual_context_state();
             }
             arena.note_visual_context_box_dirty(node, VisualContextBoxDirtyKind::NewRow);
-        }
-        if row_existed_before_this_commit {
-            PreparedRow::ExistedBeforeThisCommit
-        } else {
             PreparedRow::PopulatedByThisCommit
         }
     }
@@ -806,22 +826,14 @@ impl<'tree> Commit<'_, 'tree> {
         &mut self,
         node: formatting_context::Node,
         link: &fragment_tree::FragmentLink,
+        change: fragment_tree::LinkChange,
         row_existed_before_this_commit: bool,
         enclosing_line_root_changes: LineRootChanges,
-    ) -> fragment_tree::LinkChange {
+    ) {
         let fragment = &link.fragment;
-        let change = self
-            .arena()
-            .with_committed_fragment_link(node, |previous_link| link.change_from(previous_link));
         // NB: A box that position-visibility hides or shows again leaves or joins the paint tree while its row lives,
         //     which the incremental update of the visual contexts does not follow.
-        let hidden_by_position_visibility_changed = self.arena().with_committed_fragment_link(node, |previous_link| {
-            previous_link.is_some_and(|previous_link| {
-                previous_link.placement.hidden_by_position_visibility()
-                    != link.placement.hidden_by_position_visibility()
-            })
-        });
-        if hidden_by_position_visibility_changed {
+        if change.hidden_by_position_visibility_changed {
             self.arena_mut()
                 .paintable_rows_mut()
                 .request_full_visual_context_rebuild(
@@ -832,19 +844,21 @@ impl<'tree> Commit<'_, 'tree> {
         // record_lines_hit_test_items() emits an EmptyEditable target only without paint
         // children. An out-of-flow child can change that eligibility without changing the
         // editor's box properties or inline content, so descendant dirtiness alone is insufficient.
-        let empty_editable_children_changed = change.child_placements_changed
-            && node_painting::has_lines(self.arena(), node)
-            && self
-                .arena()
-                .node_has_dom_paint_fact(node, DomPaintFact::EditableOrEditingHost)
-            && fragment
-                .line_data
-                .as_ref()
-                .is_none_or(|content| content.fragments.is_empty());
+        let empty_editable_children_changed = || {
+            change.child_placements_changed
+                && node_painting::has_lines(self.arena(), node)
+                && self
+                    .arena()
+                    .node_has_dom_paint_fact(node, DomPaintFact::EditableOrEditingHost)
+                && fragment
+                    .line_data
+                    .as_ref()
+                    .is_none_or(|content| content.fragments.is_empty())
+        };
         let mut paint_change = RowPaintChange::NONE;
         if change.changes_what_the_box_itself_shows()
             || (change.fragment_identity_changed && has_descendant_dependent_paint(self.arena(), node))
-            || empty_editable_children_changed
+            || empty_editable_children_changed()
         {
             paint_change |= RowPaintChange::EVERYTHING_IT_PAINTS;
         }
@@ -873,17 +887,45 @@ impl<'tree> Commit<'_, 'tree> {
             }
             fragment_content_changed |= enclosing_line_root_changes.fragment_changed;
         } else if offset_changed {
+            // A new box starts with no containing block. Where its parent is its containing
+            // block and already committed, record it now. Reporting the new placement
+            // below will invalidate the parent's ink overflow. This saves revisiting the link and
+            // sending the same change again at the end of the commit.
+            if !row_existed_before_this_commit {
+                let block = link.placement.containing_block;
+                if !block.is_invalid()
+                    && self.arena().data(node).parent.get() == block
+                    && self.was_met(block)
+                    && !self.broken_boxes.contains_key(&block.slot_index())
+                    && self.arena().paintable_row_is_populated(block)
+                {
+                    self.arena_mut()
+                        .paintable_rows_mut()
+                        .paintable_data_mut(node)
+                        .containing_block = block;
+                }
+            }
             paint_change |= RowPaintChange::PLACE;
         }
-        if offset_changed {
+        // NewRow already covers both the box and its descendants.
+        if row_existed_before_this_commit && offset_changed {
             self.arena_mut()
                 .note_visual_context_box_dirty(node, VisualContextBoxDirtyKind::MovedWithDescendants);
         }
-        if fragment_content_changed {
+        if row_existed_before_this_commit && fragment_content_changed {
             self.arena_mut()
                 .note_visual_context_box_dirty(node, VisualContextBoxDirtyKind::RecommittedInPlace);
         }
-        if change.scrollable_overflow_changed {
+        if !row_existed_before_this_commit && !painted_geometry_lives_in_enclosing_line_root {
+            self.arena_mut().note_new_box_placement(node);
+            if change.scrollable_overflow_changed {
+                self.arena_mut().update_viewport_background_and_scroll_state(
+                    node,
+                    change.had_scrollable_overflow,
+                    fragment.scrollable_overflow.has_scrollable_overflow,
+                );
+            }
+        } else if change.scrollable_overflow_changed {
             self.arena_mut().note_scrollable_overflow_change(
                 node,
                 change.had_scrollable_overflow,
@@ -907,7 +949,6 @@ impl<'tree> Commit<'_, 'tree> {
         let epoch_of_laid_out_geometry = self.arena().data(node).fragment_cache_epoch;
         self.arena_mut()
             .set_committed_fragment_link(node, link.clone(), Some(epoch_of_laid_out_geometry));
-        change
     }
 
     fn set_box_fragments(&mut self, slot: NodeSlotId, fragments: &[fragment_tree::SlotFragment<'_>]) {
@@ -1373,7 +1414,7 @@ impl<'tree> Commit<'_, 'tree> {
                 continue;
             }
             self.arena_mut().forget_committed_out_of_flow_facts(node);
-            self.clear_node(node);
+            self.arena_mut().clear_committed_box(node);
             self.arena_mut().gather_layout_style_snapshot_geometry(node);
         }
     }
@@ -1420,7 +1461,7 @@ impl<'tree> Commit<'_, 'tree> {
         }
         self.arena_mut().publish_layout_style_snapshot_commit();
         CommitNotifications {
-            row_resets: self.row_reset_notifications,
+            viewport_recommitted: self.viewport_recommitted,
             messages: self.messages,
             svg_shape_requests: Default::default(),
             svg_groups_needing_remeasurement: self.svg_groups_needing_remeasurement,
@@ -1461,7 +1502,7 @@ pub(crate) fn commit_replacing(
         arena,
         messages: Vec::new(),
         svg_groups_needing_remeasurement: Vec::new(),
-        row_reset_notifications: Vec::new(),
+        viewport_recommitted: false,
         committed_navigable_container_viewports: Vec::new(),
         number,
         root,

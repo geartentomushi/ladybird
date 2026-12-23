@@ -285,7 +285,6 @@ static DownloadState state_of_download(WebView::FileDownloader::Download const& 
     state.error = download.error;
     state.can_resume = download.can_resume;
     state.can_retry = download.can_retry;
-    state.connection_count = download.connection_count;
     state.bytes_per_second = download.bytes_per_second;
     state.is_waiting_to_retry = download.is_waiting_to_retry;
     state.created_time = download.created_time;
@@ -343,7 +342,7 @@ void ConnectionFromUI::remove_inactive_download(u64 id)
 
 void ConnectionFromUI::prune_inactive_downloads(WebView::IsPrivate is_private)
 {
-    (void)Application::the().file_downloader().prune_inactive_downloads(is_private);
+    Application::the().file_downloader().prune_inactive_downloads(is_private);
 }
 
 void ConnectionFromUI::pause_active_downloads()
@@ -361,7 +360,12 @@ void ConnectionFromUI::set_extension_pinned(String extension_id, bool pinned)
     Application::the().set_extension_pinned(extension_id, pinned);
 }
 
-void ConnectionFromUI::extension_action_clicked(u64 owner_view_id, String extension_id)
+void ConnectionFromUI::extension_sidebar_opened(u64 view_id)
+{
+    Application::the().extension_sidebar_opened(view_id);
+}
+
+void ConnectionFromUI::extension_action_clicked(u64 owner_view_id, String extension_id, bool sidebar)
 {
     // NB: The UI shows the toolbar buttons of extensions in the windows of tabs.
     auto* view = find_view(owner_view_id);
@@ -369,7 +373,7 @@ void ConnectionFromUI::extension_action_clicked(u64 owner_view_id, String extens
         dbgln("Hub: The popup of an extension can only open for a tab, which the view {} is not", owner_view_id);
         return;
     }
-    if (auto result = WebView::ExtensionActions::click(*view, extension_id); result.is_error())
+    if (auto result = sidebar ? WebView::ExtensionActions::toggle_sidebar(*view, extension_id) : WebView::ExtensionActions::click(*view, extension_id); result.is_error())
         dbgln("Hub: Unable to run the toolbar button of the extension {}: {}", extension_id, result.error());
 }
 

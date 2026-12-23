@@ -176,6 +176,22 @@ impl<'a> ViewLonghands<'a> {
         self.0.rare().table_flags.is_important(property)
     }
 
+    /// The names this element declares `!important`. Its resolved custom property store may
+    /// be shared with its parent even when it declares the same value again.
+    pub(crate) fn important_custom_property_names(
+        self,
+        engine: &super::StyleEngine,
+    ) -> std::collections::HashSet<usize> {
+        self.0
+            .custom_declarations()
+            .into_iter()
+            .flat_map(|declarations| declarations.iter())
+            .filter(|(declaration, _, _)| declaration.important())
+            .filter_map(|(declaration, _, _)| engine.declared_custom_property_name(declaration.name))
+            .map(|name| name.raw())
+            .collect()
+    }
+
     /// Whether the computed value of `property` was inherited.
     pub(crate) fn is_inherited(self, property: u16) -> bool {
         self.0.rare().table_flags.is_inherited(property)
@@ -1224,17 +1240,11 @@ impl ComputedGroupSets {
     pub(super) fn assign_installed_record(&mut self, node: StyleNodeID, record: FinalStyleRecordID) {
         let installed = record.installed_record().expect("an installed record");
         let index = node.element_index().expect("only elements are assigned records") as usize;
-        self.installed.hold(installed);
+        let record = self.installed.hold(installed).record().clone();
         if let Some(slot) = self.animation_overlay_column.take(index) {
             self.release_animation_overlay_assignment(slot);
         }
         self.installed_column.grow_to(index + 1);
-        let record = self
-            .installed
-            .get(installed)
-            .expect("an assigned record is installed")
-            .record()
-            .clone();
         let previous = self
             .installed_column
             .replace(index, Some(InstalledStyle { id: installed, record }))
@@ -1433,8 +1443,17 @@ impl ComputedGroupSets {
         node: StyleNodeID,
         record: &std::sync::Arc<super::pipeline::Record>,
     ) -> Option<StyleRecordView<'_>> {
+        self.composition_if(node, || self.holds_record(node, record))
+    }
+
+    /// Check the base record only where the element has an animation overlay.
+    pub(super) fn composition_if(
+        &self,
+        node: StyleNodeID,
+        holds_base_record: impl FnOnce() -> bool,
+    ) -> Option<StyleRecordView<'_>> {
         let slot = self.animation_overlay_column.get(node.element_index()? as usize)?;
-        if !self.holds_record(node, record) {
+        if !holds_base_record() {
             return None;
         }
         let overlay = self.animation_overlay_slots.get(slot)?;

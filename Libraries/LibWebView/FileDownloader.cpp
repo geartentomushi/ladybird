@@ -220,13 +220,15 @@ static String status_to_error_string(Optional<Requests::NetworkError> const& net
 
 u64 FileDownloader::download_file(IsPrivate is_private, URL::URL const& url, LexicalPath destination, MayReplaceDestination may_replace_destination)
 {
-    auto download_id = start_download(is_private, url, move(destination), {}, may_replace_destination, RetryRequest { .same_site_context = HTTP::Cookie::SameSiteContext::same_site() });
+    HTTP::Cookie::SameSiteContext same_site_context { .status = HTTP::Cookie::SameSiteStatus::SameSite, .is_safe_method = true };
+    auto download_id = start_download(is_private, url, move(destination), {}, may_replace_destination, RetryRequest { .same_site_context = same_site_context, .may_replace_destination = may_replace_destination });
     auto* active = active_download(download_id);
     if (!active)
         return download_id;
 
     active->can_issue_own_requests = true;
     active->can_restart_from_zero = true;
+    active->same_site_context = same_site_context;
     start_download_request(download_id, url);
 
     return download_id;
@@ -967,10 +969,8 @@ u64 FileDownloader::start_download(IsPrivate is_private, URL::URL const& url, Le
         .bytes_per_second = {},
         .created_time = UnixDateTime::now(),
     });
-    if (retry_request.has_value() && url.scheme().is_one_of("http"sv, "https"sv)) {
-        retry_request->may_replace_destination = may_replace_destination;
+    if (retry_request.has_value() && url.scheme().is_one_of("http"sv, "https"sv))
         m_retry_requests.set(download_id, retry_request.release_value());
-    }
 
     auto& download = m_downloads.last();
     notify_download_added(download);
@@ -1140,16 +1140,10 @@ void FileDownloader::sample_download_rate(Download& download, ActiveDownload& ac
 void FileDownloader::refresh_download_progress(Download& download, ActiveDownload const& active)
 {
     u64 downloaded_size = 0;
-    u32 connection_count = 0;
-
-    for (auto const& segment : active.segments) {
+    for (auto const& segment : active.segments)
         downloaded_size += segment.downloaded_size();
-        if (segment.request)
-            ++connection_count;
-    }
 
     download.downloaded_size = downloaded_size;
-    download.connection_count = connection_count;
 }
 
 void FileDownloader::stop_segment_request(ActiveDownload& active, size_t segment_index)
@@ -1567,6 +1561,10 @@ bool FileDownloader::restore_persisted_download(DownloadRecord& record)
     auto& download = m_downloads.last();
     refresh_download_progress(download, *active);
 
+    // Only downloads whose requests include credentials are persisted.
+    if (record.same_site_context.is_safe_method)
+        m_retry_requests.set(id, { .same_site_context = record.same_site_context, .may_replace_destination = active->may_replace_destination ? MayReplaceDestination::Yes : MayReplaceDestination::No });
+
     m_active_downloads.set(id, move(active));
     notify_download_added(download);
 
@@ -1763,39 +1761,21 @@ void FileDownloader::remove_inactive_download(u64 id)
     notify_download_removed(id, is_private);
 }
 
-Vector<u64> FileDownloader::prune_inactive_downloads(IsPrivate is_private)
+void FileDownloader::prune_inactive_downloads(IsPrivate is_private)
 {
-    return remove_inactive_downloads_created_since(UnixDateTime::earliest(), is_private);
+    remove_inactive_downloads_created_since(UnixDateTime::earliest(), is_private);
 }
 
-Vector<u64> FileDownloader::remove_inactive_downloads_created_since(UnixDateTime since, Optional<IsPrivate> only_of_session)
+void FileDownloader::remove_inactive_downloads_created_since(UnixDateTime since, Optional<IsPrivate> only_of_session)
 {
-    Vector<u64> removed_download_ids;
-    Vector<IsPrivate> removed_download_sessions;
-
-    for (size_t i = m_downloads.size(); i > 0; --i) {
-        auto const index = i - 1;
-        auto const id = m_downloads[index].id;
-        auto const is_private = m_downloads[index].is_private;
-        if (status_is_active(m_downloads[index].status))
-            continue;
-        if (m_downloads[index].created_time < since)
-            continue;
-        if (only_of_session.has_value() && is_private != *only_of_session)
-            continue;
-
-        forget_persisted_download(id);
-        m_active_downloads.remove(id);
-        m_retry_requests.remove(id);
-        m_downloads.remove(index);
-        removed_download_ids.append(id);
-        removed_download_sessions.append(is_private);
+    Vector<u64> ids;
+    for (auto const& download : m_downloads.in_reverse()) {
+        if (download.created_time >= since && (!only_of_session.has_value() || download.is_private == *only_of_session))
+            ids.append(download.id);
     }
 
-    for (size_t i = 0; i < removed_download_ids.size(); ++i)
-        notify_download_removed(removed_download_ids[i], removed_download_sessions[i]);
-
-    return removed_download_ids;
+    for (auto id : ids)
+        remove_inactive_download(id);
 }
 
 void FileDownloader::notify_download_added(Download const& download)
