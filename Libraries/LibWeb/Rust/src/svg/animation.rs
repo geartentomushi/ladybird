@@ -72,6 +72,7 @@ use crate::layout::svg_formatting_context::{
     path_vertices,
 };
 use crate::stage::{MainThread, OnMainThread};
+use crate::svg::conditional_processing::conditional_processing_attributes_evaluate_to_true;
 
 crate::stage::main_thread_ffi_entries!(without_host);
 
@@ -945,6 +946,16 @@ fn update_animation(main_thread: &mut MainThread<'_>, element: NodeRef) {
     }
 
     if !element.is_connected() {
+        return;
+    }
+    // https://svgwg.org/svg2-draft/struct.html#ConditionalProcessing
+    // NB: An animation element whose conditional processing attributes, or those of an ancestor, evaluate to false is
+    //     skipped, so it has no effect.
+    if element.inclusive_ancestors().any(|node| {
+        let class = node.class_id();
+        (class.is_a(NodeClassId::SVGGraphicsElement) || class.is_a(NodeClassId::SVGAnimationElement))
+            && !conditional_processing_attributes_evaluate_to_true(as_element(main_thread, node))
+    }) {
         return;
     }
     let Some(time_container) = time_container(element) else {
