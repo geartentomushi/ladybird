@@ -493,10 +493,15 @@ impl ArenaChange {
         )
     }
 
+    /// Whether the change mints style node identities, which the engine's tree must take in the order the host minted
+    /// them. Arriving text nodes are minted with their contents.
     fn is_mint(&self) -> bool {
         matches!(
             self,
-            Self::Engine(crate::css::style::engine_calls::EngineWrite::MintStyleNodes(_))
+            Self::Engine(
+                crate::css::style::engine_calls::EngineWrite::MintStyleNodes(_)
+                    | crate::css::style::engine_calls::EngineWrite::TextArrivals(_)
+            )
         )
     }
 
@@ -1130,6 +1135,20 @@ mod tests {
         let aside: Vec<_> = queue.set_aside.borrow().iter().map(ArenaChange::is_mint).collect();
         assert_eq!(aside, [false]);
         assert_eq!(is_mint(drained(&queue)), [true]);
+    }
+
+    #[test]
+    fn arriving_texts_stay_queued_in_mint_order_as_writes_are_set_aside() {
+        use crate::css::style::engine_calls::EngineWrite;
+        let arrivals = || ArenaChange::Engine(EngineWrite::TextArrivals(Box::new([])));
+        let queue = ChangeQueue::default();
+        queue.push(arrivals(), |_| {});
+        queue.set_aside();
+        queue.push(arrivals(), |_| {});
+        assert!(queue.set_aside.borrow().is_empty());
+        let drained = queue.drain(|changes| changes.map(|change| change.is_mint()).collect::<Vec<_>>());
+        assert_eq!(drained, [true, true]);
+        assert!(!queue.queue_set_aside());
     }
 
     #[test]
