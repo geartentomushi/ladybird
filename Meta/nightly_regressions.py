@@ -30,6 +30,11 @@ WPT_KNOWN_FLAKY_FILE_TIMEOUTS = {
     "/web-based-payment-handler/untrusted-event.https.html",
     "/webrtc/RTCPeerConnection-explicit-rollback-iceGatheringState.html",
 }
+WPT_KNOWN_FILE_TIMEOUTS = {
+    # Upstream ff166bbf05 skips the load event when window.stop() runs after parsing, as Chrome does (Firefox still
+    # fires it). The page then navigates to about:blank, so the harness never sees the crash test's own load.
+    json.dumps(["", "/html/semantics/document-metadata/the-link-element/link-error-handler-triggers-abort-crash.html"]),
+}
 WPT_KNOWN_SUBTEST_FAILURES = {
     # Upstream 1b1e4481f90 makes clients.get() wait for the client to be execution ready, as the spec says.
     # The test's worker awaits get() before it answers the navigation, so the frame never loads; Chrome fails too.
@@ -532,6 +537,7 @@ def wpt_candidates(
         entry
         for entry in [*regressions("wpt", previous, current), *unchecked, *attempted]
         if not (entry["test"] in WPT_KNOWN_SUBTEST_FAILURES and entry["after"] == "FAIL")
+        and not (entry["test"] in WPT_KNOWN_FILE_TIMEOUTS and entry["after"] == "TIMEOUT")
     ]
     if not seed:
         return candidates, True

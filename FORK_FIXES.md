@@ -91,6 +91,21 @@ Status tags:
 - **Issue**: Separate WebDriver actions commands could be combined into a double click.
 - **Fix**: Do not persist completed click sequences across commands. A pressed button still retains its count until release.
 
+### Fork sync follow-up — Measure transformed children of scroll containers like painting does *(Active)*
+- **Issue**: A transformed child of a scroll container with classic scrollbars got a different scrollable area than painting gave it (`css/motion/offset-path-ray-022.html`).
+- **Why it existed**: Upstream's step 4 overflow code takes the container's border box from its padding box, which includes the scrollbar gutter; painting measures from the content box.
+- **Fix**: Measure the container's border box from its content box in scrollable-overflow too.
+
+### Fork sync follow-up — Skip SVG animations under failed conditional processing *(Active)*
+- **Issue**: An SVG animation inside a group whose `systemLanguage` did not match still changed its target (`svg/animations/conditional-processing-01.html`).
+- **Why it existed**: Upstream's step 4 SVG animation rewrite evaluates conditional processing for rendering, but not before running an animation.
+- **Fix**: Leave an animation element inactive when its own conditional processing attributes, or an ancestor's, evaluate to false.
+
+### Fork sync follow-up — Keep scrolling fieldsets out of subgrids *(Active)*
+- **Issue**: A scrolling fieldset with `grid-template: subgrid` showed scrollbar thumbs for content that fit (`css/css-grid/subgrid/scrollbar-gutter-002.html`).
+- **Why it existed**: Upstream's step 4 lets a fieldset's content box share its parent grid's tracks, but does not count that box's scrollbar gutters in the subgrid's extra margins.
+- **Fix**: A fieldset whose content box scrolls keeps its own tracks, as before step 4.
+
 ---
 
 ## WebCodecs & Video Playback
@@ -1063,6 +1078,7 @@ Status tags:
 - **Issue**: A preserved space could overflow a line under `white-space: break-spaces` even when emergency wrapping was enabled.
 - **Why it existed**: The emergency wrap path only considered non-whitespace text.
 - **Fix**: Allow the line to break before an overflowing preserved space or tab, and count the break for min-content sizing when the wrap mode requires it.
+- **Upstream sync**: Upstream's step 4 code keeps short ASCII words in one piece under `word-break: break-all`, and line fitting then can't break inside them next to a preserved space. The fork splits those words into letters under `white-space: break-spaces`, as before.
 
 ### [PR #71](https://github.com/geartentomushi/ladybird/pull/71) — Paint CSS image masks on SVG graphics *(Active)*
 - **Issue**: A shape or group inside an SVG ignored ordinary CSS image and gradient masks.
