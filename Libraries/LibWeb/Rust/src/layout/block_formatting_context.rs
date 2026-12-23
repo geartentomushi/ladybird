@@ -5796,6 +5796,11 @@ impl<'pass> BlockFormattingContext<'pass> {
         if self.facts(self.run.box_).fieldset_content_wrapper() != Some(child) {
             return None;
         }
+        // NB: The scrollbar gutters of the anonymous content box are not part of the subgrid's extra margins yet, so
+        //     a scrolling fieldset keeps its own tracks, as it did before fieldsets could be subgrids.
+        if self.facts(child).is_scroll_container() {
+            return None;
+        }
         let cells = &self.root_cells;
         let edges = geometry::Sides {
             top: cells.margin_box_top(false) + self.block_offset_of_current_block_container.get().unwrap_or_default(),
