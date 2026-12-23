@@ -3973,6 +3973,15 @@ impl<'pass> GridFormattingContext<'pass> {
         {
             return false;
         }
+        // NB: Like its layout, a scrolling fieldset's track sizing keeps its own tracks, since the scrollbar gutters of
+        //     its anonymous content box are not part of the subgrid's extra margins yet.
+        if self
+            .facts(node)
+            .fieldset_content_wrapper()
+            .is_some_and(|content| self.facts(content).is_scroll_container())
+        {
+            return false;
+        }
         let grid_style = self.grid_style(node);
         self.select_item_grid_axis(
             node,
