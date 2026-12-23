@@ -112,6 +112,7 @@ pub(crate) struct CustomPropertyEntry {
     pub(crate) name: Utf16FlyString,
     pub(crate) value: RetainedStyleValueData,
     pub(crate) important: bool,
+    pub(crate) animation_tainted: bool,
     /// Where the store holding the entry declared it among its own declarations, from one, or none
     /// for a value it took in from the chain above it.
     pub(crate) declared: Option<std::num::NonZeroU32>,
@@ -127,6 +128,17 @@ impl CustomPropertyEntry {
             ..self.clone()
         }
     }
+
+    pub(crate) fn has_same_value(&self, other: &Self) -> bool {
+        self.animation_tainted == other.animation_tainted
+            && crate::css::style_value::retained_style_values_equal(&self.value, &other.value)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ComputedCustomPropertyValue {
+    pub(crate) value: RetainedStyleValueData,
+    pub(crate) animation_tainted: bool,
 }
 
 /// A store's own entries, sorted by the identities of their names, which a lookup binary-searches:
@@ -979,10 +991,9 @@ impl CustomPropertyStore {
     }
 
     fn animation_entry_overrides(&self, name_raw: usize, entry: &CustomPropertyEntry) -> bool {
-        !self
-            .animation_overlay_base
-            .as_ref()
-            .is_some_and(|base| base.value_is_identical(name_raw, entry.value.pointer().cast()))
+        !self.animation_overlay_base.as_ref().is_some_and(|base| {
+            base.value_is_identical(name_raw, entry.value.pointer().cast(), entry.animation_tainted)
+        })
     }
 
     pub(crate) fn animation_overrides(&self, name_raw: usize) -> bool {
@@ -1062,8 +1073,9 @@ impl CustomPropertyStore {
         let Some((entry, _)) = self.get_by_name_with_owner(name) else {
             return Some(0);
         };
-        if let Some(StyleValueData::Unresolved(unresolved)) = entry.value.optional_data()
-            && (unresolved.presence().has_any() || unresolved.facts().is_lone_css_wide_keyword())
+        if entry.animation_tainted
+            || matches!(entry.value.optional_data(), Some(StyleValueData::Unresolved(unresolved))
+                if unresolved.presence().has_any() || unresolved.facts().is_lone_css_wide_keyword())
         {
             return None;
         }
@@ -1183,10 +1195,7 @@ impl CustomPropertyStore {
                 .take_while(|store| !chain(shared_with).any(|shared| std::ptr::eq(*store, shared)))
                 .flat_map(|store| store.own_values.iter())
                 .all(|(name_raw, _)| match (self.get(name_raw), other.get(name_raw)) {
-                    (Some(first), Some(second)) => {
-                        first.important == second.important
-                            && crate::css::style_value::retained_style_values_equal(&first.value, &second.value)
-                    }
+                    (Some(first), Some(second)) => first.important == second.important && first.has_same_value(second),
                     _ => false,
                 })
         };
@@ -1200,13 +1209,15 @@ impl CustomPropertyStore {
             .all(|entry| registry.name_inherits(&entry.name))
     }
 
-    pub(crate) fn value_matches(&self, name_raw: usize, value: &StyleValueData) -> bool {
-        self.get(name_raw).is_some_and(|entry| entry.value.data() == value)
+    pub(crate) fn value_matches(&self, name_raw: usize, value: &ComputedCustomPropertyValue) -> bool {
+        self.get(name_raw).is_some_and(|entry| {
+            entry.animation_tainted == value.animation_tainted && entry.value.data() == value.value.data()
+        })
     }
 
-    pub(crate) fn value_is_identical(&self, name_raw: usize, value: *const c_void) -> bool {
+    pub(crate) fn value_is_identical(&self, name_raw: usize, value: *const c_void, animation_tainted: bool) -> bool {
         self.get(name_raw)
-            .is_some_and(|entry| entry.value.pointer().cast() == value)
+            .is_some_and(|entry| entry.animation_tainted == animation_tainted && entry.value.pointer().cast() == value)
     }
 
     fn child(
@@ -1253,7 +1264,7 @@ impl CustomPropertyStore {
     pub(crate) fn resolved_child(
         &self,
         parent: Option<Arc<CustomPropertyStore>>,
-        values: Vec<(usize, RetainedStyleValueData)>,
+        values: Vec<(usize, ComputedCustomPropertyValue)>,
     ) -> Arc<CustomPropertyStore> {
         let entries = values
             .into_iter()
@@ -1266,8 +1277,9 @@ impl CustomPropertyStore {
                     name_raw,
                     CustomPropertyEntry {
                         name: source.name.clone(),
-                        value,
+                        value: value.value,
                         important: source.important,
+                        animation_tainted: value.animation_tainted,
                         declared: None,
                     },
                 )
@@ -1282,8 +1294,22 @@ impl CustomPropertyStore {
         parent: Option<Arc<CustomPropertyStore>>,
         values: impl Iterator<Item = (usize, bool, *const c_void)>,
     ) -> Arc<CustomPropertyStore> {
+        unsafe {
+            Self::cascaded_child_with_taint(
+                parent,
+                values.map(|(name, important, value)| (name, important, value, false)),
+            )
+        }
+    }
+
+    /// # Safety
+    /// Every name and value pointer must remain live for this call.
+    pub(crate) unsafe fn cascaded_child_with_taint(
+        parent: Option<Arc<CustomPropertyStore>>,
+        values: impl Iterator<Item = (usize, bool, *const c_void, bool)>,
+    ) -> Arc<CustomPropertyStore> {
         let entries = values
-            .map(|(name_raw, important, value)| {
+            .map(|(name_raw, important, value, animation_tainted)| {
                 (
                     name_raw,
                     CustomPropertyEntry {
@@ -1294,6 +1320,7 @@ impl CustomPropertyStore {
                             )
                         },
                         important,
+                        animation_tainted,
                         declared: None,
                     },
                 )
@@ -1401,6 +1428,8 @@ struct ASFResolutionContext<'a> {
     inheritance_store: Option<&'a CustomPropertyStore>,
     attribute_names_are_ascii_case_insensitive: bool,
     contains_attr_tainted_values: bool,
+    contains_animation_tainted_values: bool,
+    rejects_animation_tainted_values: bool,
     /// Whether the substitution under way is inside a function that takes a URL.
     in_url_function: bool,
     /// Whether an attr-tainted value was substituted into a URL, or substituted one.
@@ -1421,7 +1450,7 @@ struct ASFResolutionContext<'a> {
     custom_property_finalization: CustomPropertyFinalization<'a>,
     registered_value_reads: Option<&'a mut RegisteredValueReads>,
     element_store: Option<&'a CustomPropertyStore>,
-    element_values: Option<&'a mut FastMap<usize, RetainedStyleValueData>>,
+    element_values: Option<&'a mut FastMap<usize, ComputedCustomPropertyValue>>,
     substitution_limit_hits: u64,
     function_local_scopes: Vec<FunctionLocalScope<'a>>,
     token_cache: Option<&'a mut CustomPropertyTokenCache>,
@@ -1680,7 +1709,7 @@ fn compute_element_custom_property(
     name: &Utf16FlyString,
     context: &mut ASFResolutionContext,
     recursion_depth: u32,
-) -> Result<RetainedStyleValueData, ()> {
+) -> Result<ComputedCustomPropertyValue, ()> {
     let name_raw = name.raw_identity();
 
     if let Some(cached) = context.element_values.as_deref().ok_or(())?.get(&name_raw) {
@@ -1693,6 +1722,7 @@ fn compute_element_custom_property(
     CUSTOM_PROPERTY_COMPUTATIONS.with(|count| count.set(count.get() + 1));
 
     let entry = &store.own_values[&name_raw];
+    let mut animation_tainted = entry.animation_tainted;
     let substituted = match entry.value.data() {
         StyleValueData::Unresolved(unresolved_payload) if unresolved_payload.presence().has_any() => {
             Some(unresolved_payload)
@@ -1723,6 +1753,8 @@ fn compute_element_custom_property(
         };
 
         let mut property_context = ASFResolutionContext {
+            contains_animation_tainted_values: false,
+            rejects_animation_tainted_values: false,
             guarded_contexts,
             contains_attr_tainted_values: tainted,
             in_url_function: false,
@@ -1753,6 +1785,7 @@ fn compute_element_custom_property(
         );
 
         context.substitution_limit_hits = property_context.substitution_limit_hits;
+        animation_tainted |= property_context.contains_animation_tainted_values;
 
         match result {
             TokenResolution::Resolved(components) => CustomPropertyValueToFinalize::SubstitutedComponents {
@@ -1769,6 +1802,16 @@ fn compute_element_custom_property(
         CustomPropertyValueToFinalize::StyleValue(entry.value.clone())
     };
 
+    let inherits_value = match value.to_css_wide_keyword() {
+        Some(crate::css::style_compute::keyword::INHERIT) => true,
+        Some(
+            crate::css::style_compute::keyword::UNSET
+            | crate::css::style_compute::keyword::REVERT
+            | crate::css::style_compute::keyword::REVERT_LAYER
+            | crate::css::style_compute::keyword::REVERT_RULE,
+        ) => registry.name_inherits(name),
+        _ => false,
+    };
     let finalized_value = finalize_element_custom_property(
         registry,
         context.inheritance_store,
@@ -1778,6 +1821,13 @@ fn compute_element_custom_property(
         name,
         value,
     );
+    if inherits_value && let Some(inherited) = context.inheritance_store.and_then(|store| store.get(name_raw)) {
+        animation_tainted |= inherited.animation_tainted;
+    }
+    let finalized_value = ComputedCustomPropertyValue {
+        value: finalized_value,
+        animation_tainted,
+    };
 
     if context.substitution_limit_hits == limit_hits_before_computation {
         context
@@ -1796,7 +1846,7 @@ pub(crate) fn resolve_element_custom_properties(
     environment: &mut VarResolutionEnvironment<'_>,
     style_query_dependencies: Option<&mut Option<Box<StyleQueryDependencies>>>,
     finalization: CustomPropertyFinalization,
-) -> (Vec<RetainedStyleValueData>, RegisteredValueReads) {
+) -> (Vec<ComputedCustomPropertyValue>, RegisteredValueReads) {
     let store = inputs.store.expect("declared custom properties have an element store");
 
     let mut reads = RegisteredValueReads::default();
@@ -1832,17 +1882,20 @@ pub(crate) fn resolve_element_custom_properties(
             let name = &store.own_values[&name_raw].name;
             match compute_element_custom_property(store, registry, name, &mut context, 0) {
                 Ok(value) => value,
-                Err(()) => finalize_element_custom_property(
-                    registry,
-                    inputs.inheritance_store,
-                    &finalization,
-                    context.registered_value_reads.as_deref_mut().unwrap(),
-                    name_raw,
-                    name,
-                    CustomPropertyValueToFinalize::StyleValue(RetainedStyleValueData::from_owned(
-                        StyleValueData::GuaranteedInvalid,
-                    )),
-                ),
+                Err(()) => ComputedCustomPropertyValue {
+                    value: finalize_element_custom_property(
+                        registry,
+                        inputs.inheritance_store,
+                        &finalization,
+                        context.registered_value_reads.as_deref_mut().unwrap(),
+                        name_raw,
+                        name,
+                        CustomPropertyValueToFinalize::StyleValue(RetainedStyleValueData::from_owned(
+                            StyleValueData::GuaranteedInvalid,
+                        )),
+                    ),
+                    animation_tainted: false,
+                },
             }
         })
         .collect();
@@ -2150,10 +2203,14 @@ fn resolve_custom_property_with_lookup(
         );
 
         return match computed_value {
-            Ok(value) => computed_property_tokens(&value, context),
+            Ok(value) => {
+                context.contains_animation_tainted_values |= value.animation_tainted;
+                computed_property_tokens(&value.value, context)
+            }
             Err(()) => TokenResolution::NotHandled,
         };
     }
+    context.contains_animation_tainted_values |= entry.animation_tainted;
     let data = entry.value.data();
     if matches!(data, StyleValueData::GuaranteedInvalid) {
         return TokenResolution::Invalid;
@@ -2260,7 +2317,18 @@ fn replace_var_function(
         return TokenResolution::NotHandled;
     };
     if let Some(name) = name {
-        match resolve_custom_property(store, registry, &name, context, recursion_depth) {
+        let previous_taint = std::mem::take(&mut context.contains_animation_tainted_values);
+        let result = resolve_custom_property(store, registry, &name, context, recursion_depth);
+        // 3. If the referenced custom property is animation-tainted and this var() is used in a
+        //    property that is not animatable, set result to the guaranteed-invalid value.
+        let result = if context.contains_animation_tainted_values && context.rejects_animation_tainted_values {
+            context.contains_animation_tainted_values = previous_taint;
+            TokenResolution::Invalid
+        } else {
+            context.contains_animation_tainted_values |= previous_taint;
+            result
+        };
+        match result {
             TokenResolution::Cyclic if comma.is_none() => return TokenResolution::Cyclic,
             TokenResolution::Invalid | TokenResolution::Cyclic => {}
             result => return result,
@@ -4069,6 +4137,18 @@ pub(crate) fn custom_properties_a_substitution_reads(
     reads
 }
 
+fn rejects_animation_tainted_values(property: u16) -> bool {
+    use crate::css::property_metadata as metadata;
+    if metadata::property_is_shorthand(property) {
+        return metadata::expanded_longhands_for_shorthand(property)
+            .iter()
+            .copied()
+            .all(rejects_animation_tainted_values);
+    }
+    (metadata::FIRST_LONGHAND_PROPERTY_ID..=metadata::LAST_LONGHAND_PROPERTY_ID).contains(&property)
+        && metadata::property_animation_type(property) == crate::css::animation::ANIMATION_TYPE_NONE
+}
+
 pub(crate) fn resolve_vars(
     inputs: &VarResolutionInputs,
     property_id: u16,
@@ -4106,6 +4186,7 @@ pub(crate) fn resolve_vars(
         inheritance_store,
         attribute_names_are_ascii_case_insensitive,
         contains_attr_tainted_values: false,
+        rejects_animation_tainted_values: rejects_animation_tainted_values(property_id),
         custom_functions: Some(custom_functions),
         parse_context,
         media_environment,
@@ -4228,6 +4309,7 @@ mod tests {
                     name: name.clone(),
                     value: RetainedStyleValueData::from_owned(StyleValueData::Number { value }),
                     important: false,
+                    animation_tainted: false,
                     declared: None,
                 };
                 (name.raw_identity(), entry)
@@ -4307,6 +4389,7 @@ mod tests {
                     name,
                     value: RetainedStyleValueData::from_owned(StyleValueData::Number { value: 1.0 }),
                     important: false,
+                    animation_tainted: false,
                     declared: None,
                 },
             )],
@@ -4318,6 +4401,56 @@ mod tests {
 
     fn utf16(value: &str) -> Vec<u16> {
         value.encode_utf16().collect()
+    }
+
+    #[test]
+    fn animation_taint_uses_the_var_fallback_only_in_non_animatable_properties() {
+        use crate::css::property_metadata::property_id as prop;
+
+        let registry = CustomPropertyRegistry::empty();
+        let random_index = RandomFunctionIndex::default();
+        let parse_context = registry.parse_context(&random_index);
+        let base = build_custom_property_store(&parse_context, &[("--source", "foo")]);
+        let animated = Arc::new(CustomPropertyStore::animation_overlay(
+            base.own_values
+                .iter()
+                .map(|(name, entry)| {
+                    (
+                        name,
+                        CustomPropertyEntry {
+                            animation_tainted: true,
+                            ..entry.clone()
+                        },
+                    )
+                })
+                .collect::<Vec<_>>()
+                .into_iter(),
+            Some(base.clone()),
+        ));
+        assert!(!CustomPropertyStore::hold_the_same_values(&base, &animated));
+
+        let arguments = parse_substitution_values(b"--source, fallback".as_slice()).unwrap();
+        for (store, property, expected) in [
+            (&base, prop::ANIMATION_NAME, "foo"),
+            (&animated, prop::ANIMATION_NAME, "fallback"),
+            (&animated, prop::ANIMATION, "fallback"),
+            (&animated, prop::TRANSITION, "fallback"),
+            (&animated, prop::LEFT, "foo"),
+        ] {
+            let mut context = ASFResolutionContext {
+                rejects_animation_tainted_values: rejects_animation_tainted_values(property),
+                ..Default::default()
+            };
+            let TokenResolution::Resolved(tokens) =
+                replace_var_function(Some(store), Some(&registry), &arguments, &mut context, 0)
+            else {
+                panic!("expected a substituted identifier");
+            };
+            assert!(
+                tokens[0].ident() == Some(utf16(expected).as_slice()),
+                "{property}: expected {expected}"
+            );
+        }
     }
 
     #[test]
@@ -4334,6 +4467,7 @@ mod tests {
                         name: name.clone(),
                         value: RetainedStyleValueData::from_owned(value),
                         important: false,
+                        animation_tainted: false,
                         declared: None,
                     },
                 )],
@@ -4742,6 +4876,7 @@ mod tests {
                         name,
                         value: RetainedStyleValueData::from_arc(value),
                         important: false,
+                        animation_tainted: false,
                         declared: None,
                     },
                 )
@@ -4790,7 +4925,7 @@ mod tests {
             .iter()
             .map(|value| {
                 String::from_utf16(&crate::css::serialize::serialize_resolved_style_value_to_utf16(
-                    value.data(),
+                    value.value.data(),
                 ))
                 .unwrap()
                 .trim()
@@ -4914,10 +5049,11 @@ pub(crate) unsafe fn retain_custom_property_registry(registry: *const c_void) ->
 /// Creates one Rust store node. Each entry transfers a leaked fly-string reference and a
 /// strong style value data handle. The structural and inheritance parents are other Arc raw
 /// pointers; they can differ when the C++ store has compacted its structural chain.
+/// A declaration source preserves taint when the caller copies computed declarations.
 ///
 /// # Safety
-/// `entries` must point at `entry_count` valid entries. Both parent pointers must be null or
-/// pointers returned by this function that remain live for this call.
+/// `entries` must point at `entry_count` valid entries. The parent and declaration source
+/// pointers must be null or point to live stores.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_custom_property_store_create(
     entries: *const FfiCustomPropertyStoreEntry,
@@ -4925,6 +5061,7 @@ pub unsafe extern "C" fn rust_custom_property_store_create(
     declared_count: usize,
     parent: *const c_void,
     inheritance_parent: *const c_void,
+    declaration_source: *const c_void,
 ) -> *const c_void {
     let entries = if entry_count == 0 {
         &[]
@@ -4946,21 +5083,28 @@ pub unsafe extern "C" fn rust_custom_property_store_create(
         unsafe { Arc::increment_strong_count(inheritance_parent) };
         Some(unsafe { Arc::from_raw(inheritance_parent) })
     };
-    let entry_of = |entry: &FfiCustomPropertyStoreEntry| {
+    let declaration_source = unsafe { declaration_source.cast::<CustomPropertyStore>().as_ref() };
+    let entry_of = |entry: &FfiCustomPropertyStoreEntry, source: Option<&CustomPropertyStore>| {
         (
             entry.name_raw,
             CustomPropertyEntry {
                 name: unsafe { Utf16FlyString::from_raw_owned(entry.name_raw) },
                 value: unsafe { RetainedStyleValueData::from_retained_pointer(entry.data.cast()) },
                 important: entry.important,
+                animation_tainted: source
+                    .and_then(|source| source.get(entry.name_raw))
+                    .is_some_and(|entry| entry.animation_tainted),
                 declared: None,
             },
         )
     };
     let (declared, taken_in) = entries.split_at(declared_count);
     let mut own_values = CustomPropertyEntriesBuilder::default();
-    own_values.declare(declared.iter().map(entry_of));
-    for (name_raw, entry) in taken_in.iter().map(entry_of) {
+    own_values.declare(declared.iter().map(|entry| entry_of(entry, declaration_source)));
+    for (name_raw, entry) in taken_in
+        .iter()
+        .map(|entry| entry_of(entry, inheritance_parent.as_deref()))
+    {
         own_values.insert(name_raw, entry);
     }
     Arc::into_raw(Arc::new(CustomPropertyStore {
@@ -4973,24 +5117,16 @@ pub unsafe extern "C" fn rust_custom_property_store_create(
     .cast()
 }
 
-/// Creates a store holding an element's animated custom property values on top of the element's
-/// own environment store. Transfers one strong reference per entry value and returns one strong
-/// store reference.
+/// Rebase the sampled values on the environment the element now holds beneath its animations,
+/// preserving the properties' animation taint. Returns one strong store reference.
 ///
 /// # Safety
-/// `entries` must point to `entry_count` valid entries whose `data` pointers are retained
-/// style value references. `base` must be null or a live store reference.
+/// `base` must be null or a live store reference.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_custom_property_store_create_animation_overlay(
-    entries: *const FfiCustomPropertyStoreEntry,
-    entry_count: usize,
+pub unsafe extern "C" fn rust_custom_property_store_animation_overlay_over(
+    overlay: ArcRef<'_, CustomPropertyStore>,
     base: *const c_void,
 ) -> *const c_void {
-    let entries = if entry_count == 0 {
-        &[]
-    } else {
-        unsafe { ak::slice_from_raw_parts(entries, entry_count) }
-    };
     let base = (!base.is_null()).then(|| {
         let base = base.cast::<CustomPropertyStore>();
         // SAFETY: Guaranteed by the caller.
@@ -4999,18 +5135,7 @@ pub unsafe extern "C" fn rust_custom_property_store_create_animation_overlay(
             Arc::from_raw(base)
         }
     });
-    let animated = entries.iter().map(|entry| {
-        (
-            entry.name_raw,
-            CustomPropertyEntry {
-                name: unsafe { Utf16FlyString::from_raw_owned(entry.name_raw) },
-                value: unsafe { RetainedStyleValueData::from_retained_pointer(entry.data.cast()) },
-                important: entry.important,
-                declared: None,
-            },
-        )
-    });
-    Arc::into_raw(Arc::new(CustomPropertyStore::animation_overlay(animated, base))).cast()
+    Arc::into_raw(overlay.to_arc().animation_overlay_over(base.as_ref())).cast()
 }
 
 /// Releases one store reference returned by `rust_custom_property_store_create`.

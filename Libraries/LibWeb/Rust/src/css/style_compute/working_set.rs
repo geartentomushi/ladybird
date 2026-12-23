@@ -5,7 +5,7 @@
  */
 
 use super::*;
-use crate::css::custom_properties::{CustomPropertyEntry, CustomPropertyStore};
+use crate::css::custom_properties::{ComputedCustomPropertyValue, CustomPropertyEntry, CustomPropertyStore};
 use crate::css::ffi_support::OwnedBox;
 use crate::css::retained_fly_string::RetainedUtf16FlyString;
 use crate::css::style::bridge::FfiStyleRecordView;
@@ -39,7 +39,7 @@ pub struct AnimationWorkingSet {
     overlay: Option<(u64, AnimatedOverlay)>,
     display_before_box_type_transformation: u32,
     had_post_compute_adjusted_property: bool,
-    animated_custom_properties: Vec<(RetainedUtf16FlyString, RetainedStyleValueData)>,
+    animated_custom_properties: Vec<(RetainedUtf16FlyString, ComputedCustomPropertyValue)>,
     custom_properties_trigger_restyle: bool,
 }
 
@@ -132,7 +132,7 @@ impl AnimationSampleHost for AnimationWorkingSet {
             .1
     }
 
-    fn set_animated_custom_properties(&mut self, values: Vec<(RetainedUtf16FlyString, RetainedStyleValueData)>) {
+    fn set_animated_custom_properties(&mut self, values: Vec<(RetainedUtf16FlyString, ComputedCustomPropertyValue)>) {
         for (name, value) in values {
             match self
                 .animated_custom_properties
@@ -234,7 +234,7 @@ pub extern "C" fn rust_animation_working_set_animated_custom_property(
         .animated_custom_properties
         .iter()
         .find(|(name, _)| name.raw() == name_raw)
-        .map_or(std::ptr::null(), |(_, value)| value.pointer())
+        .map_or(std::ptr::null(), |(_, value)| value.value.pointer())
 }
 
 /// A store of the custom properties the working set's effects composed, as an animation overlay over `base`, with one
@@ -253,9 +253,11 @@ pub unsafe extern "C" fn rust_animation_working_set_custom_property_overlay(
     if let Some(held) = unsafe { held.as_ref() }
         && held.declared_count() == animated.len()
         && animated.iter().all(|(name, value)| {
-            held.own_values
-                .get(&name.raw())
-                .is_some_and(|entry| entry.declared.is_some() && entry.value.data() == value.data())
+            held.own_values.get(&name.raw()).is_some_and(|entry| {
+                entry.declared.is_some()
+                    && entry.animation_tainted == value.animation_tainted
+                    && entry.value.data() == value.value.data()
+            })
         })
     {
         return std::ptr::null();
@@ -271,8 +273,9 @@ pub unsafe extern "C" fn rust_animation_working_set_custom_property_overlay(
             CustomPropertyEntry {
                 // SAFETY: The working set holds the name.
                 name: unsafe { ak::Utf16FlyString::from_raw_borrowed(name.raw()) },
-                value: value.clone(),
+                value: value.value.clone(),
                 important: false,
+                animation_tainted: value.animation_tainted,
                 declared: None,
             },
         )

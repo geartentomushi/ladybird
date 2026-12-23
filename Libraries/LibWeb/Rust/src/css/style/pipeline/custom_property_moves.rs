@@ -67,7 +67,7 @@ fn value_moved(name: usize, old: Option<&Arc<CustomPropertyStore>>, new: Option<
         new.and_then(|store| store.get(name)),
     ) {
         (None, None) => false,
-        (Some(old), Some(new)) => !crate::css::style_value::retained_style_values_equal(&old.value, &new.value),
+        (Some(old), Some(new)) => !old.has_same_value(new),
         _ => true,
     }
 }

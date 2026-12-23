@@ -21,9 +21,9 @@ use crate::css::cascaded_properties::{
     CascadeResolutionContext, parse_substituted_value, resolve_declared_custom_properties,
 };
 use crate::css::custom_properties::{
-    CustomFunctionRegistry, CustomFunctionVisibility, CustomPropertyFinalization, CustomPropertyStore,
-    NativeVarResolution, PreparedCustomFunction, SubstitutionAttribute, SubstitutionFunctionVisibility,
-    VarResolutionInputs, prepare_var_resolution_environment,
+    ComputedCustomPropertyValue, CustomFunctionRegistry, CustomFunctionVisibility, CustomPropertyFinalization,
+    CustomPropertyStore, NativeVarResolution, PreparedCustomFunction, SubstitutionAttribute,
+    SubstitutionFunctionVisibility, VarResolutionInputs, prepare_var_resolution_environment,
 };
 use crate::css::rule::CompiledFunction;
 use crate::css::style_value::{RetainedStyleValueData, StyleValueData, custom_property_references};
@@ -1002,7 +1002,7 @@ impl RetainedState {
     ) -> Result<
         Vec<(
             crate::css::retained_fly_string::RetainedUtf16FlyString,
-            RetainedStyleValueData,
+            ComputedCustomPropertyValue,
         )>,
         (),
     > {
@@ -1086,16 +1086,16 @@ impl RetainedState {
         // The readers resolve as declared, over the element's environment, beside the animated values.
         let values = readers
             .iter()
-            .map(|(name, declared, value, _)| (name.raw(), declared.important(), value.pointer().cast()))
+            .map(|(name, declared, value, _)| (name.raw(), declared.important(), value.pointer().cast(), false))
             .chain(
                 animated
                     .iter()
-                    .map(|(name, value)| (name.raw(), false, value.pointer().cast())),
+                    .map(|(name, value)| (name.raw(), false, value.pointer().cast(), true)),
             );
         // SAFETY: The base store is live for the sample, and the values are live for the call.
         let base = unsafe { retained_store(base) };
         // SAFETY: The values are live for the call.
-        let cascaded_store = unsafe { CustomPropertyStore::cascaded_child(base.clone(), values) };
+        let cascaded_store = unsafe { CustomPropertyStore::cascaded_child_with_taint(base.clone(), values) };
         let registry = self.document_style_computation_inputs.custom_property_registry();
         let random_function_index = crate::css::parser::value_parser::RandomFunctionIndex::default();
         let mut parse_context = registry.parse_context(&random_function_index);
@@ -1150,11 +1150,14 @@ impl RetainedState {
                 if !resolved.declares(name_raw) {
                     return None;
                 }
-                let value = resolved.own_values.get(&name_raw)?.value.clone();
+                let entry = resolved.own_values.get(&name_raw)?;
                 // SAFETY: The name is live while the engine notes it.
                 Some((
                     unsafe { crate::css::retained_fly_string::RetainedUtf16FlyString::from_borrowed_raw(name_raw) },
-                    value,
+                    ComputedCustomPropertyValue {
+                        value: entry.value.clone(),
+                        animation_tainted: entry.animation_tainted,
+                    },
                 ))
             })
             .collect();

@@ -250,7 +250,9 @@ impl CustomPropertyEnvironments {
         let identity = self.mint(store, parent);
         if let Some(inheritable) = inheritable {
             let parent_holds_every_value = inheritable.own_values.iter().all(|(name, entry)| {
-                parent_store.is_some_and(|parent| parent.value_is_identical(name, entry.value.pointer().cast()))
+                parent_store.is_some_and(|parent| {
+                    parent.value_is_identical(name, entry.value.pointer().cast(), entry.animation_tainted)
+                })
             });
             let inheritable = if parent_holds_every_value {
                 parent

@@ -516,7 +516,7 @@ impl RetainedState {
         pseudo: Option<u8>,
         moved: &[(
             crate::css::retained_fly_string::RetainedUtf16FlyString,
-            RetainedStyleValueData,
+            crate::css::custom_properties::ComputedCustomPropertyValue,
         )],
         has_non_custom_property_animation: bool,
         uncached_interval_values_may_need_substitution: bool,

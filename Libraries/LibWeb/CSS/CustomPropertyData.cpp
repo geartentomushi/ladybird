@@ -32,7 +32,7 @@ static NonnullRefPtr<CustomPropertyData> adopt_store(void const* rust_store)
     return adopt_ref(*const_cast<CustomPropertyData*>(static_cast<CustomPropertyData const*>(rust_store)));
 }
 
-static void const* create_store(OrderedHashMap<Utf16FlyString, StyleProperty> const& own_values, size_t declared_count, CustomPropertyData const* parent, CustomPropertyData const* inheritance_parent)
+static void const* create_store(OrderedHashMap<Utf16FlyString, StyleProperty> const& own_values, size_t declared_count, CustomPropertyData const* parent, CustomPropertyData const* inheritance_parent, void const* declaration_source)
 {
     Vector<ComputedValuesFFI::FfiCustomPropertyStoreEntry> entries;
     entries.ensure_capacity(own_values.size());
@@ -45,7 +45,7 @@ static void const* create_store(OrderedHashMap<Utf16FlyString, StyleProperty> co
     }
     return ComputedValuesFFI::rust_custom_property_store_create(
         entries.data(), entries.size(), declared_count, parent ? parent->rust_store() : nullptr,
-        inheritance_parent ? inheritance_parent->rust_store() : nullptr);
+        inheritance_parent ? inheritance_parent->rust_store() : nullptr, declaration_source);
 }
 
 NonnullRefPtr<CustomPropertyData const> CustomPropertyData::of_store(void const* rust_store)
@@ -84,7 +84,8 @@ RefPtr<CustomPropertyData const> CustomPropertyData::parent() const
 NonnullRefPtr<CustomPropertyData> CustomPropertyData::create(
     OrderedHashMap<Utf16FlyString, StyleProperty> own_values,
     RefPtr<CustomPropertyData const> parent,
-    void const* prebuilt_rust_store)
+    void const* prebuilt_rust_store,
+    void const* declaration_source)
 {
     // NB: A store the style engine built holds its values already, and lies over its own chain, which compacts itself.
     if (prebuilt_rust_store)
@@ -92,7 +93,7 @@ NonnullRefPtr<CustomPropertyData> CustomPropertyData::create(
 
     auto declared_count = own_values.size();
     if (!parent)
-        return adopt_store(create_store(own_values, declared_count, nullptr, nullptr));
+        return adopt_store(create_store(own_values, declared_count, nullptr, nullptr, declaration_source));
 
     auto const& inheritance_parent = parent;
 
@@ -101,7 +102,7 @@ NonnullRefPtr<CustomPropertyData> CustomPropertyData::create(
         parent->for_each_property([&](Utf16FlyString const& name, StyleProperty const& property) {
             own_values.ensure(name, [&] { return property; });
         });
-        return adopt_store(create_store(own_values, declared_count, nullptr, inheritance_parent));
+        return adopt_store(create_store(own_values, declared_count, nullptr, inheritance_parent, declaration_source));
     }
 
     // If parent has few own values, absorb them to shorten the chain.
@@ -110,27 +111,16 @@ NonnullRefPtr<CustomPropertyData> CustomPropertyData::create(
             own_values.ensure(name, [&] { return property; });
         });
         auto grandparent = parent->parent();
-        return adopt_store(create_store(own_values, declared_count, grandparent, inheritance_parent));
+        return adopt_store(create_store(own_values, declared_count, grandparent, inheritance_parent, declaration_source));
     }
 
-    return adopt_store(create_store(own_values, declared_count, parent, inheritance_parent));
+    return adopt_store(create_store(own_values, declared_count, parent, inheritance_parent, declaration_source));
 }
 
-NonnullRefPtr<CustomPropertyData> CustomPropertyData::create_animation_overlay(
-    OrderedHashMap<Utf16FlyString, StyleProperty> animated_values,
-    RefPtr<CustomPropertyData const> base)
+NonnullRefPtr<CustomPropertyData> CustomPropertyData::animation_overlay_over(RefPtr<CustomPropertyData const> const& base) const
 {
-    Vector<ComputedValuesFFI::FfiCustomPropertyStoreEntry> entries;
-    entries.ensure_capacity(animated_values.size());
-    for (auto const& [name, property] : animated_values) {
-        entries.unchecked_append({
-            .name_raw = name.to_raw_leaked(),
-            .important = property.important == Important::Yes,
-            .data = StyleValueFFI::rust_style_value_retain(property.value->rust_style_value_data()),
-        });
-    }
-    return adopt_store(ComputedValuesFFI::rust_custom_property_store_create_animation_overlay(
-        entries.data(), entries.size(), base ? base->rust_store() : nullptr));
+    return adopt_store(ComputedValuesFFI::rust_custom_property_store_animation_overlay_over(
+        rust_store(), base ? base->rust_store() : nullptr));
 }
 
 static StyleProperty property_of_store_value(bool important, void const* data)
@@ -161,11 +151,6 @@ Optional<StyleProperty> CustomPropertyData::get(Utf16FlyString const& name) cons
 void CustomPropertyData::for_each_own_value(StoreValueCallback const& callback) const
 {
     ComputedValuesFFI::rust_custom_property_store_for_each_own_value(rust_store(), const_cast<StoreValueCallback*>(&callback), call_with_store_value);
-}
-
-void CustomPropertyData::for_each_declared_value(StoreValueCallback const& callback) const
-{
-    ComputedValuesFFI::rust_custom_property_store_for_each_own_entry(rust_store(), const_cast<StoreValueCallback*>(&callback), call_with_store_value);
 }
 
 size_t CustomPropertyData::declared_count() const
@@ -200,7 +185,7 @@ RefPtr<CustomPropertyData const> CustomPropertyData::inheritable_impl(RefPtr<Cus
     if (inheritable_own_values.size() == own_value_count && inheritable_parent.ptr() == parent().ptr())
         return this;
 
-    return CustomPropertyData::create(move(inheritable_own_values), move(inheritable_parent));
+    return CustomPropertyData::create(move(inheritable_own_values), move(inheritable_parent), nullptr, rust_store());
 }
 
 RefPtr<CustomPropertyData const> CustomPropertyData::inheritable(Layout::BegunRead const& read, DOM::Document const& document) const

@@ -1106,8 +1106,9 @@ RefPtr<CustomPropertyData const> StyleComputer::engine_custom_property_declarati
     if (!store)
         return {};
     auto own_values = own_values_of_custom_property_store(store);
+    auto data = CustomPropertyData::create(move(own_values), inherited, nullptr, store);
     ComputedValuesFFI::rust_custom_property_store_destroy(store);
-    return CustomPropertyData::create(move(own_values), inherited);
+    return data;
 }
 
 RefPtr<CustomPropertyData const> StyleComputer::engine_custom_property_environment(Layout::BegunRead const& read, u64 identity, RefPtr<CustomPropertyData const> const& inherited) const

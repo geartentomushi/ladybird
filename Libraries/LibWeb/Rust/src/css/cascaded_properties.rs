@@ -434,9 +434,7 @@ pub(crate) fn resolve_declared_custom_properties(
     let resolved_values: Vec<_> = names
         .iter()
         .zip(outputs)
-        .filter(|(name_raw, value)| {
-            !resolved_parent.is_some_and(|parent| parent.value_matches(**name_raw, value.data()))
-        })
+        .filter(|(name_raw, value)| !resolved_parent.is_some_and(|parent| parent.value_matches(**name_raw, value)))
         .map(|(name_raw, value)| (*name_raw, value))
         .collect();
     let rust_store = if resolved_values.is_empty() && reuse_resolved_parent_if_empty {

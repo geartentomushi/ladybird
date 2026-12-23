@@ -1270,6 +1270,11 @@ Status tags:
 
 ## CSSOM & Style Performance
 
+### Respect animation taint when substituting CSS custom properties *(Active; PR pending)*
+- **Issue**: An animated custom property could set `animation-name` instead of using the `var()` fallback or the property's initial value.
+- **Why it existed**: Custom-property substitution did not distinguish values sampled from animations from ordinary declarations.
+- **Fix**: Carry animation taint through inheritance and derived custom properties, and reject tainted `var()` values in non-animatable properties.
+
 ### [PR #314](https://github.com/geartentomushi/ladybird/pull/314) — Restrict styles and animations on list markers *(Active)*
 - **Issue**: List markers could pick up unsupported settings, such as positioning and list-style changes, both from style rules and from animations.
 - **Why it existed**: The style engine had no list of applicable properties for `::marker`.

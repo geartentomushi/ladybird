@@ -7064,7 +7064,13 @@ pub(crate) trait AnimationSampleHost {
     fn overlay_for_mutation(&mut self) -> &mut AnimatedOverlay;
 
     /// Holds the custom properties the sample composed as the working set's.
-    fn set_animated_custom_properties(&mut self, values: Vec<(RetainedUtf16FlyString, RetainedStyleValueData)>);
+    fn set_animated_custom_properties(
+        &mut self,
+        values: Vec<(
+            RetainedUtf16FlyString,
+            crate::css::custom_properties::ComputedCustomPropertyValue,
+        )>,
+    );
 }
 
 impl FfiHostAnimationSample {
@@ -7980,6 +7986,18 @@ fn finish_animation_sample(
         );
         // Failed resolution keeps the default full restyle. On success, only consumers not
         // updated by this sample can require one.
+        let mut retained: Vec<_> = retained
+            .into_iter()
+            .map(|(name, value)| {
+                (
+                    name,
+                    crate::css::custom_properties::ComputedCustomPropertyValue {
+                        value,
+                        animation_tainted: true,
+                    },
+                )
+            })
+            .collect();
         if let Ok(readers) = readers {
             retained.extend(readers);
 
@@ -8069,7 +8087,13 @@ impl AnimationSampleHost for EngineSampleHost<'_> {
         self.0
     }
 
-    fn set_animated_custom_properties(&mut self, values: Vec<(RetainedUtf16FlyString, RetainedStyleValueData)>) {
+    fn set_animated_custom_properties(
+        &mut self,
+        values: Vec<(
+            RetainedUtf16FlyString,
+            crate::css::custom_properties::ComputedCustomPropertyValue,
+        )>,
+    ) {
         debug_assert!(
             values.is_empty(),
             "a sample without the host animates no custom property"
