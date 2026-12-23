@@ -2177,9 +2177,12 @@ impl<'pass> InlineContentPreparer<'pass> {
         // Keep short words together even when each letter could stand alone. With word-break: break-all this
         // lets line fitting append a fitting word in one go. Keep the length bounded since fitting a word that
         // does break can require shaping every prefix in turn.
+        // NB: Under break-spaces, line fitting can't yet break inside such a word next to a preserved space, so keep
+        //     each letter on its own there.
         let split_into_chunks = has_soft_wraps
             && !shape.requires_context_for_breaks()
             && !(shaped_length <= 16
+                && text_context.style.white_space_collapse() != white_space_collapse::BREAK_SPACES
                 && self.is_unidirectional_left_to_right
                 && text_context.writing_mode == writing_mode::HORIZONTAL_TB
                 && text_context.letter_spacing == 0.0
