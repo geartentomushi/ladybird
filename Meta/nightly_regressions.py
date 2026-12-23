@@ -36,6 +36,30 @@ WPT_KNOWN_FILE_TIMEOUTS = {
     json.dumps(["", "/html/semantics/document-metadata/the-link-element/link-error-handler-triggers-abort-crash.html"]),
 }
 WPT_KNOWN_SUBTEST_FAILURES = {
+    # Upstream now supports ident() and random-item(), which exposes a fork master bug: animation-tainted custom
+    # properties are not ignored by animation properties (animation-name: var(--animated) also uses the value, unlike
+    # Chrome). Master's old pass was vacuous: it parsed neither function, so animation-name fell back to none.
+    json.dumps(
+        [
+            "",
+            "/css/css-values/ident-function-taint-animation.html",
+            "ident() preserves animation taint so animation-name uses its fallback",
+        ]
+    ),
+    json.dumps(
+        [
+            "",
+            "/css/css-values/random-item-taint-animation.html",
+            "animation taint from the selected item makes animation-name use its fallback",
+        ]
+    ),
+    json.dumps(
+        [
+            "",
+            "/css/css-values/random-item-taint-animation.html",
+            "animation taint from the <random-key> makes animation-name use its fallback",
+        ]
+    ),
     # Upstream 1b1e4481f90 makes clients.get() wait for the client to be execution ready, as the spec says.
     # The test's worker awaits get() before it answers the navigation, so the frame never loads; Chrome fails too.
     # The old pass was vacuous: no message ever arrived, so messageData stayed undefined.
