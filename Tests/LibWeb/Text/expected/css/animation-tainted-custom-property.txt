@@ -5,3 +5,4 @@ shadow: foo, foo
 same: foo, supply-values, fallback
 transition: opacity
 animatable property: 12px
+invalid registered declaration: foo, fallback

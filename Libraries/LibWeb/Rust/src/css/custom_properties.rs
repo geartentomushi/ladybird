@@ -772,21 +772,29 @@ impl CustomPropertyRegistry {
         name: &Utf16FlyString,
         value: CustomPropertyValueToFinalize<'_>,
         finalization: &CustomPropertyFinalization<'_>,
-    ) -> Result<(RetainedStyleValueData, RegisteredValueReads), RetainedStyleValueData> {
+    ) -> Result<(ComputedCustomPropertyValue, RegisteredValueReads), ComputedCustomPropertyValue> {
         use crate::css::style_compute::keyword;
         let registration = self.registrations.get(name);
         let initial = || {
-            registration.map_or_else(
+            let value = registration.map_or_else(
                 || RetainedStyleValueData::from_owned(StyleValueData::GuaranteedInvalid),
                 |registration| registration.computed_initial.clone(),
-            )
+            );
+            ComputedCustomPropertyValue {
+                value,
+                animation_tainted: false,
+            }
         };
         let inherited_value = || {
             inherited
                 .and_then(|inherited| inherited.get(name_raw))
-                .map_or_else(initial, |entry| entry.value.clone())
+                .map_or_else(initial, |entry| ComputedCustomPropertyValue {
+                    value: entry.value.clone(),
+                    animation_tainted: entry.animation_tainted,
+                })
         };
 
+        let mut animation_tainted = false;
         let css_wide_keyword = value.to_css_wide_keyword();
         let value = match css_wide_keyword {
             // https://drafts.csswg.org/css-mixins/#resolve-function-styles
@@ -809,7 +817,8 @@ impl CustomPropertyRegistry {
                     }
                     _ => unreachable!("all CSS-wide keywords are handled above"),
                 };
-                CustomPropertyValueToFinalize::StyleValue(resolved)
+                animation_tainted = resolved.animation_tainted;
+                CustomPropertyValueToFinalize::StyleValue(resolved.value)
             }
             _ => value,
         };
@@ -823,7 +832,10 @@ impl CustomPropertyRegistry {
         let invalid_fallback = || match syntax_registration {
             Some(registration) if registration.inherits => inherited_value(),
             Some(_) => initial(),
-            None => RetainedStyleValueData::from_owned(StyleValueData::GuaranteedInvalid),
+            None => ComputedCustomPropertyValue {
+                value: RetainedStyleValueData::from_owned(StyleValueData::GuaranteedInvalid),
+                animation_tainted: false,
+            },
         };
 
         let contains_attr_tainted_values = value.contains_attr_tainted_values();
@@ -833,7 +845,13 @@ impl CustomPropertyRegistry {
         };
 
         if syntax_registration.is_none() {
-            return Ok((parsed, RegisteredValueReads::default()));
+            return Ok((
+                ComputedCustomPropertyValue {
+                    value: parsed,
+                    animation_tainted,
+                },
+                RegisteredValueReads::default(),
+            ));
         }
 
         let style_sheet_resource_context = if css_wide_keyword.is_none() {
@@ -861,7 +879,10 @@ impl CustomPropertyRegistry {
                 crate::css::absolutize::Absolutized::Unchanged => parsed,
             };
             return Ok((
-                attr_tainted(parsed, contains_attr_tainted_values),
+                ComputedCustomPropertyValue {
+                    value: attr_tainted(parsed, contains_attr_tainted_values),
+                    animation_tainted,
+                },
                 RegisteredValueReads::default(),
             ));
         };
@@ -894,7 +915,13 @@ impl CustomPropertyRegistry {
             font_metrics: dependencies.font_metric_relative_length,
             color_scheme: dependencies.color_scheme_dependent,
         };
-        Ok((attr_tainted(computed, contains_attr_tainted_values), reads))
+        Ok((
+            ComputedCustomPropertyValue {
+                value: attr_tainted(computed, contains_attr_tainted_values),
+                animation_tainted,
+            },
+            reads,
+        ))
     }
 }
 
@@ -1682,7 +1709,7 @@ pub(crate) fn prepare_var_resolution_environment<'a>(
 }
 
 /// Finalizes an element-level custom property and accumulates its dependencies.
-pub(crate) fn finalize_element_custom_property(
+fn finalize_element_custom_property(
     registry: &CustomPropertyRegistry,
     inherited: Option<&CustomPropertyStore>,
     finalization: &CustomPropertyFinalization,
@@ -1690,7 +1717,7 @@ pub(crate) fn finalize_element_custom_property(
     name_raw: usize,
     name: &Utf16FlyString,
     value: CustomPropertyValueToFinalize<'_>,
-) -> RetainedStyleValueData {
+) -> ComputedCustomPropertyValue {
     let (value, value_reads) = registry
         .finalize_custom_property_value(inherited, name_raw, name, value, finalization)
         .unwrap_or_else(|fallback| (fallback, Default::default()));
@@ -1802,17 +1829,7 @@ fn compute_element_custom_property(
         CustomPropertyValueToFinalize::StyleValue(entry.value.clone())
     };
 
-    let inherits_value = match value.to_css_wide_keyword() {
-        Some(crate::css::style_compute::keyword::INHERIT) => true,
-        Some(
-            crate::css::style_compute::keyword::UNSET
-            | crate::css::style_compute::keyword::REVERT
-            | crate::css::style_compute::keyword::REVERT_LAYER
-            | crate::css::style_compute::keyword::REVERT_RULE,
-        ) => registry.name_inherits(name),
-        _ => false,
-    };
-    let finalized_value = finalize_element_custom_property(
+    let mut finalized_value = finalize_element_custom_property(
         registry,
         context.inheritance_store,
         &context.custom_property_finalization,
@@ -1821,13 +1838,7 @@ fn compute_element_custom_property(
         name,
         value,
     );
-    if inherits_value && let Some(inherited) = context.inheritance_store.and_then(|store| store.get(name_raw)) {
-        animation_tainted |= inherited.animation_tainted;
-    }
-    let finalized_value = ComputedCustomPropertyValue {
-        value: finalized_value,
-        animation_tainted,
-    };
+    finalized_value.animation_tainted |= animation_tainted;
 
     if context.substitution_limit_hits == limit_hits_before_computation {
         context
@@ -1882,20 +1893,17 @@ pub(crate) fn resolve_element_custom_properties(
             let name = &store.own_values[&name_raw].name;
             match compute_element_custom_property(store, registry, name, &mut context, 0) {
                 Ok(value) => value,
-                Err(()) => ComputedCustomPropertyValue {
-                    value: finalize_element_custom_property(
-                        registry,
-                        inputs.inheritance_store,
-                        &finalization,
-                        context.registered_value_reads.as_deref_mut().unwrap(),
-                        name_raw,
-                        name,
-                        CustomPropertyValueToFinalize::StyleValue(RetainedStyleValueData::from_owned(
-                            StyleValueData::GuaranteedInvalid,
-                        )),
-                    ),
-                    animation_tainted: false,
-                },
+                Err(()) => finalize_element_custom_property(
+                    registry,
+                    inputs.inheritance_store,
+                    &finalization,
+                    context.registered_value_reads.as_deref_mut().unwrap(),
+                    name_raw,
+                    name,
+                    CustomPropertyValueToFinalize::StyleValue(RetainedStyleValueData::from_owned(
+                        StyleValueData::GuaranteedInvalid,
+                    )),
+                ),
             }
         })
         .collect();
@@ -5137,7 +5145,9 @@ pub unsafe extern "C" fn rust_custom_property_store_animation_overlay_over(
     });
     let overlay = overlay.to_arc();
     let animated = overlay.declared_names();
-    let entries = animated.into_iter().map(|name| (name, overlay.own_values[&name].clone()));
+    let entries = animated
+        .into_iter()
+        .map(|name| (name, overlay.own_values[&name].clone()));
     Arc::into_raw(Arc::new(CustomPropertyStore::animation_overlay(entries, base))).cast()
 }
 
