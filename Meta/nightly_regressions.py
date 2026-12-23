@@ -36,6 +36,16 @@ WPT_KNOWN_FILE_TIMEOUTS = {
     json.dumps(["", "/html/semantics/document-metadata/the-link-element/link-error-handler-triggers-abort-crash.html"]),
 }
 WPT_KNOWN_SUBTEST_FAILURES = {
+    # Upstream e212002ffb lays out a legend outside a fieldset according to its own display, as the HTML rendering rules
+    # expect, so a standalone legend's @starting-style display: inline now starts a display transition. Chrome blockifies
+    # every legend; Firefox keeps standalone legends inline but passes only because it does not transition display.
+    json.dumps(
+        [
+            "",
+            "/css/css-transitions/starting-style-adjustment.html",
+            "The display property in <legend> @starting-style should be blockified so no transition should start",
+        ]
+    ),
     # Upstream now supports ident() and random-item(), which exposes a fork master bug: animation-tainted custom
     # properties are not ignored by animation properties (animation-name: var(--animated) also uses the value, unlike
     # Chrome). Master's old pass was vacuous: it parsed neither function, so animation-name fell back to none.
