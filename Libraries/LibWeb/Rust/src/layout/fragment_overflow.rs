@@ -90,7 +90,7 @@ impl ContainedBoxesRelativeToContainerPaddingBox {
 struct ContainedBoxTransformGeometry<'boxes> {
     contained: &'boxes ContainedBoxesRelativeToContainerPaddingBox,
     container: &'boxes BoxesRelativeToOwnPaddingBox,
-    container_border: Sides,
+    container_border_box: CssPixelRect,
     svg: Option<&'boxes SvgPayload>,
 }
 
@@ -116,7 +116,7 @@ impl TransformGeometry for ContainedBoxTransformGeometry<'_> {
         match coord_box {
             keyword::CONTENT_BOX | keyword::FILL_BOX => self.container.content_box,
             keyword::PADDING_BOX => self.container.padding_box,
-            _ => inflated_by(self.container.padding_box, self.container_border),
+            _ => self.container_border_box,
         }
     }
 
@@ -544,7 +544,9 @@ pub(crate) fn scrollable_overflow_and_containing_block_of<'link>(
                     &ContainedBoxTransformGeometry {
                         contained: &contained,
                         container: &own,
-                        container_border: fragment.sides.border_box_edges(),
+                        // NB: Measure from the content box, as painting does, so the scrollbar gutter of a scroll
+                        //     container moves its transformed children the same way in both.
+                        container_border_box: physical_border_box_around(own.content_box, fragment),
                         svg: child
                             .svg()
                             .filter(|_| style_queries::kind_is_svg_element_box(child_row.kind())),
